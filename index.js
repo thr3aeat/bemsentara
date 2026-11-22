@@ -309,6 +309,14 @@ async function start() {
     server.headersTimeout = 66000;
     server.timeout = 30000;
 
+    // ── 🎙️ SesEko Canlı Ses Köprüsü WebSocket Sunucusu (/ws/seseko) ──
+    try {
+      const { attachSesekoWebSocket } = require("./server/services/sesekoWsServer");
+      attachSesekoWebSocket(server);
+    } catch (wsErr) {
+      logger.warn(`[SesekoWS] WebSocket başlatma uyarısı: ${wsErr && wsErr.message}`);
+    }
+
     // ── 🩺 Kendini Onarma Denetçisi: web ve Discord'u süreci yeniden başlatmadan yerinde onarır ──
     try {
       const { supervisor } = require("./bot/services/selfHealingService");

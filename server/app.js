@@ -348,6 +348,7 @@ app.use(adminControlCenterRoutes);
 app.use("/api/admin/bot-control", botControlRoutes);
 app.use(adminApplicationsRoutes);
 app.use(require("./routes/contracts"));
+app.use(require("./routes/seseko"));
 app.use(apiRoutes);
 app.use(pagesRoutes);
 

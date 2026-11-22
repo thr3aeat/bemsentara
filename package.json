@@ -27,7 +27,8 @@
     "passport": "^0.6.0",
     "passport-discord": "^0.1.4",
     "passport-local": "^1.0.0",
-    "passport-roblox": "^0.0.2"
+    "passport-roblox": "^0.0.2",
+    "ws": "^8.16.0"
   },
   "engines": {
     "node": "20.x"

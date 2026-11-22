@@ -96,12 +96,86 @@ const GENERAL_COMMANDS = new Set([
   "staff-commend",
   "staff-sicil",
   "mod-anasayfa",
-  "mod-secim-tetik"
+  "mod-secim-tetik",
+  "seseko"
 ]);
 
 async function handleGeneralCommand(interaction) {
   if (!interaction.isChatInputCommand()) return null;
   const { commandName } = interaction;
+
+  // ── seseko: Siteden Canlı Mikrofonla Discord Ses Kanalında Konuşma ───────
+  if (commandName === "seseko") {
+    await deferEphemeral(interaction);
+    try {
+      const { sesekoVoiceBridge, createAccessToken } = require("../services/sesekoVoiceBridge");
+      const action = interaction.options.getString("islem") || "baglan";
+
+      if (action === "ayril") {
+        sesekoVoiceBridge.leaveChannel();
+        return interaction.editReply({
+          content: "🔇 Bot ses kanalından ayrıldı.",
+        });
+      }
+
+      const chosenChannel = interaction.options.getChannel("kanal");
+      const memberVoiceChannel = interaction.member && interaction.member.voice ? interaction.member.voice.channel : null;
+      const targetChannel = chosenChannel || memberVoiceChannel;
+
+      let joinedText = "";
+      let targetGuildId = interaction.guildId || "";
+      let targetChannelId = "";
+
+      if (targetChannel && interaction.guild) {
+        await sesekoVoiceBridge.joinChannel(
+          interaction.guild.id,
+          targetChannel.id,
+          interaction.user.username
+        );
+        targetChannelId = targetChannel.id;
+        joinedText = `✅ Bot **#${targetChannel.name}** ses kanalına katıldı!\n\n`;
+      } else {
+        joinedText = "ℹ️ Şu an bir ses kanalında değilsin. Aşağıdaki paneli açıp istediğin ses kanalını seçerek botu sese sokabilirsin.\n\n";
+      }
+
+      const token = createAccessToken({
+        userId: interaction.user.id,
+        username: interaction.member?.displayName || interaction.user.username,
+        guildId: targetGuildId,
+        channelId: targetChannelId,
+      });
+
+      const panelUrl = `${BASE_URL}/seseko?token=${encodeURIComponent(token)}&auto=1`;
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setStyle(ButtonStyle.Link)
+          .setLabel("🎙️ Mikrofonu Aç & Canlı Konuş")
+          .setURL(panelUrl)
+      );
+
+      const embed = new EmbedBuilder()
+        .setColor(0x7c6af7)
+        .setTitle("🎙️ SesEko Canlı Ses Köprüsü")
+        .setDescription(
+          `${joinedText}` +
+          `1. Aşağıdaki **🎙️ Mikrofonu Aç & Canlı Konuş** butonuna tıkla.\n` +
+          `2. Tarayıcıdan **Mikrofon İznini** onayla.\n` +
+          `3. Siteden konuştuğunda sesin anında bot üzerinden Discord ses kanalına aktarılır ve Discord'daki konuşmaları da siteden canlı duyabilirsin!\n\n` +
+          `-# 🔒 Bu bağlantı yalnızca sana özeldir (6 saat geçerlidir). Sesten çıkarmak için \`/seseko islem:Sesten Çıkar\` kullanabilirsin.`
+        )
+        .setTimestamp();
+
+      return interaction.editReply({
+        embeds: [embed],
+        components: [row],
+      });
+    } catch (err) {
+      return interaction.editReply({
+        content: `❌ SesEko başlatılamadı: ${err && err.message ? err.message : "Bilinmeyen hata"}`,
+      });
+    }
+  }
 
   // ── tarihte-bugun: EkoYıldız Tarihte Bugün Bilgilendirmesi ───────────────
   if (commandName === "tarihte-bugun") {

@@ -1,6 +1,28 @@
-const { SlashCommandBuilder, PermissionFlagsBits } = require("discord.js");
+const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
 
 const generalCommands = [
+  new SlashCommandBuilder()
+    .setName("seseko")
+    .setDescription("🎙️ Botu ses kanalına sokar ve siteden mikrofonla canlı konuşma panelini açar")
+    .addChannelOption((o) =>
+      o
+        .setName("kanal")
+        .setDescription("Botun gireceği ses kanalı (boş bırakırsan bulunduğun ses kanalına girer)")
+        .addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice)
+        .setRequired(false)
+    )
+    .addStringOption((o) =>
+      o
+        .setName("islem")
+        .setDescription("Yapılacak işlem")
+        .addChoices(
+          { name: "🎙️ Sese Gir & Paneli Aç", value: "baglan" },
+          { name: "🔇 Sesten Çıkar", value: "ayril" }
+        )
+        .setRequired(false)
+    )
+    .setDMPermission(false),
+
   new SlashCommandBuilder()
     .setName("modcheck-ac")
     .setDescription("🔓 Pasife alınmış bir moderatörün 2 günlük DM kontrolünü tekrar aktif eder")
