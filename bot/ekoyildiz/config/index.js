@@ -24,6 +24,9 @@ const rawBotToken = process.env.BOTTOKEN ||
 
 const BOT_TOKEN = sanitizeToken(rawBotToken);
 
+// Ana site, sitenin gerçekten yayında olduğu adresten (BASE_URL) izlenir; alan adı taşınınca izleme de taşınır.
+const MAIN_SITE_URL = `${String(process.env.BASE_URL || 'https://ekoyildiz.duckdns.org').trim().replace(/\/+$/, '')}/`;
+
 module.exports = {
   // Server Port
   PORT: process.env.PORT || 3000,
@@ -37,9 +40,11 @@ module.exports = {
   // Groq AI API Key
   GROQ_API_KEY: process.env.GROQTOKEN || process.env.GROQ_TOKEN || process.env.GROQ_API_KEY || fallbackGroqKey,
 
+  MAIN_SITE_URL,
+
   // Monitored Endpoints
   MONITORED_SERVICES: [
-    { name: 'EkoYıldız DuckDNS', url: 'https://ekoyildiz.duckdns.org/' },
+    { name: 'EkoYıldız Ana Site', url: MAIN_SITE_URL },
     { name: 'BEM Render App', url: 'https://bem-zze4.onrender.com' }
   ],
 
