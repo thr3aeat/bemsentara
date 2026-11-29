@@ -85,6 +85,11 @@ const confessionSessionSchema = new mongoose.Schema({
       timestamp: { type: Date, default: Date.now }
     }
   ],
+  // AI İtiraf DM Köprüsü koruması ve oturum limiti
+  isAutomated: { type: Boolean, default: false },
+  aiReplyCount: { type: Number, default: 0 },
+  aiMaxReplies: { type: Number, default: 3 },
+  lastAiReplyAt: { type: Date, default: null },
   closedAt: { type: Date, default: null }
 }, { timestamps: true });
 
