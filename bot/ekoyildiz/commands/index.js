@@ -131,12 +131,96 @@ async function checkPermissions(message, userPerms = [], botPerms = [], client =
  */
 async function sendCommandSuggestion(message, typedCmd, suggestedCmd, client) {
   const payload = createCommandSuggestionPayload(message.member, message.author, typedCmd, suggestedCmd);
-  await message.reply(payload).catch(() => null);
+  const sent = await message.reply(payload).catch(() => null);
+  scheduleDelete(sent, SUGGESTION_DELETE_MS);
   return true;
+}
+
+// ── Bilgi mesajı yardımcıları ──────────────────────────────────────────────
+// Kısa, yalnızca metin olan bot cevapları (başarılı/uyarı/hata bildirimleri) birkaç saniye sonra
+// kendiliğinden silinir. Embed, menü, buton veya dosya içeren cevaplar (yardım, oyun vb.) kalır.
+const INFO_DELETE_MS = 10 * 1000;
+const SUGGESTION_DELETE_MS = 30 * 1000;
+const processedMessages = new Map(); // messageId -> timestamp (aynı mesaj iki kez işlenmesin)
+
+function isPlainInfo(payload) {
+  if (typeof payload === 'string') return true;
+  if (!payload || typeof payload !== 'object') return false;
+  const has = (k) => Array.isArray(payload[k]) ? payload[k].length > 0 : !!payload[k];
+  return !!payload.content && !has('embeds') && !has('components') && !has('files') && !has('attachments') && !has('poll');
+}
+
+function scheduleDelete(sent, ms, { onlyIfUnchanged = false } = {}) {
+  if (sent && typeof sent.delete === 'function') {
+    setTimeout(() => {
+      const current = sent.channel?.messages?.cache?.get?.(sent.id) || sent;
+      // Sonradan düzenlenip embed/menüye dönüşen mesajlara (ör. "Hesaplanıyor..." → sonuç) dokunma
+      if (onlyIfUnchanged && (current.editedTimestamp || current.embeds?.length || current.components?.length)) return;
+      current.delete().catch(() => {});
+    }, ms).unref?.();
+  }
+  return sent;
+}
+
+function contentKey(payload) {
+  if (typeof payload === 'string') return payload;
+  try { return JSON.stringify(payload); } catch (_) { return null; }
+}
+
+/** Bilgi cevabı gönder ve kısa süre sonra sil. */
+function replyInfo(message, payload, ms = INFO_DELETE_MS) {
+  return message.reply(payload).then(sent => scheduleDelete(sent, ms)).catch(() => null);
+}
+
+/**
+ * Komuta verilen mesaj nesnesini sarar:
+ *  - aynı komut çalışırken birebir aynı içerik ikinci kez gönderilmez (çift bilgilendirme olmaz),
+ *  - kısa metin cevapları INFO_DELETE_MS sonra silinir.
+ */
+function wrapMessageForCommand(message) {
+  const sentAt = new Map(); // içerik -> gönderim zamanı
+  const guardSend = (fn, thisArg) => async (payload, ...rest) => {
+    const key = contentKey(payload);
+    const now = Date.now();
+    if (key && now - (sentAt.get(key) || 0) < 3000) return null; // aynı bilgi 3 sn içinde tekrar gönderilmez
+    if (key) sentAt.set(key, now);
+    const sent = await fn.call(thisArg, payload, ...rest);
+    if (isPlainInfo(payload)) scheduleDelete(sent, INFO_DELETE_MS, { onlyIfUnchanged: true });
+    return sent;
+  };
+
+  const channel = message.channel;
+  const channelProxy = channel ? new Proxy(channel, {
+    get(target, prop) {
+      if (prop === 'send' && typeof target.send === 'function') return guardSend(target.send, target);
+      const val = target[prop];
+      return typeof val === 'function' ? val.bind(target) : val;
+    }
+  }) : channel;
+
+  return new Proxy(message, {
+    get(target, prop) {
+      if (prop === 'reply' && typeof target.reply === 'function') return guardSend(target.reply, target);
+      if (prop === 'channel') return channelProxy;
+      const val = target[prop];
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+    set(target, prop, value) { target[prop] = value; return true; }
+  });
 }
 
 async function handleGuildMessage(message, client) {
   if (!message.author || message.author.bot) return;
+
+  // Aynı mesaj (yeniden bağlanma vb. nedeniyle) iki kez gelirse ikinciyi yok say
+  if (message.id) {
+    const now = Date.now();
+    if (processedMessages.has(message.id)) return true;
+    processedMessages.set(message.id, now);
+    if (processedMessages.size > 2000) {
+      for (const [id, t] of processedMessages) if (now - t > 5 * 60 * 1000) processedMessages.delete(id);
+    }
+  }
 
   const content = (message.content || '').trim();
 
@@ -262,7 +346,7 @@ async function handleGuildMessage(message, client) {
       const { isGuildAuthorized } = require('../../services/guildAuthService');
       const authorized = await isGuildAuthorized(message.guild);
       if (!authorized) {
-        message.reply('❌ Merhaba, bu bot Eko Yıldız\'a özeldir. Bu sebeple bu sunucuda herhangi bir komutumu veya sistemimi kullanamazsınız!').catch(() => {});
+        replyInfo(message, '❌ Merhaba, bu bot Eko Yıldız\'a özeldir. Bu sebeple bu sunucuda herhangi bir komutumu veya sistemimi kullanamazsınız!');
         return true;
       }
     } catch (authErr) {
@@ -275,7 +359,7 @@ async function handleGuildMessage(message, client) {
   const isOwner = message.author.id === '1031620522406072350' || (message.guild && message.author.id === message.guild.ownerId);
   
   if (!isOwner && message.channel && BLOCKED_CHANNELS.includes(message.channel.id)) {
-    message.reply('❌ Bu kanalda komut kullanımı engellenmiştir! Lütfen **başka bir kanalda veya bot komut kanalında kullanın!**').then(m => setTimeout(() => m.delete().catch(() => {}), 5000)).catch(() => {});
+    replyInfo(message, '❌ Bu kanalda komut kullanımı engellenmiştir! Lütfen **başka bir kanalda veya bot komut kanalında kullanın!**', 5000);
     return true;
   }
 
@@ -283,7 +367,7 @@ async function handleGuildMessage(message, client) {
   if (!isOwner && message.guild && message.channel) {
     const disableKey = `${message.guild.id}_${message.channel.id}`;
     if (disabledCommands.has(disableKey) && disabledCommands.get(disableKey).has(command.name)) {
-      message.reply('❌ Bu komut bu kanalda yetkililer tarafından engellenmiştir.').catch(() => {});
+      replyInfo(message, '❌ Bu komut bu kanalda yetkililer tarafından engellenmiştir.');
       return true;
     }
   }
@@ -292,7 +376,7 @@ async function handleGuildMessage(message, client) {
   try {
     const permCheck = await checkPermissions(message, command.userPermissions, command.botPermissions, client);
     if (!permCheck.pass) {
-      message.reply(permCheck.error).catch(() => {});
+      replyInfo(message, permCheck.error);
       return true;
     }
   } catch (permErr) {
@@ -311,7 +395,7 @@ async function handleGuildMessage(message, client) {
   };
 
   try {
-    await command.execute(message, args, context);
+    await command.execute(wrapMessageForCommand(message), args, context);
     logger.success('KOMUT TAMAMLANDI', `e!${commandName} komutu başarıyla çalıştırıldı. (Kullanıcı: ${message.author.tag})`);
     return true;
   } catch (err) {
@@ -319,9 +403,11 @@ async function handleGuildMessage(message, client) {
     const errText = `❌ **e!${commandName}** komutu çalıştırılırken bir hata oluştu: \`${err?.message || err || 'Bilinmeyen hata'}\``;
     try {
       if (typeof message.reply === 'function') {
-        await message.reply({ content: errText }).catch(async () => {
-          if (message.channel) await message.channel.send({ content: errText }).catch(() => {});
+        const sent = await message.reply({ content: errText }).catch(async () => {
+          if (message.channel) return message.channel.send({ content: errText }).catch(() => null);
+          return null;
         });
+        scheduleDelete(sent, 20 * 1000);
       } else if (message.channel) {
         await message.channel.send({ content: errText }).catch(() => {});
       }
