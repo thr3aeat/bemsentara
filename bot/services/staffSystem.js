@@ -1,4 +1,5 @@
 'use strict';
+const { PUBLIC_SITE_URL: SITE_URL } = require('../../config');
 
 const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const StaffProgress = require('../../models/StaffProgress');
@@ -1644,11 +1645,11 @@ async function checkDailyCompletion(progress, client, autoSave = true) {
         new ButtonBuilder()
           .setLabel('🎁 Kutunu Sitede Aç!')
           .setStyle(ButtonStyle.Link)
-          .setURL('https://ekoyildiz.com/kutu-ac'),
+          .setURL(`${SITE_URL}/kutu-ac`),
         new ButtonBuilder()
           .setLabel('🎡 Şans Çarkını Çevir!')
           .setStyle(ButtonStyle.Link)
-          .setURL('https://ekoyildiz.com/cark'),
+          .setURL(`${SITE_URL}/cark`),
         new ButtonBuilder()
           .setCustomId('staff_update_progress')
           .setLabel('👤 Personel Durumum')

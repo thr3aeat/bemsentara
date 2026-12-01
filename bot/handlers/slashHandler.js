@@ -1,3 +1,4 @@
+const { PUBLIC_SITE_URL: SITE_URL } = require('../../config');
 const { EmbedBuilder, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require("discord.js");
 const Ticket = require("../../models/Ticket");
 const User = require("../../models/User");
@@ -392,11 +393,11 @@ async function handleSlashCommand(interaction) {
         embed.addFields({
           name: "📖 Resmi Blog & Topluluk Rehberleri",
           value:
-            "ℹ️ [Roblox Askeri Kamp RP Dünyası](https://ekoyildiz.com/blog/roblox-askeri-kamplarin-perde-arkasi)\n" +
-            "ℹ️ [Bedava Nitro ve Hacker Dramı (Phishing)](https://ekoyildiz.com/blog/bedava-nitro-ve-hacker-drami)\n" +
-            "ℹ️ [Gece 03:47 Ticket Günlüğü](https://ekoyildiz.com/blog/gece-3te-acilan-efsanevi-ticketlar)\n" +
-            "ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı (Scammer)](https://ekoyildiz.com/blog/scammer-tuzaklari-ve-akil-sagligi)\n" +
-            "ℹ️ [Tüm Blog ve Rehberler Kütüphanesi](https://ekoyildiz.com/blog)",
+            `ℹ️ [Roblox Askeri Kamp RP Dünyası](${SITE_URL}/blog/roblox-askeri-kamplarin-perde-arkasi)\n` +
+            `ℹ️ [Bedava Nitro ve Hacker Dramı (Phishing)](${SITE_URL}/blog/bedava-nitro-ve-hacker-drami)\n` +
+            `ℹ️ [Gece 03:47 Ticket Günlüğü](${SITE_URL}/blog/gece-3te-acilan-efsanevi-ticketlar)\n` +
+            `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı (Scammer)](${SITE_URL}/blog/scammer-tuzaklari-ve-akil-sagligi)\n` +
+            `ℹ️ [Tüm Blog ve Rehberler Kütüphanesi](${SITE_URL}/blog)`,
           inline: false
         });
       } else if (kategori === "economy") {
@@ -417,14 +418,14 @@ async function handleSlashCommand(interaction) {
       } else if (kategori === "blog" || kategori === "rehber") {
         embed.setDescription(
           `**📖 Eko Yıldız Resmi Blog & Rehberler:**\n\n` +
-          `ℹ️ [Roblox Askeri Kamp RP Dünyası](https://ekoyildiz.com/blog/roblox-askeri-kamplarin-perde-arkasi) — *Askeri RP perde arkası, nizamiye dramları ve rütbe hiyerarşisi.*\n\n` +
-          `ℹ️ [Bedava Nitro ve Hacker Dramı](https://ekoyildiz.com/blog/bedava-nitro-ve-hacker-drami) — *Phishing tuzakları, token avcıları ve 3 adımda hesap kurtarma.*\n\n` +
-          `ℹ️ [Gece 03:47 Ticket Günlüğü](https://ekoyildiz.com/blog/gece-3te-acilan-efsanevi-ticketlar) — *Gece nöbetinde açılan efsanevi biletler ve sabır testi.*\n\n` +
-          `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı](https://ekoyildiz.com/blog/scammer-tuzaklari-ve-akil-sagligi) — *Scammer taktikleri ve karaliste güvenlik kuralları.*\n\n` +
-          `ℹ️ [Yeni Moderasyon Araçlarımız](https://ekoyildiz.com/blog/yeni-moderasyon-araclari)\n\n` +
-          `ℹ️ [Report Sistemi Yenilendi](https://ekoyildiz.com/blog/report-sistemi-yenilendi)\n\n` +
-          `ℹ️ [Discord ile Giriş Nasıl Çalışır?](https://ekoyildiz.com/blog/discord-ile-giris-nasil-calisir)\n\n` +
-          `ℹ️ [Tüm Blog ve Rehberler Kütüphanesi](https://ekoyildiz.com/blog)`
+          `ℹ️ [Roblox Askeri Kamp RP Dünyası](${SITE_URL}/blog/roblox-askeri-kamplarin-perde-arkasi) — *Askeri RP perde arkası, nizamiye dramları ve rütbe hiyerarşisi.*\n\n` +
+          `ℹ️ [Bedava Nitro ve Hacker Dramı](${SITE_URL}/blog/bedava-nitro-ve-hacker-drami) — *Phishing tuzakları, token avcıları ve 3 adımda hesap kurtarma.*\n\n` +
+          `ℹ️ [Gece 03:47 Ticket Günlüğü](${SITE_URL}/blog/gece-3te-acilan-efsanevi-ticketlar) — *Gece nöbetinde açılan efsanevi biletler ve sabır testi.*\n\n` +
+          `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı](${SITE_URL}/blog/scammer-tuzaklari-ve-akil-sagligi) — *Scammer taktikleri ve karaliste güvenlik kuralları.*\n\n` +
+          `ℹ️ [Yeni Moderasyon Araçlarımız](${SITE_URL}/blog/yeni-moderasyon-araclari)\n\n` +
+          `ℹ️ [Report Sistemi Yenilendi](${SITE_URL}/blog/report-sistemi-yenilendi)\n\n` +
+          `ℹ️ [Discord ile Giriş Nasıl Çalışır?](${SITE_URL}/blog/discord-ile-giris-nasil-calisir)\n\n` +
+          `ℹ️ [Tüm Blog ve Rehberler Kütüphanesi](${SITE_URL}/blog)`
         );
       }
 

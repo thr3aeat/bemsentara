@@ -1,4 +1,5 @@
 'use strict';
+const { PUBLIC_SITE_URL: SITE_URL } = require('../../config');
 
 const {
   EmbedBuilder,
@@ -172,14 +173,14 @@ const CATEGORIES = {
     emoji: '📖',
     minRole: 'user',
     commands: [
-      { name: 'ℹ️ [Roblox Askeri Kamp RP Dünyası](https://ekoyildiz.com/blog/roblox-askeri-kamplarin-perde-arkasi)', desc: 'Askeri RP perde arkası, nizamiye dramları ve rütbe hiyerarşisi (İnteraktif testli).' },
-      { name: 'ℹ️ [Bedava Nitro ve Hacker Dramı](https://ekoyildiz.com/blog/bedava-nitro-ve-hacker-drami)', desc: 'Phishing tuzakları, token avcıları ve 3 adımda acil hesap kurtarma.' },
-      { name: 'ℹ️ [Gece 03:47 Ticket Günlüğü](https://ekoyildiz.com/blog/gece-3te-acilan-efsanevi-ticketlar)', desc: 'Gece nöbetinde açılan efsanevi biletler ve moderatör sabır testi.' },
-      { name: 'ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı](https://ekoyildiz.com/blog/scammer-tuzaklari-ve-akil-sagligi)', desc: 'Scammer taktikleri, 15 gün karaliste affı ve güvenli ticaret kuralları.' },
-      { name: 'ℹ️ [Yeni Moderasyon Araçları](https://ekoyildiz.com/blog/yeni-moderasyon-araclari)', desc: 'Şeffaf sicil sistemi, akıllı raid kalkanı ve vaka merkezi yenilikleri.' },
-      { name: 'ℹ️ [Report Sistemi Yenilendi](https://ekoyildiz.com/blog/report-sistemi-yenilendi)', desc: '3 tıkla şüpheli bildirimi ve hızlı denetim.' },
-      { name: 'ℹ️ [Discord ile Giriş Nasıl Çalışır?](https://ekoyildiz.com/blog/discord-ile-giris-nasil-calisir)', desc: 'OAuth yetkilendirmesi, DM şifresiz kodu ve güvenlik detayları.' },
-      { name: 'ℹ️ [Tüm Blog ve Rehberler](https://ekoyildiz.com/blog)', desc: 'Eko Yıldız Journal - Tüm interaktif makale ve içerik kütüphanesi.' }
+      { name: `ℹ️ [Roblox Askeri Kamp RP Dünyası](${SITE_URL}/blog/roblox-askeri-kamplarin-perde-arkasi)`, desc: 'Askeri RP perde arkası, nizamiye dramları ve rütbe hiyerarşisi (İnteraktif testli).' },
+      { name: `ℹ️ [Bedava Nitro ve Hacker Dramı](${SITE_URL}/blog/bedava-nitro-ve-hacker-drami)`, desc: 'Phishing tuzakları, token avcıları ve 3 adımda acil hesap kurtarma.' },
+      { name: `ℹ️ [Gece 03:47 Ticket Günlüğü](${SITE_URL}/blog/gece-3te-acilan-efsanevi-ticketlar)`, desc: 'Gece nöbetinde açılan efsanevi biletler ve moderatör sabır testi.' },
+      { name: `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı](${SITE_URL}/blog/scammer-tuzaklari-ve-akil-sagligi)`, desc: 'Scammer taktikleri, 15 gün karaliste affı ve güvenli ticaret kuralları.' },
+      { name: `ℹ️ [Yeni Moderasyon Araçları](${SITE_URL}/blog/yeni-moderasyon-araclari)`, desc: 'Şeffaf sicil sistemi, akıllı raid kalkanı ve vaka merkezi yenilikleri.' },
+      { name: `ℹ️ [Report Sistemi Yenilendi](${SITE_URL}/blog/report-sistemi-yenilendi)`, desc: '3 tıkla şüpheli bildirimi ve hızlı denetim.' },
+      { name: `ℹ️ [Discord ile Giriş Nasıl Çalışır?](${SITE_URL}/blog/discord-ile-giris-nasil-calisir)`, desc: 'OAuth yetkilendirmesi, DM şifresiz kodu ve güvenlik detayları.' },
+      { name: `ℹ️ [Tüm Blog ve Rehberler](${SITE_URL}/blog)`, desc: 'Eko Yıldız Journal - Tüm interaktif makale ve içerik kütüphanesi.' }
     ]
   }
 };
@@ -289,11 +290,11 @@ function createRoleBasedHelpPayload(member, user, categoryKey = null) {
           embed.addFields({
             name: `${cat.emoji} ${cat.title}`,
             value:
-              'ℹ️ [Roblox Askeri Kamp RP Dünyası](https://ekoyildiz.com/blog/roblox-askeri-kamplarin-perde-arkasi)\n' +
-              'ℹ️ [Bedava Nitro ve Hacker Dramı](https://ekoyildiz.com/blog/bedava-nitro-ve-hacker-drami)\n' +
-              'ℹ️ [Gece 03:47 Ticket Günlüğü](https://ekoyildiz.com/blog/gece-3te-acilan-efsanevi-ticketlar)\n' +
-              'ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı](https://ekoyildiz.com/blog/scammer-tuzaklari-ve-akil-sagligi)\n' +
-              'ℹ️ [Tüm Blog ve Rehberler](https://ekoyildiz.com/blog)',
+              `ℹ️ [Roblox Askeri Kamp RP Dünyası](${SITE_URL}/blog/roblox-askeri-kamplarin-perde-arkasi)\n` +
+              `ℹ️ [Bedava Nitro ve Hacker Dramı](${SITE_URL}/blog/bedava-nitro-ve-hacker-drami)\n` +
+              `ℹ️ [Gece 03:47 Ticket Günlüğü](${SITE_URL}/blog/gece-3te-acilan-efsanevi-ticketlar)\n` +
+              `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığı](${SITE_URL}/blog/scammer-tuzaklari-ve-akil-sagligi)\n` +
+              `ℹ️ [Tüm Blog ve Rehberler](${SITE_URL}/blog)`,
             inline: false
           });
         } else {
@@ -481,21 +482,21 @@ function createBlogMenuPayload(member, user) {
     .setTitle('📖 Eko Yıldız Resmi Blog & Topluluk Rehberleri')
     .setDescription(
       `Topluluk dinamikleri, Roblox analizleri, mizahi perde arkası hikayeleri ve hesap güvenliği rehberlerimiz yayında!\n\n` +
-      `ℹ️ [Roblox Askeri Kamp RP Dünyası: Neden Herkes Mareşal Olmak İstiyor?](https://ekoyildiz.com/blog/roblox-askeri-kamplarin-perde-arkasi)\n` +
+      `ℹ️ [Roblox Askeri Kamp RP Dünyası: Neden Herkes Mareşal Olmak İstiyor?](${SITE_URL}/blog/roblox-askeri-kamplarin-perde-arkasi)\n` +
       `└ *Sınır kapısında zıplayan acemiler, nizamiye dramı ve interaktif rütbe testi.*\n\n` +
-      `ℹ️ [Bedava Nitro Yalanları ve 12 Yaşındaki Hacker'ın Dramı](https://ekoyildiz.com/blog/bedava-nitro-ve-hacker-drami)\n` +
+      `ℹ️ [Bedava Nitro Yalanları ve 12 Yaşındaki Hacker'ın Dramı](${SITE_URL}/blog/bedava-nitro-ve-hacker-drami)\n` +
       `└ *Phishing tuzakları, token kapma senaryoları ve 3 adımda acil ilk yardım.*\n\n` +
-      `ℹ️ [Saat 03:47, Ticket Kanalında Bir Hayalet Var: Gece Nöbeti Günlüğü](https://ekoyildiz.com/blog/gece-3te-acilan-efsanevi-ticketlar)\n` +
+      `ℹ️ [Saat 03:47, Ticket Kanalında Bir Hayalet Var: Gece Nöbeti Günlüğü](${SITE_URL}/blog/gece-3te-acilan-efsanevi-ticketlar)\n` +
       `└ *Gece 3'te açılan absürt biletler, moderatör sabır testi ve hızlı çözüm tüyoları.*\n\n` +
-      `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığını Koruma Rehberi (Scammer Karaliste)](https://ekoyildiz.com/blog/scammer-tuzaklari-ve-akil-sagligi)\n` +
+      `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığını Koruma Rehberi (Scammer Karaliste)](${SITE_URL}/blog/scammer-tuzaklari-ve-akil-sagligi)\n` +
       `└ *'Önce sen ver' taktikleri, 15 günlük karaliste affı ve güvenli ticaret sırları.*\n\n` +
-      `ℹ️ [Daha Güvenli Bir Topluluk İçin Yeni Moderasyon Araçlarımız](https://ekoyildiz.com/blog/yeni-moderasyon-araclari)\n` +
+      `ℹ️ [Daha Güvenli Bir Topluluk İçin Yeni Moderasyon Araçlarımız](${SITE_URL}/blog/yeni-moderasyon-araclari)\n` +
       `└ *Şeffaf sicil sistemi, akıllı raid kalkanı ve vaka merkezi yenilikleri.*\n\n` +
-      `ℹ️ [Report Sistemi Yenilendi: 3 Tıkla Şüpheli Bildirimi](https://ekoyildiz.com/blog/report-sistemi-yenilendi)\n` +
+      `ℹ️ [Report Sistemi Yenilendi: 3 Tıkla Şüpheli Bildirimi](${SITE_URL}/blog/report-sistemi-yenilendi)\n` +
       `└ *Hızlı delil eşleme ve doğrudan yetkili denetimi.*\n\n` +
-      `ℹ️ [Discord ile Giriş Nasıl Çalışır? Şifrenizi Görüyor muyuz?](https://ekoyildiz.com/blog/discord-ile-giris-nasil-calisir)\n` +
+      `ℹ️ [Discord ile Giriş Nasıl Çalışır? Şifrenizi Görüyor muyuz?](${SITE_URL}/blog/discord-ile-giris-nasil-calisir)\n` +
       `└ *OAuth2 yetkilendirmesi, DM şifresiz kod ve sıfır-şifre politikası.*\n\n` +
-      `ℹ️ [Tüm Makale ve Rehberler Kütüphanesi](https://ekoyildiz.com/blog)\n` +
+      `ℹ️ [Tüm Makale ve Rehberler Kütüphanesi](${SITE_URL}/blog)\n` +
       `└ *Tüm güncel bloglar ve interaktif anketler web sitemizde!*`
     )
     .setFooter({ text: 'Eko Yıldız Journal • Her blog interaktif test ve sürprizler içerir!' })
@@ -503,23 +504,23 @@ function createBlogMenuPayload(member, user) {
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setURL('https://ekoyildiz.com/blog/roblox-askeri-kamplarin-perde-arkasi')
+      .setURL(`${SITE_URL}/blog/roblox-askeri-kamplarin-perde-arkasi`)
       .setLabel('🎖️ Askeri RP Blogu')
       .setStyle(ButtonStyle.Link),
     new ButtonBuilder()
-      .setURL('https://ekoyildiz.com/blog/bedava-nitro-ve-hacker-drami')
+      .setURL(`${SITE_URL}/blog/bedava-nitro-ve-hacker-drami`)
       .setLabel('🚨 Bedava Nitro Tuzağı')
       .setStyle(ButtonStyle.Link),
     new ButtonBuilder()
-      .setURL('https://ekoyildiz.com/blog/gece-3te-acilan-efsanevi-ticketlar')
+      .setURL(`${SITE_URL}/blog/gece-3te-acilan-efsanevi-ticketlar`)
       .setLabel('☕ Gece 3 Ticketları')
       .setStyle(ButtonStyle.Link),
     new ButtonBuilder()
-      .setURL('https://ekoyildiz.com/blog/scammer-tuzaklari-ve-akil-sagligi')
+      .setURL(`${SITE_URL}/blog/scammer-tuzaklari-ve-akil-sagligi`)
       .setLabel('🛡️ Scammer Rehberi')
       .setStyle(ButtonStyle.Link),
     new ButtonBuilder()
-      .setURL('https://ekoyildiz.com/blog')
+      .setURL(`${SITE_URL}/blog`)
       .setLabel('📚 Tüm Bloglar')
       .setStyle(ButtonStyle.Link)
   );

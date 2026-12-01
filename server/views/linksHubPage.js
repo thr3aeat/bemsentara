@@ -1,4 +1,5 @@
 'use strict';
+const { PUBLIC_SITE_URL: SITE_URL } = require('../../config');
 
 const fs = require('fs');
 const path = require('path');
@@ -235,7 +236,7 @@ function renderLinksHubPage(user = null, { avatarUrl = null, audioSrc } = {}) {
   <meta property="og:title" content="EkoYıldız — Bağlantılar">
   <meta property="og:description" content="Yayınlar, videolar ve topluluk tek sayfada.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://ekoyildiz.com/linkler">
+  <meta property="og:url" content="${SITE_URL}/linkler">
   <meta property="og:image" content="https://i.imgur.com/PFcAc6q.png">
   <title>EkoYıldız — Bağlantılar</title>
   <link rel="icon" type="image/png" href="${esc(avatar)}">

@@ -3,6 +3,8 @@ require("dotenv").config();
 const PORT = process.env.PORT || 3000;
 // Boşluk / satır sonu / sondaki "/" temizlenir: OAuth redirect URI'leri birebir eşleşmeli.
 const BASE_URL = String(process.env.BASE_URL || "http://localhost:3000").trim().replace(/\/+$/, "");
+// Kullanıcılara gönderilen linkler için herkese açık site adresi: BASE_URL (yerelde çalışırken ana alan adı)
+const PUBLIC_SITE_URL = /localhost|127\.0\.0\.1/i.test(BASE_URL) ? "https://ekoyildiz.duckdns.org" : BASE_URL;
 const SESSION_SECRET = process.env.SESSION_SECRET || require("crypto").randomBytes(32).toString("hex");
 const BOT_ID = process.env.BOTID || process.env.BOT_ID;
 const TOKEN = process.env.TOKEN;
@@ -132,6 +134,7 @@ module.exports = {
   ENABLE_NEW_ACCOUNT_SECURITY,
   PORT,
   BASE_URL,
+  PUBLIC_SITE_URL,
   SESSION_SECRET,
   WEBHOOK_SECRET,
   MAKE_WEBHOOK_URL,

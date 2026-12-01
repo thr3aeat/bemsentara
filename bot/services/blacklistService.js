@@ -1,4 +1,5 @@
 'use strict';
+const { PUBLIC_SITE_URL: SITE_URL } = require('../../config');
 
 const {
   ContainerBuilder,
@@ -249,7 +250,7 @@ async function renderBlacklist(client) {
     currentContainer.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
         `*Son Güncelleme: <t:${Math.floor(Date.now() / 1000)}:f>*\n` +
-        `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığını Koruma Rehberi & Karaliste](https://ekoyildiz.com/blog/scammer-tuzaklari-ve-akil-sagligi)`
+        `ℹ️ [Dolandırıcılara Karşı Akıl Sağlığını Koruma Rehberi & Karaliste](${SITE_URL}/blog/scammer-tuzaklari-ve-akil-sagligi)`
       )
     );
     currentComponentCount += 2;
