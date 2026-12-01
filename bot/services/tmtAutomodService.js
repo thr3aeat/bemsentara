@@ -4,11 +4,13 @@ const { TMT_GUILD_ID } = require('../../config');
 const RULE_PREFIX = "[TMT] ";
 
 // ─── 1.0 Kişisel Bilgiler Regex ─────────────────────────────────────────────
-// Sadece telefon numarası, IP ve potansiyel TCKN (11 hane) için
+// YALNIZCA açıkça telefon numarası olan biçimler: 05xx xxx xx xx / +90 5xx ... / 90 5xx ...
+// Önünde/arkasında rakam veya Discord etiket işaretleri (<@ <# <@& :) olamaz; böylece kanal/kişi/rol
+// etiketlerindeki uzun ID'ler, mesaj linkleri, saatler ve skorlar ASLA yakalanmaz.
+// (Eski kural her 10 haneli sayıyı yakalıyordu: #kanal etiketi = engel.)
+// IP ve TC kimlik desenleri kaldırıldı: sürüm numaraları ve ID'lerle çok fazla yanlış pozitif veriyordu.
 const PERSONAL_INFO_REGEX = [
-  "(?:0|\\+90|90)?\\s*[1-9]\\d{2}\\s*\\d{3}\\s*\\d{2}\\s*\\d{2}", // TR Phone
-  "\\b(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\b", // IPv4
-  "\\b[1-9]\\d{10}\\b" // TR ID (11 digits starting non-zero) - broad match
+  "(?:^|[^0-9<@#&:/=_-])(?:\\+90|0090|90|0)[ .-]?\\(?5[0-9]{2}\\)?[ .-]?[0-9]{3}[ .-]?[0-9]{2}[ .-]?[0-9]{2}(?:$|[^0-9>])"
 ];
 
 // ─── Kesin Kelime Eşleşmesi ─────────────────────────────────────────────────
@@ -61,19 +63,18 @@ function findStrictMatch(content, words) {
 }
 
 // ─── 1.1 Toksik Kelimeler ───────────────────────────────────────────────────
+// Yalnızca gerçekten ağır küfür/hakaretler. Günlük konuşmada geçen kelimeler (top, aptal, mal,
+// salak, göt, geçmişini, kitabını, dinini, babanı...) bilerek listede YOK.
 const TOXIC_KEYWORDS = [
-  // 1. Doğrudan Ağır Küfürler
-  "amk", "aq", "amq", "amcık", "am feryadı", "hoşafı", "göt", "gavat", "godoş", "gaddar", "gote", "götveren", "götoş",
-  "sik", "siktir", "sikik", "sik kırığı", "sik kafalı", "sikiş", "yarak", "yarrak", "yarram", "yarrak kafalı",
-  "piç", "orospu", "oç", "o.ç", "kancık", "kahpe", "kaltak", "fahişe", "yosma", "sülaleni", "soyunu sopunu",
-  // 2. Ailevi/Kutsal Değerlere
-  "ananı", "anancı", "ana bacı", "babanı", "bacını", "kız kardeşini", "ceddin", "gelmişini", "geçmişini",
-  "allahını", "kitabını", "dinini", "kutsalını", "muhammedini",
-  // 3. Hakaretler/Argo — hafif atışmalara ("mal", "salak") izin veriliyor
-  "geri zekalı", "gerizekalı", "aptal", "ibne", "top", "puşt", "nonoş"
+  "amk", "aq", "amq", "amcık", "amına", "amina", "amına koyayım", "amk çocuğu",
+  "siktir", "siktirgit", "sikik", "sikerim", "sikeyim", "siktiğim", "siktimin", "sikiş", "sik kafalı", "sik kırığı",
+  "yarrak", "yarak", "yarram", "yarrağım",
+  "orospu", "orospu çocuğu", "oç", "o.ç", "piç", "kahpe", "fahişe", "kaltak", "kancık",
+  "pezevenk", "gavat", "godoş", "ibne", "puşt", "götveren", "götoş",
+  "ananı sikeyim", "anan sikeyim", "ananın amı", "bacını sikeyim"
 ].map(cleanWord);
 
-// Selamlaşmalar asla 1.1'e takılmasın (eski "*am*" kalıbı "Selamün aleyküm"ü engelliyordu)
+// Selamlaşmalar asla 1.1'e takılmasın
 const TOXIC_ALLOW_LIST = [
   "selam*", "selamün", "selamun", "aleyküm", "aleykum",
   "selamünaleyküm", "selamunaleykum", "aleykümselam", "aleykumselam"
@@ -82,13 +83,13 @@ const TOXIC_ALLOW_LIST = [
 const sameList = (a = [], b = []) => [...a].sort().join('\n') === [...b].sort().join('\n');
 
 // ─── 1.2 Siyasi Parti ve Liderler ───────────────────────────────────────────
+// Kısaltma/çok anlamlı kelimeler ("reis", "cb", "tip", "rte", "selo") çıkarıldı: oyunda ve sohbette
+// sürekli geçtikleri için masum mesajları engelliyordu.
 const POLITICAL_KEYWORDS = [
-  // Partiler
-  "akp", "ak parti", "akparti", "chp", "cehape", "mhp", "mehape", "dem parti", "demparti", "hdp", "hedape",
-  "iyi parti", "iyiparti", "zafer partisi", "yeniden refah", "yrp", "tip", "tipçiler", "hüda par", "hudapar",
-  // Liderler
-  "erdoğan", "tayyip", "rte", "reis", "cb", "özgür özel", "imamoğlu", "ekrem imamoğlu", "mansur yavaş",
-  "devlet bahçeli", "bahçeli", "ümit özdağ", "özdağ", "fatih erbakan", "selahattin demirtaş", "demirtaş", "selo", "kemal kılıçdaroğlu"
+  "akp", "ak parti", "akparti", "chp", "mhp", "hdp", "dem parti", "demparti",
+  "iyi parti", "iyiparti", "zafer partisi", "yeniden refah partisi", "hüda par", "hudapar",
+  "erdoğan", "tayyip", "imamoğlu", "kılıçdaroğlu", "bahçeli", "özgür özel", "mansur yavaş",
+  "ümit özdağ", "demirtaş"
 ].map(cleanWord);
 
 // ─── 1.3 Discord Bağlantıları ───────────────────────────────────────────────
@@ -97,68 +98,74 @@ const DISCORD_LINK_REGEX = [
   "(?:https?://)?(?:www\\.)?(?:discord\\.(?:gg|io|me|li)|discordapp\\.com/invite)/[a-zA-Z0-9]+"
 ];
 
+// ─── Ceza politikası ────────────────────────────────────────────────────────
+// Discord yalnızca MESAJI ENGELLER; hiçbir kural kendiliğinden susturmaz.
+// Tekrarlayan ihlallerde kademeli ceza tmtWarningSystem'de, sadece 1.1 ve 1.3 için uygulanır.
+const block = (customMessage) => [{ type: AutoModerationActionType.BlockMessage, metadata: { customMessage } }];
+
 // ─── Tam-kelime kuralları (1.1 ve 1.2) ──────────────────────────────────────
 const STRICT_WORD_RULES = [
   {
     name: `${RULE_PREFIX}1.1 Toksik Kelimeler`,
     words: TOXIC_KEYWORDS,
     allowList: TOXIC_ALLOW_LIST,
-    customMessage: "Küfür veya toksik ifadeler yasaktır. (Kural 1.1)",
-    timeoutSeconds: 86400, // 1 Gün
+    customMessage: "Mesajın ağır küfür içerdiği için gönderilmedi. (Kural 1.1)",
     reason: "TMT 1.1 Otomod Modülü"
   },
   {
     name: `${RULE_PREFIX}1.2 Siyaset`,
     words: POLITICAL_KEYWORDS,
     allowList: [],
-    customMessage: "Siyasi parti ve liderler hakkında konuşmak yasaktır. (Kural 1.2)",
-    timeoutSeconds: 86400, // 1 Gün
+    customMessage: "Sunucuda siyasi konular konuşulmuyor. (Kural 1.2)",
     reason: "TMT 1.2 Otomod Modülü"
   }
 ];
 
-/**
- * Kuralı Discord'da tam-kelime regex'leriyle kurar/günceller. Discord eski joker'li kelime listesini
- * (ör. "*am*") tutuyorsa onu siler. Regex reddedilirse jokersiz kelime listesine düşer.
- */
-async function syncStrictWordRule(guild, rules, def, exemptRoles) {
-  const regexPatterns = buildStrictRegexChunks(def.words);
-  const desiredMeta = { keywordFilter: [], regexPatterns, allowList: def.allowList };
-  const fallbackMeta = { keywordFilter: def.words, regexPatterns: [], allowList: def.allowList };
-  const existing = rules.find(r => r.name === def.name);
+// Etiket sınırı: tek mesajda en fazla bu kadar FARKLI kişi/rol etiketi (kanal etiketleri sayılmaz)
+const MENTION_LIMIT = 10;
 
+/** Kuralı istenen hâline getirir: yoksa oluşturur, varsa tetikleyici + eylem + muafiyetleri günceller. */
+async function upsertRule(guild, rules, def) {
+  const existing = rules.find(r => r.name === def.name);
+  const body = {
+    name: def.name,
+    eventType: AutoModerationRuleEventType.MessageSend,
+    triggerType: def.triggerType,
+    triggerMetadata: def.triggerMetadata,
+    actions: def.actions,
+    exemptRoles: def.exemptRoles,
+    enabled: true,
+    reason: def.reason
+  };
+  if (existing) {
+    // triggerType değiştirilemez; diğer her şey güncellenir
+    const { triggerType, eventType, ...editable } = body;
+    await existing.edit(editable);
+    return 'updated';
+  }
+  await guild.autoModerationRules.create(body);
+  return 'created';
+}
+
+async function syncStrictWordRule(guild, rules, def, exemptRoles) {
+  const base = {
+    name: def.name,
+    triggerType: AutoModerationRuleTriggerType.Keyword,
+    actions: block(def.customMessage),
+    exemptRoles,
+    reason: def.reason
+  };
   try {
-    if (existing) {
-      const meta = existing.triggerMetadata || {};
-      const inSync = sameList(meta.keywordFilter, []) &&
-        sameList(meta.regexPatterns, regexPatterns) &&
-        sameList(meta.allowList, def.allowList);
-      if (!inSync) {
-        await existing.edit({ triggerMetadata: desiredMeta, reason: `${def.reason} — tam kelime senkronizasyonu` });
-        console.log(`🔄 ${def.name} tam-kelime regex'leriyle güncellendi.`);
-      }
-    } else {
-      await guild.autoModerationRules.create({
-        name: def.name,
-        eventType: AutoModerationRuleEventType.MessageSend,
-        triggerType: AutoModerationRuleTriggerType.Keyword,
-        triggerMetadata: desiredMeta,
-        actions: [
-          { type: AutoModerationActionType.BlockMessage, metadata: { customMessage: def.customMessage } },
-          { type: AutoModerationActionType.Timeout, metadata: { durationSeconds: def.timeoutSeconds } }
-        ],
-        exemptRoles,
-        enabled: true,
-        reason: def.reason
-      });
-      console.log(`✅ ${def.name} kuralı oluşturuldu.`);
-    }
+    await upsertRule(guild, rules, {
+      ...base,
+      triggerMetadata: { keywordFilter: [], regexPatterns: buildStrictRegexChunks(def.words), allowList: def.allowList }
+    });
   } catch (err) {
     console.error(`⚠️ ${def.name} regex ile kurulamadı (${err.message}); jokersiz kelime listesine geçiliyor.`);
-    if (existing) {
-      await existing.edit({ triggerMetadata: fallbackMeta, reason: `${def.reason} — yedek senkronizasyon` }).catch(e =>
-        console.error(`❌ ${def.name} yedek senkronizasyonu da başarısız:`, e.message));
-    }
+    await upsertRule(guild, rules, {
+      ...base,
+      triggerMetadata: { keywordFilter: def.words, regexPatterns: [], allowList: def.allowList }
+    }).catch(e => console.error(`❌ ${def.name} yedek senkronizasyonu da başarısız:`, e.message));
   }
 }
 
@@ -176,8 +183,9 @@ function checkStrictRuleExecution(ruleName, content) {
 }
 
 /**
- * TMT sunucusundaki Otomod kurallarını kontrol eder ve yoksa/hatalıysa kurar.
- * @param {import('discord.js').Client} client 
+ * TMT sunucusundaki Otomod kurallarını her açılışta koddaki hâline senkronize eder
+ * (sadece eksikleri oluşturmak yetmez: eski sert eylemler/desenler canlıda kalıyordu).
+ * @param {import('discord.js').Client} client
  */
 async function ensureTMTAutoMod(client) {
   try {
@@ -187,83 +195,46 @@ async function ensureTMTAutoMod(client) {
       return;
     }
 
-    // Gerekli Rolleri Bul (Ordu Yönetimi, Moderatör Ekibi)
-    let exemptRoles = [];
-    const orduRole = guild.roles.cache.find(r => r.name.toLowerCase() === "ordu yönetimi");
-    const modRole = guild.roles.cache.find(r => r.name.toLowerCase() === "moderatör ekibi");
-    
-    if (orduRole) exemptRoles.push(orduRole.id);
-    if (modRole) exemptRoles.push(modRole.id);
+    // Muaf roller: Ordu Yönetimi, Moderatör Ekibi
+    await guild.roles.fetch().catch(() => null);
+    const exemptRoles = ["ordu yönetimi", "moderatör ekibi"]
+      .map(name => guild.roles.cache.find(r => r.name.toLocaleLowerCase("tr-TR") === name)?.id)
+      .filter(Boolean);
 
     const rules = await guild.autoModerationRules.fetch();
 
-    // ── 1.0 Kişisel Bilgilerin Koruması (BAN) ──
-    const rule1Name = `${RULE_PREFIX}1.0 Kişisel Bilgiler`;
-    if (!rules.some(r => r.name === rule1Name)) {
-      await guild.autoModerationRules.create({
-        name: rule1Name,
-        eventType: AutoModerationRuleEventType.MessageSend,
-        triggerType: AutoModerationRuleTriggerType.Keyword,
-        triggerMetadata: {
-          regexPatterns: PERSONAL_INFO_REGEX
-        },
-        actions: [
-          { type: AutoModerationActionType.BlockMessage, metadata: { customMessage: "Kişisel bilgi paylaşımı yasaktır. (Kural 1.0)" } }
-        ],
-        enabled: true,
-        reason: "TMT 1.0 Otomod Modülü"
-      });
-      console.log(`✅ ${rule1Name} kuralı oluşturuldu.`);
-    }
+    const keywordRegexRule = (name, regexPatterns, customMessage, reason) => ({
+      name,
+      triggerType: AutoModerationRuleTriggerType.Keyword,
+      triggerMetadata: { keywordFilter: [], regexPatterns, allowList: [] },
+      actions: block(customMessage),
+      exemptRoles,
+      reason
+    });
 
-    // ── 1.1 Toksik Kelime ve 1.2 Siyaset Moderasyonu (yalnızca tam kelime) ──
-    for (const def of STRICT_WORD_RULES) {
-      await syncStrictWordRule(guild, rules, def, exemptRoles);
-    }
-
-    // ── 1.3 Discord Bağlantı Moderasyonu ──
-    const rule4Name = `${RULE_PREFIX}1.3 Discord Linkleri`;
-    if (!rules.some(r => r.name === rule4Name)) {
-      await guild.autoModerationRules.create({
-        name: rule4Name,
-        eventType: AutoModerationRuleEventType.MessageSend,
-        triggerType: AutoModerationRuleTriggerType.Keyword,
-        triggerMetadata: {
-          regexPatterns: DISCORD_LINK_REGEX
-        },
-        actions: [
-          { type: AutoModerationActionType.BlockMessage, metadata: { customMessage: "Discord sunucu davet linki paylaşmak yasaktır. (Kural 1.3)" } },
-          { type: AutoModerationActionType.Timeout, metadata: { durationSeconds: 86400 } } // 1 Gün
-        ],
-        exemptRoles,
-        enabled: true,
-        reason: "TMT 1.3 Otomod Modülü"
-      });
-      console.log(`✅ ${rule4Name} kuralı oluşturuldu.`);
-    }
-
-    // ── 1.4 Etiket Spam Engeli ──
-    const rule5Name = `${RULE_PREFIX}1.4 Etiket Spam`;
-    if (!rules.some(r => r.name === rule5Name)) {
-      await guild.autoModerationRules.create({
-        name: rule5Name,
-        eventType: AutoModerationRuleEventType.MessageSend,
+    const steps = [
+      () => upsertRule(guild, rules, keywordRegexRule(
+        `${RULE_PREFIX}1.0 Kişisel Bilgiler`, PERSONAL_INFO_REGEX,
+        "Telefon numarası gibi kişisel bilgiler paylaşılamaz. (Kural 1.0)", "TMT 1.0 Otomod Modülü")),
+      ...STRICT_WORD_RULES.map(def => () => syncStrictWordRule(guild, rules, def, exemptRoles)),
+      () => upsertRule(guild, rules, keywordRegexRule(
+        `${RULE_PREFIX}1.3 Discord Linkleri`, DISCORD_LINK_REGEX,
+        "Başka sunucuların davet linkleri paylaşılamaz. (Kural 1.3)", "TMT 1.3 Otomod Modülü")),
+      () => upsertRule(guild, rules, {
+        name: `${RULE_PREFIX}1.4 Etiket Spam`,
         triggerType: AutoModerationRuleTriggerType.MentionSpam,
-        triggerMetadata: {
-          mentionTotalLimit: 3
-        },
-        actions: [
-          { type: AutoModerationActionType.BlockMessage, metadata: { customMessage: "Çok fazla kişiyi etiketlediniz! (Kural 1.4)" } },
-          { type: AutoModerationActionType.Timeout, metadata: { durationSeconds: 600 } } // 10 Dakika
-        ],
+        triggerMetadata: { mentionTotalLimit: MENTION_LIMIT, mentionRaidProtectionEnabled: true },
+        actions: block(`Tek mesajda en fazla ${MENTION_LIMIT} kişi/rol etiketleyebilirsin. (Kural 1.4)`),
         exemptRoles,
-        enabled: true,
         reason: "TMT 1.4 Otomod Modülü"
-      });
-      console.log(`✅ ${rule5Name} kuralı oluşturuldu.`);
+      })
+    ];
+
+    for (const step of steps) {
+      await step().catch(err => console.error("❌ [TMT AutoMod] Kural senkronizasyonu:", err.message));
     }
 
-    console.log("✅ TMT Otomod kuralları doğrulandı.");
+    console.log("✅ TMT Otomod kuralları senkronize edildi (yalnızca engelleme, otomatik susturma yok).");
   } catch (err) {
     console.error("❌ TMT Otomod kuralları kontrolünde hata:", err.message);
   }
@@ -275,5 +246,7 @@ module.exports = {
   findStrictMatch,
   buildStrictRegexChunks,
   STRICT_WORD_RULES,
+  PERSONAL_INFO_REGEX,
+  MENTION_LIMIT,
   RULE_PREFIX
 };

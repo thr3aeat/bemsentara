@@ -39,6 +39,10 @@ async function ensureTMTRules(client) {
           console.log(`[TMT Rules] Kanal içeriği beklenenden farklı (${rulesCount}/${automodCount}), V2 kurallar yeniden gönderiliyor...`);
           await postTMTRules(client, { clear: true }); // ensureTMTAutoMod'u da çalıştırır
           autoModSynced = true;
+        } else if (automodChannel) {
+          // Kanal düzgünse otomod açıklamalarını yerinde güncelle (ceza metinleri vb. değiştiğinde)
+          const { syncAutomodRulesInPlace } = require("./tmtRulesService");
+          await syncAutomodRulesInPlace(automodChannel, client.user.id);
         }
       }
     }

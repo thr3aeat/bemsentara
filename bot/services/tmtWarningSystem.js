@@ -4,106 +4,81 @@ const { saveStoreNow } = require("../../models/Store");
 
 const TMT_WARN_LOG_CHANNEL_ID = "1514583180173381682";
 
+// Yalnızca bu kurallar uyarı sayar. 1.0 (telefon), 1.2 (siyaset) ve 1.4 (etiket) sadece mesajı engeller.
+const COUNTED_RULES = ["1.1", "1.3"];
+// Son ihlalin üzerinden bu kadar zaman geçtiyse sayaç sıfırlanır.
+const WARNING_RESET_MS = 7 * 24 * 60 * 60 * 1000;
+// Kademeli ceza: ilk 3 ihlal sadece uyarı. Otomatik ban YOK; ağır durumlar moderatörlere kalır.
+const PENALTIES = {
+  4: { ms: 5 * 60 * 1000, label: "5 dakika" },
+  5: { ms: 30 * 60 * 1000, label: "30 dakika" },
+  6: { ms: 3 * 60 * 60 * 1000, label: "3 saat" }
+};
+const penaltyFor = (count) => PENALTIES[Math.min(count, 6)] || null;
+
 async function handleTMTAutoModViolation(execution, client) {
   try {
     const { ruleId, userId, content, matchedKeyword } = execution;
     const guild = execution.guild;
-    
-    // Fetch the rule to check its name
+
     const rule = await guild.autoModerationRules.fetch(ruleId).catch(() => null);
     if (!rule) return;
-
-    // Ignore 1.0 Kişisel Bilgiler because it has its own instant ban handler
-    if (rule.name.includes("1.0 Kişisel Bilgiler")) return;
+    if (!COUNTED_RULES.some(id => rule.name.includes(` ${id} `))) return;
 
     const member = await guild.members.fetch(userId).catch(() => null);
     if (!member || member.user.bot) return;
 
-    // Get or create user from DB/Store
     let dbUser = await User.findOne({ discordId: userId });
     if (!dbUser) {
-      dbUser = await User.create({ discordId: userId, robloxUsername: member.user.username });
+      dbUser = new User({ discordId: userId, discordUsername: member.user.username });
     }
 
-    // Initialize/Increment warnings
-    if (!dbUser.tmtWarnings) {
-      dbUser.tmtWarnings = 0;
-    }
-    dbUser.tmtWarnings += 1;
+    const now = Date.now();
+    const last = dbUser.tmtLastWarningAt ? new Date(dbUser.tmtLastWarningAt).getTime() : 0;
+    if (!last || now - last > WARNING_RESET_MS) dbUser.tmtWarnings = 0;
+    dbUser.tmtWarnings = (dbUser.tmtWarnings || 0) + 1;
+    dbUser.tmtLastWarningAt = new Date(now);
     await dbUser.save();
     saveStoreNow();
 
     const warnCount = dbUser.tmtWarnings;
-    let actionTaken = "Uyarı";
-    let durationText = "";
-    let timeoutMs = 0;
-    let shouldBan = false;
+    const penalty = penaltyFor(warnCount);
+    const ruleLabel = rule.name.replace(/^\[TMT\]\s*/, "");
 
-    if (warnCount === 4) {
-      timeoutMs = 10 * 60 * 1000; // 10 minutes
-      actionTaken = "10 Dakika Susturma";
-      durationText = "10 dakika";
-    } else if (warnCount === 5) {
-      timeoutMs = 60 * 60 * 1000; // 1 hour
-      actionTaken = "1 Saat Susturma";
-      durationText = "1 saat";
-    } else if (warnCount === 6) {
-      timeoutMs = 24 * 60 * 60 * 1000; // 1 day
-      actionTaken = "1 Gün Susturma";
-      durationText = "1 gün";
-    } else if (warnCount >= 7) {
-      shouldBan = true;
-      actionTaken = "Sunucudan Yasaklama (Ban)";
+    // Kısa, sakin bir DM — yalnızca ceza uygulandığında veya 3. uyarıda (her küfürde DM spamı yok)
+    if (penalty || warnCount === 3) {
+      const lines = [
+        `**TMT · Otomod bildirimi**`,
+        `Mesajın **${ruleLabel}** kuralı nedeniyle gönderilmedi.`,
+        penalty
+          ? `Son 7 günde ${warnCount}. ihlal olduğu için **${penalty.label}** susturuldun.`
+          : `Son 7 günde 3. ihlal. Bir sonrakinde kısa süreli susturma uygulanacak.`,
+        `-# Yanlışlıkla olduysa moderatörlere yazabilirsin. Sayaç 7 gün ihlalsiz geçince sıfırlanır.`
+      ];
+      await member.user.send(lines.join("\n")).catch(() => {});
     }
 
-    // DM Warning
-    let dmMsg = `⚠️ **[TMT] AutoMod Uyarısı!**\n` +
-      `TMT sunucusunda **${rule.name}** kuralını ihlal ettiniz.\n` +
-      `**İhlal Edilen Mesaj:** \`${content || "Mesaj içeriği bulunamadı"}\`\n` +
-      `**Toplam Uyarı Sayınız:** ${warnCount}/3 (3 uyarıdan sonra cezai işlem uygulanır.)\n\n`;
-
-    if (timeoutMs > 0) {
-      dmMsg += `❌ Çok fazla kural ihlali yaptığınız için **${durationText}** boyunca susturuldunuz.`;
-    } else if (shouldBan) {
-      dmMsg += `🚫 Sınırı aştığınız için sunucudan süresiz olarak yasaklandınız.`;
-    } else {
-      dmMsg += `Lütfen kurallara dikkat edin, aksi takdirde susturma veya ban cezası alacaksınız.`;
-    }
-
-    await member.user.send(dmMsg).catch(() => {
-      console.log(`[TMT Warning] Could not send DM to user ${member.user.tag}`);
-    });
-
-    // Apply Punishment on Discord
-    if (timeoutMs > 0 && member.moderatable) {
-      await member.timeout(timeoutMs, `TMT AutoMod: 3+ Kural İhlali (${warnCount}. Uyarı)`).catch(err => {
+    if (penalty && member.moderatable) {
+      await member.timeout(penalty.ms, `TMT Otomod: ${warnCount}. ihlal (${ruleLabel})`).catch(err => {
         console.error(`[TMT Warning] Timeout error:`, err.message);
       });
-    } else if (shouldBan && member.bannable) {
-      await member.ban({ reason: `TMT AutoMod: Çok Fazla Kural İhlali (${warnCount}. Uyarı)` }).catch(err => {
-        console.error(`[TMT Warning] Ban error:`, err.message);
-      });
     }
 
-    // Log to Warning Channel
     const warnChannel = await guild.channels.fetch(TMT_WARN_LOG_CHANNEL_ID).catch(() => null);
     if (warnChannel && warnChannel.isSendable()) {
       const logEmbed = new EmbedBuilder()
-        .setTitle("⚠️ TMT AutoMod İhlal Kaydı")
-        .setColor(shouldBan ? 0xed4245 : timeoutMs > 0 ? 0xe67e22 : 0xf1c40f)
-        .setThumbnail(member.user.displayAvatarURL({ size: 128 }))
+        .setAuthor({ name: `${member.user.username} · ${member.id}`, iconURL: member.user.displayAvatarURL({ size: 64 }) })
+        .setColor(penalty ? 0xe67e22 : 0xf1c40f)
+        .setDescription(`${member} · **${ruleLabel}** · ${warnCount}. ihlal (7 gün)`)
         .addFields(
-          { name: "Kullanıcı", value: `${member.toString()}\n\`${member.id}\``, inline: true },
-          { name: "Kural", value: rule.name, inline: true },
-          { name: "Uyarı Sayısı", value: `**${warnCount}**`, inline: true },
-          { name: "Tetikleyen Kelime", value: matchedKeyword || "Regex/Spam", inline: true },
-          { name: "Uygulanan İşlem", value: `**${actionTaken}**`, inline: true },
-          { name: "Mesaj İçeriği", value: `\`\`\`${content || "İçerik Yok"}\`\`\``, inline: false }
+          { name: "Yakalanan", value: matchedKeyword ? `\`${matchedKeyword}\`` : "—", inline: true },
+          { name: "İşlem", value: penalty ? `${penalty.label} susturma` : "Sadece engellendi", inline: true },
+          { name: "Mesaj", value: `\`\`\`${String(content || "—").slice(0, 900)}\`\`\``, inline: false }
         )
-        .setFooter({ text: "TMT Otomatik Moderasyon Sistemi" })
+        .setFooter({ text: "TMT Otomod" })
         .setTimestamp();
 
-      await warnChannel.send({ embeds: [logEmbed] });
+      await warnChannel.send({ embeds: [logEmbed] }).catch(() => {});
     }
 
   } catch (error) {
@@ -112,7 +87,7 @@ async function handleTMTAutoModViolation(execution, client) {
 }
 
 /**
- * Discord AutoMod'un yanlış pozitifini geri alır: susturmayı kaldırır, uyarı yazmaz,
+ * Discord AutoMod'un yanlış pozitifini geri alır: uyarı yazmaz,
  * kullanıcıya bildirir ve engellenen mesajı kanala geri koyar.
  * Discord engelle ve sustur için ayrı olay gönderir; susturma her ikisinde de kaldırılır
  * (hangisinin önce geldiği belli değil), bildirim yalnızca engelleme olayında gönderilir.
@@ -122,12 +97,8 @@ async function undoTMTFalsePositive(execution, verdict) {
   const { guild, userId, channelId, content } = execution;
 
   try {
-    const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
-    if (member) {
-      await member.timeout(null, `TMT AutoMod yanlış pozitif — otomatik geri alındı (${verdict.ruleName})`).catch(err =>
-        console.error("[TMT AutoMod] Yanlış pozitif susturması kaldırılamadı:", err.message));
-    }
-
+    // Otomod artık kendiliğinden susturmadığı için burada susturma kaldırılmaz
+    // (aksi hâlde bir moderatörün verdiği susturmayı yanlışlıkla kaldırabilirdi).
     if (execution.action?.type !== AutoModerationActionType.BlockMessage) return;
     console.log(`[TMT AutoMod] Yanlış pozitif geri alındı: ${userId} — "${String(content).slice(0, 100)}"`);
 
@@ -135,7 +106,7 @@ async function undoTMTFalsePositive(execution, verdict) {
     const channel = channelId ? await guild.channels.fetch(channelId).catch(() => null) : null;
     if (channel?.isSendable?.()) {
       await channel.send({
-        content: `🤖 <@${userId}>, mesajın AutoMod tarafından **yanlışlıkla** engellendi; susturman kaldırıldı ve uyarı yazılmadı. Mesajın:\n${quoted}`,
+        content: `<@${userId}> mesajın otomod tarafından yanlışlıkla engellendi, uyarı sayılmadı. Mesajın:\n${quoted}`,
         allowedMentions: { users: [userId] }
       }).catch(() => {});
     }
@@ -152,7 +123,7 @@ async function undoTMTFalsePositive(execution, verdict) {
             { name: "Discord'un Yakaladığı", value: execution.matchedKeyword || execution.matchedContent || "?", inline: true },
             { name: "Mesaj İçeriği", value: `\`\`\`${String(content).slice(0, 1000)}\`\`\``, inline: false }
           )
-          .setFooter({ text: "Yasaklı kelime mesajda tek başına geçmiyordu; susturma kaldırıldı, uyarı sayılmadı." })
+          .setFooter({ text: "Yasaklı kelime mesajda tek başına geçmiyordu; uyarı sayılmadı." })
           .setTimestamp()]
       }).catch(() => {});
     }

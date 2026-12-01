@@ -260,9 +260,9 @@ const AUTOMOD_RULES = [
     title: "Kişisel Bilgilerin Koruması",
     color: COLORS.DANGER,
     description:
-      "Telefon numarası, isim-soyad vb. kişisel bilgilerin korunması amacıyla oluşturulmuş otomod modülü.",
-    penalty: "🚫 Sunucudan kalıcı yasaklama.",
-    exempt: null,
+      "Telefon numarası paylaşımını engeller. Kanal, kişi ve rol etiketleri, linkler ve normal sayılar etkilenmez.",
+    penalty: "Mesaj gönderilmez. Uyarı sayılmaz.",
+    exempt: "@Ordu Yönetimi ve @Moderatör Ekibi",
     extra: null,
   },
   {
@@ -271,8 +271,8 @@ const AUTOMOD_RULES = [
     title: "Toksik Kelime Moderasyonu",
     color: COLORS.PINK,
     description:
-      "Sohbet kanallarının kalitesini korumak amacıyla küfür, argo ve toksik ifadeleri engelleyen otomod modülü.",
-    penalty: "⏱️ 1 gün susturma.",
+      "Yalnızca ağır küfür ve hakaretleri engeller. Hafif atışmalar ve günlük kelimeler serbesttir.",
+    penalty: "Mesaj gönderilmez. İlk 3 ihlal sadece uyarıdır; 7 gün içinde tekrarında 5 dk → 30 dk → 3 saat susturma.",
     exempt: "@Ordu Yönetimi ve @Moderatör Ekibi · Destek-sistemi biletleri",
     extra: null,
   },
@@ -282,8 +282,8 @@ const AUTOMOD_RULES = [
     title: "Siyasi Parti Moderasyonu",
     color: COLORS.WARNING,
     description:
-      "Sohbet ortamında siyasi tartışmaların önüne geçmek için oluşturulmuş otomod modülü.",
-    penalty: "⏱️ 1 gün susturma.",
+      "Siyasi parti ve lider isimlerini engelleyerek siyasi tartışmaların önüne geçer.",
+    penalty: "Mesaj gönderilmez. Uyarı sayılmaz.",
     exempt: "@Ordu Yönetimi ve @Moderatör Ekibi",
     extra: null,
   },
@@ -293,8 +293,8 @@ const AUTOMOD_RULES = [
     title: "Discord Bağlantı Moderasyonu",
     color: COLORS.INFO,
     description:
-      "Sunucu içinde izinsiz Discord davet bağlantısı paylaşımını engelleyen otomod modülü.",
-    penalty: "⏱️ 1 gün susturma.",
+      "Başka sunuculara ait Discord davet linklerini engeller. Kanal ve mesaj linkleri serbesttir.",
+    penalty: "Mesaj gönderilmez. 1.1 ile aynı kademeli uyarı sistemine tabidir.",
     exempt: "@Ordu Yönetimi ve @Moderatör Ekibi · Destek-sistemi biletleri",
     extra: null,
   },
@@ -304,10 +304,10 @@ const AUTOMOD_RULES = [
     title: "Etiket Spam Engeli",
     color: COLORS.TEAL,
     description:
-      "Ghost tag ve toplu etiket spamını engelleyen otomod modülü.",
-    penalty: "⏱️ 10 dakika susturma.",
+      "Toplu etiket spamını engeller. Kanal etiketleri sayılmaz.",
+    penalty: "Mesaj gönderilmez. Uyarı sayılmaz.",
     exempt: "@Ordu Yönetimi ve @Moderatör Ekibi",
-    extra: { name: "📊 Etiket Sınırı", value: "Maksimum **3** etiket" },
+    extra: { name: "📊 Etiket Sınırı", value: "Tek mesajda en fazla **10** farklı kişi/rol" },
   },
 ];
 
@@ -390,12 +390,13 @@ async function postServerRules(channel) {
  * Otomod kurallarını kanalına gönderir (Components V2).
  * @param {import("discord.js").TextChannel} channel
  */
-async function postAutomodRules(channel) {
-  const payloads = [
+function buildAutomodPayloads() {
+  return [
     buildV2Card(
       "🤖 Otomod Kuralları",
       "> Sunucumuzda aktif olan otomatik moderasyon modülleri. Her modülün neyi engellediğini, " +
-        "hangi rollerin muaf olduğunu ve ihlal durumundaki cezayı aşağıda bulabilirsin."
+        "hangi rollerin muaf olduğunu ve ihlal durumunda ne olacağını aşağıda bulabilirsin. " +
+        "Otomod kendiliğinden kimseyi banlamaz."
     ),
     ...AUTOMOD_RULES.map((rule) => buildV2Card(
       `${rule.emoji} ${rule.id} · ${rule.title}`,
@@ -408,7 +409,23 @@ async function postAutomodRules(channel) {
       `Otomod Modülü ${rule.id}`
     )),
   ];
-  await sendSequential(channel, payloads);
+}
+
+async function postAutomodRules(channel) {
+  await sendSequential(channel, buildAutomodPayloads());
+}
+
+/** Otomod kanalındaki mevcut mesajları silmeden güncel metinle düzenler. */
+async function syncAutomodRulesInPlace(channel, botUserId) {
+  const msgs = await channel.messages.fetch({ limit: 50 }).catch(() => null);
+  if (!msgs) return false;
+  const ours = [...msgs.values()].filter(m => m.author.id === botUserId).sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+  const payloads = buildAutomodPayloads();
+  if (ours.length !== payloads.length) return false;
+  for (let i = 0; i < payloads.length; i++) {
+    await ours[i].edit({ components: payloads[i].components }).catch(err => console.error("[TMT Rules] Otomod mesajı düzenlenemedi:", err.message));
+  }
+  return true;
 }
 
 /**
@@ -456,6 +473,7 @@ const RULES_MESSAGE_COUNTS = { rules: SERVER_RULES.length + 2, automod: AUTOMOD_
 
 module.exports = {
   RULES_MESSAGE_COUNTS,
+  syncAutomodRulesInPlace,
   postTMTRules,
   postServerRules,
   postAutomodRules,
