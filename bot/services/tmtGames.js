@@ -182,31 +182,7 @@ async function handleTMTGames(message, client) {
 
   // 1. Honeypot (Tuzak Kanalı)
   if (channelId === TMT_HONEYPOT_CHANNEL_ID) {
-    if (require('./profanityAutomodService').isProtectedUser(message.author.id)) return true;
-    try {
-      // Mesajı sil
-      await message.delete().catch(() => {});
-
-      // Kick'lemeden önce itiraz DM'i gönder (kick sonrası DM gönderilemeyebilir)
-      try {
-        const { sendAppealDM } = require('./banAppeal');
-        await sendAppealDM(
-          message.author,
-          message.guild.name,
-          message.guild.id,
-          'Honeypot (Tuzak) kanalına mesaj gönderdi.',
-          'honeypot'
-        );
-      } catch (_) {}
-
-      // Kullanıcıyı sunucudan at
-      if (message.member && message.member.kickable) {
-        await message.member.kick("Honeypot (Tuzak) kanalına mesaj gönderdi.");
-      }
-    } catch (err) {
-      console.error("[Honeypot] Kick error:", err.message);
-    }
-    return true;
+    return require('./tmtHoneypotService').handleHoneypotMessage(message, client);
   }
 
   // 2. OwO Game

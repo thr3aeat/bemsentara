@@ -98,6 +98,11 @@ const GUILD_SYNC_MAP = {
 async function handleButtonInteraction(interaction) {
   const { customId } = interaction;
 
+  // TMT honeypot: istatistik/bilgi paneli
+  if (customId === "tmt_honeypot_info") {
+    return require("../services/tmtHoneypotService").handleHoneypotButton(interaction);
+  }
+
   // TMT ordu transfer başvurusu
   if (customId === "tmt_transfer_open") {
     return require("../services/tmtTransferService").showTransferModal(interaction);
