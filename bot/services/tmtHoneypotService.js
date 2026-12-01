@@ -28,6 +28,8 @@ const IMAGE_NAME = 'honeypot.png';
 const IMAGE_PATH = path.join(__dirname, '..', 'assets', IMAGE_NAME);
 const BAN_REASON = 'Honeypot: tuzak kanala mesaj gönderdi (spam bot / ele geçirilmiş hesap şüphesi)';
 const DAY = 24 * 60 * 60 * 1000;
+const UNBAN_LINK_TTL = 14 * DAY;      // DM'deki "Yasağımı Kaldır" linki bu süre geçerli
+const SELF_UNBAN_COOLDOWN = 7 * DAY;  // Kendi yasağını kaldıran biri bu süre içinde tekrar yakalanırsa link verilmez
 
 // ── Kalıcı istatistik ────────────────────────────────────────────────────────
 function getMeta() {
@@ -125,7 +127,8 @@ function buildInfo(guild) {
       'Üyelerin görebildiği ama normal kullanım için olmayan bir kanalı izler. Spam botları ve ele geçirilmiş ' +
       'hesaplar, sunucuyu tararken veya kanallara toplu mesaj atarken bu kanala da yazabilir.\n\n' +
       'Bu kanala mesaj gönderildiğinde hesap otomatik olarak **yasaklanır** ve son 1 saatte attığı mesajlar ' +
-      'temizlenir. Yanlışlıkla yasaklanan kişiler DM\'den gelen itiraz bağlantısını kullanabilir.'
+      'temizlenir. Gerçek bir kişiysen DM\'den gelen **Yasağımı Kaldır** butonuyla, robot olmadığını doğrulayıp ' +
+      'yasağını hemen kaldırabilirsin.'
     ))
     .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Large).setDivider(true))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
@@ -191,6 +194,129 @@ function scheduleRefresh(client) {
   }, 5000);
 }
 
+// ── Kendi yasağını kaldırma (DM linki + reCAPTCHA) ──────────────────────────
+const crypto = require('crypto');
+
+function sign(userId, issuedAt) {
+  const { SESSION_SECRET } = require('../../config');
+  return crypto.createHmac('sha256', String(SESSION_SECRET)).update(`honeypot-unban:${userId}:${issuedAt}`).digest('hex').slice(0, 32);
+}
+
+function buildUnbanUrl(userId) {
+  const { BASE_URL } = require('../../config');
+  const i = Date.now().toString(36);
+  return `${BASE_URL || 'https://ekoyildiz.duckdns.org'}/honeypot/unban?u=${userId}&i=${i}&s=${sign(userId, i)}`;
+}
+
+/** Linki doğrular. Geçerliyse issuedAt (ms) döner, değilse hata mesajı. */
+function checkUnbanLink({ u, i, s }) {
+  if (!/^\d{17,20}$/.test(String(u || '')) || !/^[0-9a-z]{1,12}$/.test(String(i || '')) || !/^[0-9a-f]{32}$/.test(String(s || ''))) {
+    return { error: 'Bağlantı geçersiz.' };
+  }
+  const expected = sign(u, i);
+  if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(s)))) return { error: 'Bağlantı geçersiz.' };
+  const issuedAt = parseInt(i, 36);
+  if (!issuedAt || Date.now() - issuedAt > UNBAN_LINK_TTL) return { error: 'Bu bağlantının süresi dolmuş. Moderatörlerle iletişime geç.' };
+  return { issuedAt };
+}
+
+function canSelfUnban(userId) {
+  const meta = getMeta();
+  const last = meta?.selfUnbans?.[userId];
+  return !last || Date.now() - new Date(last).getTime() > SELF_UNBAN_COOLDOWN;
+}
+
+async function getUnbanInfo(client, query) {
+  const check = checkUnbanLink(query);
+  if (check.error) return { valid: false, error: check.error };
+  const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
+  const user = await client.users.fetch(query.u).catch(() => null);
+  const ban = guild && await guild.bans.fetch(query.u).catch(() => null);
+  return {
+    valid: true,
+    banned: !!ban,
+    guildName: guild?.name || 'TMT',
+    displayName: user?.globalName || user?.username || null,
+    username: user?.username || null,
+    avatar: user?.displayAvatarURL?.({ size: 128, extension: 'png' }) || null
+  };
+}
+
+/** reCAPTCHA geçildikten sonra çağrılır: yasağı kaldırır ve tek kullanımlık davet döner. */
+async function selfUnban(client, query) {
+  const check = checkUnbanLink(query);
+  if (check.error) return { ok: false, error: check.error };
+  const userId = query.u;
+
+  const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
+  if (!guild) return { ok: false, error: 'Sunucuya şu an ulaşılamıyor. Biraz sonra tekrar dene.' };
+
+  const ban = await guild.bans.fetch(userId).catch(() => null);
+  if (ban) {
+    if (!String(ban.reason || '').startsWith('Honeypot')) {
+      return { ok: false, error: 'Bu yasak tuzak kanal yüzünden verilmemiş; buradan kaldırılamaz. Moderatörlerle iletişime geç.' };
+    }
+    if (!canSelfUnban(userId)) {
+      return { ok: false, error: 'Kısa süre içinde tekrar yakalandığın için yasağını kendin kaldıramazsın. Moderatörlerle iletişime geç.' };
+    }
+    await guild.bans.remove(userId, 'Honeypot: kullanıcı reCAPTCHA ile doğrulayıp yasağını kaldırdı');
+    const meta = getMeta();
+    if (meta) {
+      meta.selfUnbans = { ...(meta.selfUnbans || {}), [userId]: new Date().toISOString() };
+      persist(meta);
+    }
+    console.log(`[Honeypot] ${userId} yasağını kendisi kaldırdı.`);
+  }
+
+  // Tek kullanımlık, 1 gün geçerli davet
+  let inviteUrl = null;
+  try {
+    const { TMT_RULES_CHANNEL_ID } = require('../../config');
+    const channel = await guild.channels.fetch(TMT_RULES_CHANNEL_ID).catch(() => null)
+      || guild.systemChannel
+      || guild.channels.cache.find(c => c.isTextBased?.() && c.permissionsFor?.(guild.members.me)?.has('CreateInstantInvite'));
+    const invite = channel && await channel.createInvite({ maxAge: 86400, maxUses: 1, unique: true, reason: 'Honeypot yasağı kaldırıldı' });
+    inviteUrl = invite?.url || null;
+  } catch (err) {
+    console.warn('[Honeypot] Davet oluşturulamadı:', err.message);
+  }
+
+  return { ok: true, alreadyUnbanned: !ban, inviteUrl, guildName: guild.name };
+}
+
+function buildBanDm(guildName, unbanUrl) {
+  const container = new ContainerBuilder()
+    .addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`## ${guildName} sunucusundan yasaklandın`),
+          new TextDisplayBuilder().setContent(
+            'Hesabın, kimsenin yazmaması gereken **tuzak (honeypot) kanalına** mesaj gönderdi. Bu genelde spam ' +
+            'botlarının veya ele geçirilmiş hesapların yaptığı bir şeydir.'
+          )
+        )
+        .setThumbnailAccessory(new ThumbnailBuilder().setURL(`attachment://${IMAGE_NAME}`))
+    )
+    .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      '**Gerçek bir kişiysen yasağını hemen kaldırabilirsin:**\n' +
+      '1. Aşağıdaki **Yasağımı Kaldır** butonuna bas.\n' +
+      '2. Açılan sayfada **Ben robot değilim** kutucuğunu işaretle.\n' +
+      '3. Yasağın kalkar ve sunucuya geri dönmen için davet linki verilir.\n\n' +
+      'Bu mesajı sen göndermediysen hesabın ele geçirilmiş olabilir: **Discord şifreni değiştir** ve ' +
+      'iki adımlı doğrulamayı aç.'
+    ))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setLabel('Yasağımı Kaldır').setStyle(ButtonStyle.Link).setURL(unbanUrl)
+    ))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Link 14 gün geçerlidir ve yalnızca sana özeldir.'));
+  return {
+    components: [container],
+    files: [new AttachmentBuilder(IMAGE_PATH, { name: IMAGE_NAME })],
+    flags: MessageFlags.IsComponentsV2
+  };
+}
+
 // ── Tuzak tetiklenince ───────────────────────────────────────────────────────
 async function handleHoneypotMessage(message, client) {
   const { isProtectedUser, isAutomodExempt } = require('./profanityAutomodService');
@@ -208,11 +334,16 @@ async function handleHoneypotMessage(message, client) {
     return true;
   }
 
-  // Yasaklamadan önce itiraz DM'i (sonrasında DM gidemeyebilir)
+  // Yasaklamadan önce DM (sonrasında ortak sunucu kalmayınca DM gidemeyebilir).
+  // Kendi yasağını kaldırma hakkı yoksa (kısa sürede tekrar yakalandıysa) moderatör itirazı gönderilir.
   try {
-    const { sendAppealDM } = require('./banAppeal');
-    await sendAppealDM(message.author, message.guild.name, message.guild.id,
-      'Tuzak (honeypot) kanalına mesaj gönderdi. Hesabın ele geçirilmiş olabilir; şifreni değiştirip itiraz edebilirsin.', 'ban');
+    if (canSelfUnban(message.author.id)) {
+      await message.author.send(buildBanDm(message.guild.name, buildUnbanUrl(message.author.id)));
+    } else {
+      const { sendAppealDM } = require('./banAppeal');
+      await sendAppealDM(message.author, message.guild.name, message.guild.id,
+        'Tuzak (honeypot) kanalına tekrar mesaj gönderdi.', 'ban');
+    }
   } catch (_) {}
 
   try {
@@ -233,6 +364,11 @@ async function handleHoneypotButton(interaction) {
 
 module.exports = {
   INFO_BUTTON_ID,
+  buildUnbanUrl,
+  checkUnbanLink,
+  getUnbanInfo,
+  selfUnban,
+  buildBanDm,
   ensureHoneypotPanel,
   handleHoneypotMessage,
   handleHoneypotButton,

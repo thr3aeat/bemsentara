@@ -1164,6 +1164,78 @@ async function fetchDiscordProfile(discordId) {
   }
 }
 
+// reCAPTCHA doğrulaması. Google'a ulaşılamazsa kullanıcıyı kilitlememek için isteği geçirir
+// (kod/link zaten kişiye özel Discord DM'inden geliyor).
+async function verifyRecaptcha(captchaToken, req) {
+  const axios = require("axios");
+  try {
+    const params = new URLSearchParams({
+      secret: RECAPTCHA_SECRET_KEY || "6LeNZYQtAAAAAFFgURxsR8kugaDSdqkz0HudOqiD",
+      response: String(captchaToken),
+    });
+    const ip = (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.ip;
+    if (ip) params.append("remoteip", ip);
+    const r = await axios.post("https://www.google.com/recaptcha/api/siteverify", params.toString(), {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      timeout: 8000,
+    });
+    if (!r?.data?.success) console.warn("[recaptcha] reddedildi:", r?.data?.["error-codes"]);
+    return !!r?.data?.success;
+  } catch (netErr) {
+    console.warn("[recaptcha] servise ulaşılamadı, istek geçirildi:", netErr.message);
+    return true;
+  }
+}
+
+// ── Honeypot: kendi yasağını kaldırma ──────────────────────────────────────
+function honeypotQuery(src) {
+  return { u: String(src?.u || ""), i: String(src?.i || ""), s: String(src?.s || "") };
+}
+
+router.get("/honeypot/unban", (req, res) => {
+  const siteKey = RECAPTCHA_SITE_KEY || "6LeNZYQtAAAAAOe0UXQYO_oU_wwUeQBxr4KMHy8x";
+  res.set("Cache-Control", "no-store");
+  return res.send(renderBotVerifyPage({ code: "", siteKey, mode: "unban", unban: honeypotQuery(req.query) }));
+});
+
+router.get("/api/honeypot/unban-info", async (req, res) => {
+  try {
+    const { getDiscordClient } = require("../../bot/discordClient");
+    const client = getDiscordClient();
+    if (!client || !client.isReady()) return res.status(503).json({ valid: false, error: "Bot şu an hazır değil. Biraz sonra tekrar dene." });
+    const info = await require("../../bot/services/tmtHoneypotService").getUnbanInfo(client, honeypotQuery(req.query));
+    res.json(info);
+  } catch (err) {
+    console.error("[honeypot-unban-info]", err);
+    res.status(500).json({ valid: false, error: "Sunucu hatası." });
+  }
+});
+
+router.post("/api/honeypot/unban", async (req, res) => {
+  const { captchaToken } = req.body || {};
+  if (!captchaToken) return res.status(400).json({ error: "Lütfen \"Ben robot değilim\" kutucuğunu işaretleyin." });
+  try {
+    if (!(await verifyRecaptcha(captchaToken, req))) {
+      return res.status(400).json({ error: "Robot doğrulaması başarısız oldu. Kutucuğu tekrar işaretleyin.", captchaFailed: true });
+    }
+    const { getDiscordClient } = require("../../bot/discordClient");
+    const client = getDiscordClient();
+    if (!client || !client.isReady()) return res.status(503).json({ error: "Bot şu an hazır değil. Biraz sonra tekrar dene." });
+    const result = await require("../../bot/services/tmtHoneypotService").selfUnban(client, honeypotQuery(req.body));
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    logger.log(`[HONEYPOT] ${req.body.u} reCAPTCHA ile yasağını kaldırdı.`, "auth");
+    res.json({
+      success: true,
+      message: result.alreadyUnbanned ? "Yasağın zaten kaldırılmış." : "Yasağın kaldırıldı.",
+      inviteUrl: result.inviteUrl,
+      guildName: result.guildName,
+    });
+  } catch (err) {
+    console.error("[honeypot-unban]", err);
+    res.status(500).json({ error: "Beklenmeyen bir hata oluştu. Lütfen tekrar deneyin." });
+  }
+});
+
 // Kod hakkında bilgi (sayfada "Merhaba, X" göstermek için)
 router.get("/api/auth/bot-verify-info", async (req, res) => {
   const code = normalizeVerifyCode(req.query.code);
@@ -1197,27 +1269,7 @@ router.post("/api/auth/bot-verify-code", async (req, res) => {
   if (!captchaToken) return res.status(400).json({ error: "Lütfen \"Ben robot değilim\" kutucuğunu işaretleyin." });
 
   try {
-    // reCAPTCHA doğrulaması. Google'a ulaşılamazsa kullanıcıyı kilitlememek için
-    // isteği geçiriyoruz (kod zaten Discord'dan, kişiye özel geliyor).
-    const axios = require("axios");
-    let captchaOk = false;
-    try {
-      const params = new URLSearchParams({
-        secret: RECAPTCHA_SECRET_KEY || "6LeNZYQtAAAAAFFgURxsR8kugaDSdqkz0HudOqiD",
-        response: String(captchaToken),
-      });
-      const ip = (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.ip;
-      if (ip) params.append("remoteip", ip);
-      const r = await axios.post("https://www.google.com/recaptcha/api/siteverify", params.toString(), {
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        timeout: 8000,
-      });
-      captchaOk = !!r?.data?.success;
-      if (!captchaOk) console.warn("[bot-verify-code] reCAPTCHA reddedildi:", r?.data?.["error-codes"]);
-    } catch (netErr) {
-      console.warn("[bot-verify-code] reCAPTCHA servisine ulaşılamadı, istek geçirildi:", netErr.message);
-      captchaOk = true;
-    }
+    const captchaOk = await verifyRecaptcha(captchaToken, req);
     if (!captchaOk) {
       return res.status(400).json({ error: "Robot doğrulaması başarısız oldu. Kutucuğu tekrar işaretleyin.", captchaFailed: true });
     }
@@ -1286,7 +1338,7 @@ router.get("/verify", (req, res) => {
   return res.send(renderBotVerifyPage({ code, siteKey }));
 });
 
-function renderBotVerifyPage({ code, siteKey }) {
+function renderBotVerifyPage({ code, siteKey, mode = "verify", unban = null }) {
   return `<!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -1399,7 +1451,7 @@ function renderBotVerifyPage({ code, siteKey }) {
         <span class="code-chip" id="chip" style="display:none"></span>
       </div>
 
-      <h1>Hesabını doğrula</h1>
+      <h1 id="form-title">Hesabını doğrula</h1>
       <p class="lead" id="lead">Tek adım kaldı. Kutucuğu işaretle, doğrulama otomatik tamamlansın.</p>
 
       <div class="field" id="code-field">
@@ -1415,16 +1467,16 @@ function renderBotVerifyPage({ code, siteKey }) {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16h.01"/></svg>
         <span id="alert-text"></span>
       </div>
-      <p class="hint">Kod 30 dakika geçerlidir · Discord'da herhangi bir komut kullanarak yeni kod alabilirsin.</p>
+      <p class="hint" id="hint">Kod 30 dakika geçerlidir · Discord'da herhangi bir komut kullanarak yeni kod alabilirsin.</p>
     </section>
 
     <section class="done" id="done-view">
       <div class="check"><svg width="34" height="34" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="#2fd18b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
       <h1 id="done-title">Doğrulama tamamlandı</h1>
-      <p class="lead">Hesabın aktif. Discord'a dönüp komutlarını hemen kullanmaya başlayabilirsin.</p>
+      <p class="lead" id="done-lead">Hesabın aktif. Discord'a dönüp komutlarını hemen kullanmaya başlayabilirsin.</p>
       <div class="actions">
-        <a class="btn" href="https://discord.com/channels/@me" style="text-decoration:none">Discord'a dön</a>
-        <a class="btn ghost" href="/" style="text-decoration:none">Sentara paneline git</a>
+        <a class="btn" id="done-primary" href="https://discord.com/channels/@me" style="text-decoration:none">Discord'a dön</a>
+        <a class="btn ghost" id="done-secondary" href="/" style="text-decoration:none">Sentara paneline git</a>
       </div>
     </section>
   </div>
@@ -1435,19 +1487,31 @@ function renderBotVerifyPage({ code, siteKey }) {
 <script>
 (function(){
   var INITIAL_CODE = ${JSON.stringify(code)};
+  var MODE = ${JSON.stringify(mode)};
+  var UNBAN = ${JSON.stringify(unban || {}).replace(/</g, "\\u003c")};
+  var IS_UNBAN = MODE === 'unban';
   var SITE_KEY = ${JSON.stringify(siteKey)};
   var $ = function(id){ return document.getElementById(id); };
   var codeInput = $('code'), btn = $('btn'), btnText = $('btn-text');
   var widgetId = null, token = '', busy = false;
 
-  function currentCode(){ return (INITIAL_CODE || codeInput.value).toUpperCase().replace(/[^A-Z0-9]/g,''); }
+  function currentCode(){ return IS_UNBAN ? 'UNBAN' : (INITIAL_CODE || codeInput.value).toUpperCase().replace(/[^A-Z0-9]/g,''); }
   function showError(t){ $('alert-text').textContent = t; $('alert').classList.add('show'); }
   function clearError(){ $('alert').classList.remove('show'); }
   function refreshBtn(){ btn.disabled = busy || !token || currentCode().length < 4; }
-  function setLoading(on){ busy = on; btn.classList.toggle('loading', on); btnText.textContent = on ? 'Doğrulanıyor' : 'Doğrula'; refreshBtn(); }
+  var btnLabel = 'Doğrula';
+  function setLoading(on){ busy = on; btn.classList.toggle('loading', on); btnText.textContent = on ? 'Doğrulanıyor' : btnLabel; refreshBtn(); }
 
-  // Kod yoksa elle giriş alanını aç
-  if (!INITIAL_CODE) {
+  if (IS_UNBAN) {
+    document.title = 'Yasak Kaldırma · Sentara';
+    $('form-title').textContent = 'Yasağını kaldır';
+    $('lead').textContent = "Tuzak kanal yasağını kaldırmak için robot olmadığını doğrula. Kutucuğu işaretlemen yeterli.";
+    $('hint').textContent = 'Link 14 gün geçerlidir · Yalnızca tuzak kanal yasakları buradan kaldırılabilir.';
+    btnLabel = 'Yasağımı kaldır';
+    btnText.textContent = btnLabel;
+    loadInfo();
+  } else if (!INITIAL_CODE) {
+    // Kod yoksa elle giriş alanını aç
     $('code-field').style.display = 'block';
     $('lead').textContent = "Discord'daki doğrulama kodunu gir ve kutucuğu işaretle.";
     $('who').style.display = 'none';
@@ -1459,7 +1523,10 @@ function renderBotVerifyPage({ code, siteKey }) {
   }
 
   function loadInfo(code){
-    fetch('/api/auth/bot-verify-info?code=' + encodeURIComponent(code))
+    var infoUrl = IS_UNBAN
+      ? '/api/honeypot/unban-info?' + new URLSearchParams(UNBAN).toString()
+      : '/api/auth/bot-verify-info?code=' + encodeURIComponent(code);
+    fetch(infoUrl)
       .then(function(r){ return r.json(); })
       .then(function(d){
         var av = $('av'); av.classList.remove('skeleton');
@@ -1472,6 +1539,7 @@ function renderBotVerifyPage({ code, siteKey }) {
         }
         $('who-name').textContent = d.displayName || 'Discord kullanıcısı';
         $('who-sub').textContent = d.username ? '@' + d.username : 'Discord hesabı';
+        if (IS_UNBAN && d.banned === false) $('lead').textContent = 'Yasağın zaten kaldırılmış görünüyor. Kutucuğu işaretlersen sunucuya dönmen için davet linki alırsın.';
         if (d.alreadyVerified) $('lead').textContent = 'Bu hesap zaten doğrulanmış görünüyor. Yine de onaylamak için kutucuğu işaretleyebilirsin.';
       })
       .catch(function(){ $('av').classList.remove('skeleton'); $('who-name').textContent = 'Discord kullanıcısı'; });
@@ -1512,15 +1580,26 @@ function renderBotVerifyPage({ code, siteKey }) {
     if (!token) { showError('Lütfen "Ben robot değilim" kutucuğunu işaretle.'); return; }
     clearError(); setLoading(true); $('st2').classList.add('on');
 
-    fetch('/api/auth/bot-verify-code', {
+    var submitUrl = IS_UNBAN ? '/api/honeypot/unban' : '/api/auth/bot-verify-code';
+    var body = IS_UNBAN
+      ? { u: UNBAN.u, i: UNBAN.i, s: UNBAN.s, captchaToken: token }
+      : { code: code, captchaToken: token };
+    fetch(submitUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: code, captchaToken: token })
+      body: JSON.stringify(body)
     })
     .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(d){ return { ok: r.ok, d: d }; }); })
     .then(function(res){
       if (res.ok && res.d.success) {
         $('st3').classList.add('on');
-        if (res.d.displayName) $('done-title').textContent = 'Hoş geldin, ' + res.d.displayName;
+        if (IS_UNBAN) {
+          $('done-title').textContent = 'Yasağın kaldırıldı';
+          $('done-lead').textContent = res.d.inviteUrl
+            ? 'Tekrar hoş geldin. Aşağıdaki butonla ' + (res.d.guildName || 'sunucuya') + ' geri katılabilirsin. Davet tek kullanımlıktır.'
+            : 'Tekrar hoş geldin. Sunucuya mevcut bir davet linkiyle geri katılabilirsin.';
+          if (res.d.inviteUrl) { $('done-primary').href = res.d.inviteUrl; $('done-primary').textContent = 'Sunucuya geri katıl'; }
+          $('done-secondary').style.display = 'none';
+        } else if (res.d.displayName) $('done-title').textContent = 'Hoş geldin, ' + res.d.displayName;
         $('form-view').style.display = 'none';
         $('done-view').classList.add('show');
         return;

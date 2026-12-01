@@ -8,6 +8,8 @@ const logger = require('../utils/logger');
 const STATE_FILE = path.join(__dirname, '../../status_state.json');
 
 let lastStatusMessageId = null;
+// Arıza bildirimi durumu: aynı arıza için tekrar DM atılmaz, düzelince bir kez haber verilir
+let alertState = { failing: [], alertedAt: 0 };
 let lastResults = [];
 let monitorTimer = null;
 const startTime = Date.now();
@@ -16,6 +18,7 @@ const startTime = Date.now();
 try {
   if (fs.existsSync(STATE_FILE)) {
     const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (data && data.alertState) alertState = data.alertState;
     if (data && data.messageId) {
       lastStatusMessageId = data.messageId;
       logger.info('MONİTOR', `Önceki durum mesaj ID yüklendi: ${lastStatusMessageId}`);
@@ -28,7 +31,7 @@ try {
 function saveStatusMessageId(id) {
   lastStatusMessageId = id;
   try {
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ messageId: id, updatedAt: Date.now() }, null, 2), 'utf8');
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ messageId: id, alertState, updatedAt: Date.now() }, null, 2), 'utf8');
   } catch (e) {
     logger.warn('MONİTOR', 'Durum mesaj ID kaydedilemedi:', e.message);
   }
@@ -82,6 +85,79 @@ async function checkServiceHealth(service) {
   }
 }
 
+// Deploy/yeniden başlatma sırasında site birkaç dakika 503 verebilir; bu sürede uyarı gönderilmez.
+const STARTUP_GRACE_MS = 3 * 60 * 1000;
+// Bir servis ancak bu kadar ardışık denemede de başarısızsa "arızalı" sayılır.
+const RETRY_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 30 * 1000;
+// Arıza sürerse hatırlatma en erken bu kadar sonra tekrar gönderilir.
+const REMIND_AFTER_MS = 6 * 60 * 60 * 1000;
+
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+async function checkWithRetry(service) {
+  let result = await checkServiceHealth(service);
+  for (let i = 1; i < RETRY_ATTEMPTS && !result.ok; i++) {
+    await wait(RETRY_DELAY_MS);
+    result = await checkServiceHealth(service);
+  }
+  return result;
+}
+
+async function notifyEko(client, embed) {
+  try {
+    const ekoUser = await client.users.fetch(config.EKO_USER_ID).catch(() => null);
+    if (ekoUser) await ekoUser.send({ embeds: [embed] });
+  } catch (dmErr) {
+    logger.error('MONİTOR DM', 'DM bildirim gönderiminde hata:', dmErr);
+  }
+}
+
+async function handleAlerts(client, results) {
+  const now = Date.now();
+  const failed = results.filter(r => !r.ok);
+  const failingNames = failed.map(r => r.name).sort();
+  const prev = (alertState.failing || []).slice().sort();
+  const nowUnix = Math.floor(now / 1000);
+
+  if (failed.length === 0) {
+    if (prev.length) {
+      alertState = { failing: [], alertedAt: 0 };
+      await notifyEko(client, new EmbedBuilder()
+        .setTitle('✅ EkoYıldız sistemleri tekrar çalışıyor')
+        .setDescription(`Daha önce bildirilen arıza giderildi: ${prev.map(n => `**${n}**`).join(', ')}\n⏰ <t:${nowUnix}:F>`)
+        .setColor(0x22c55e)
+        .setTimestamp());
+    }
+    return;
+  }
+
+  if (now - startTime < STARTUP_GRACE_MS) {
+    logger.warn('MONİTOR', `Açılış toleransı: ${failingNames.join(', ')} henüz hazır değil, uyarı gönderilmedi.`);
+    return;
+  }
+
+  const sameIssue = prev.join('|') === failingNames.join('|');
+  if (sameIssue && now - (alertState.alertedAt || 0) < REMIND_AFTER_MS) {
+    logger.warn('MONİTOR', `Arıza sürüyor (${failingNames.join(', ')}), tekrar DM gönderilmedi.`);
+    return;
+  }
+
+  alertState = { failing: failingNames, alertedAt: now };
+  const failedDetails = failed
+    .map(r => `• **${r.name}** (\`${r.url}\`)\n  └ ❌ *Hata:* \`${r.error}\``)
+    .join('\n');
+  await notifyEko(client, new EmbedBuilder()
+    .setTitle('🚨 [SİSTEM UYARISI] EkoYıldız Sistemlerinde Arıza!')
+    .setDescription(
+      `Merhaba Eko, ${RETRY_ATTEMPTS} ardışık kontrolde (yaklaşık ${Math.round((RETRY_ATTEMPTS - 1) * RETRY_DELAY_MS / 1000)} sn) ` +
+      `sistemlerde arıza tespit edildi:\n\n${failedDetails}\n\n📍 **Kanal:** <#${config.STATUS_CHANNEL_ID}>\n⏰ **Zaman:** <t:${nowUnix}:F>\n\n` +
+      `-# Arıza sürerse ${REMIND_AFTER_MS / 3600000} saatte bir hatırlatılır; düzelince haber verilir.`)
+    .setColor(0xef4444)
+    .setTimestamp());
+  logger.info('MONİTOR', `Arıza DM bildirimi ${config.EKO_USER_ID} kullanıcısına gönderildi.`);
+}
+
 async function performSystemCheck(client) {
   if (!client || (typeof client.isReady === 'function' && !client.isReady())) {
     logger.warn('MONİTOR', 'Client hazır olmadığı için sistem kontrolü atlandı.');
@@ -89,12 +165,11 @@ async function performSystemCheck(client) {
   }
 
   logger.info('MONİTOR', `Sistem kontrolü başlatılıyor (${config.MONITORED_SERVICES.length} servis)...`);
-  const results = await Promise.all(config.MONITORED_SERVICES.map(s => checkServiceHealth(s)));
+  const results = await Promise.all(config.MONITORED_SERVICES.map(s => checkWithRetry(s)));
   lastResults = results;
 
   const allActive = results.every(r => r.ok);
   const uptimeStr = formatUptime(Date.now() - startTime);
-  const nowUnix = Math.floor(Date.now() / 1000);
 
   // Embedsiz, link ve isim içermeyen kısa ve net düz metin (Plain Text)
   let statusText = '';
@@ -102,29 +177,9 @@ async function performSystemCheck(client) {
     statusText = `:information_source: **EkoYıldız sistemleri aktif. Kaç saatir ve gündür? ${uptimeStr}**`;
   } else {
     statusText = `⚠️ **Birkaç sistemde hata oluştu.. Ekibimize bu durum bildirildi. Düzeltmek için çalışıyoruz.**`;
-
-    // Hata durumunda Eko'ya (1031620522406072350) detaylı DM gönder
-    try {
-      const ekoUser = await client.users.fetch(config.EKO_USER_ID).catch(() => null);
-      if (ekoUser) {
-        const failedDetails = results
-          .filter(r => !r.ok)
-          .map(r => `• **${r.name}** (\`${r.url}\`)\n  └ ❌ *Hata:* \`${r.error}\``)
-          .join('\n');
-
-        const alertEmbed = new EmbedBuilder()
-          .setTitle('🚨 [SİSTEM UYARISI] EkoYıldız Sistemlerinde Arıza!')
-          .setDescription(`Merhaba Eko, yapılan otomatik kontrolde sistemlerde arıza tespit edildi:\n\n${failedDetails}\n\n📍 **Kanal:** <#${config.STATUS_CHANNEL_ID}>\n⏰ **Zaman:** <t:${nowUnix}:F>`)
-          .setColor(0xef4444)
-          .setTimestamp();
-
-        await ekoUser.send({ embeds: [alertEmbed] });
-        logger.info('MONİTOR', `Arıza DM bildirimi ${config.EKO_USER_ID} kullanıcısına gönderildi.`);
-      }
-    } catch (dmErr) {
-      logger.error('MONİTOR DM', 'DM bildirim gönderiminde hata:', dmErr);
-    }
   }
+
+  await handleAlerts(client, results);
 
   // Bildirim Kanalında TEK DÜZ METİN MESAJI YÖNETİMİ (1518692466860101915)
   try {
@@ -184,7 +239,14 @@ function startMonitoring(client) {
 
   // Bot açıldıktan 4 saniye sonra tek durum mesajını oluştur veya güncelle
   setTimeout(() => {
-    performSystemCheck(client).catch(err => logger.error('MONİTOR İLK', 'İlk kontrolde hata:', err));
+    performSystemCheck(client)
+      .then(r => {
+        // Açılışta site henüz hazır değilse tolerans süresi bitince yeniden kontrol et
+        if (r && !r.allActive) {
+          setTimeout(() => performSystemCheck(client).catch(() => {}), Math.max(0, STARTUP_GRACE_MS - (Date.now() - startTime)) + 15000);
+        }
+      })
+      .catch(err => logger.error('MONİTOR İLK', 'İlk kontrolde hata:', err));
   }, 4000);
 
   // Her 1 saatte bir (3600000 ms) AYNI MESAJI DÜZENLE
