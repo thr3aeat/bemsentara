@@ -751,51 +751,9 @@ router.post("/api/auth/verify-code", async (req, res) => {
   }
 });
 
-// Bot verification code endpoint
-router.post("/api/auth/bot-verify-code", async (req, res) => {
-  const { code } = req.body;
-  if (!code) return res.status(400).json({ error: "Doğrulama kodu gereklidir." });
-
-  try {
-    const VerificationCode = require("../../models/VerificationCode");
-    const verificationRecord = await VerificationCode.findOne({ code });
-
-    if (!verificationRecord) {
-      return res.status(400).json({ error: "Geçersiz veya süresi dolmuş kod." });
-    }
-
-    const user = await User.findOne({ discordId: verificationRecord.discordId });
-    if (!user) {
-      return res.status(404).json({ error: "Kullanıcı bulunamadı." });
-    }
-
-    user.botVerified = true;
-    await user.save();
-    saveStoreNow();
-    await VerificationCode.verify(code);
-
-    const { getDiscordClient } = require("../../bot/discordClient");
-    const client = getDiscordClient();
-    if (client && client.isReady()) {
-      const discordUser = await client.users.fetch(verificationRecord.discordId).catch(() => null);
-      if (discordUser) {
-        const { EmbedBuilder } = require("discord.js");
-        const confirmEmbed = new EmbedBuilder()
-          .setTitle("✅ Doğrulama Başarılı!")
-          .setDescription("Hesabınız başarıyla doğrulandı!\n\nArtık Sentara botunun tüm komutlarını kullanabilirsiniz.")
-          .setColor(0x2ecc71)
-          .setFooter({ text: "Sentara" })
-          .setTimestamp();
-        await discordUser.send({ embeds: [confirmEmbed] }).catch(() => { });
-      }
-    }
-
-    res.json({ success: true, message: "✅ Doğrulama başarılı! Artık botu kullanabilirsiniz." });
-  } catch (err) {
-    console.error("[bot-verify-code]", err);
-    res.status(500).json({ error: err.message || "Sunucu hatası." });
-  }
-});
+// NOTE: /api/auth/bot-verify-code is defined once, further below (with reCAPTCHA).
+// A duplicate handler used to live here and shadowed it, returning
+// "Kullanıcı bulunamadı" for bot users without a website account.
 
 // Custom Password Login
 router.post("/api/auth/site-login", async (req, res) => {
@@ -1182,256 +1140,407 @@ router.post("/api/auth/verify-request", async (req, res) => {
   }
 });
 
-// Verify bot verification code endpoint - called when user clicks link or enters code
-router.post("/api/auth/bot-verify-code", async (req, res) => {
-  const { code, captchaToken } = req.body;
+// ── Bot Doğrulama (web) ────────────────────────────────────────────────────
+// Kodları normalize et: büyük harf, yalnızca harf/rakam.
+function normalizeVerifyCode(raw) {
+  return String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+}
 
-  if (!code) {
-    return res.status(400).json({ error: "Doğrulama kodu gereklidir." });
+async function fetchDiscordProfile(discordId) {
+  try {
+    const { getDiscordClient } = require("../../bot/discordClient");
+    const client = getDiscordClient();
+    if (!client || !client.isReady()) return null;
+    const u = await client.users.fetch(discordId).catch(() => null);
+    if (!u) return null;
+    return {
+      user: u,
+      username: u.username,
+      displayName: u.globalName || u.username,
+      avatar: u.displayAvatarURL ? u.displayAvatarURL({ size: 128, extension: "png" }) : null,
+    };
+  } catch (_) {
+    return null;
   }
-  if (!captchaToken) {
-    return res.status(400).json({ error: "reCAPTCHA doğrulaması gereklidir." });
+}
+
+// Kod hakkında bilgi (sayfada "Merhaba, X" göstermek için)
+router.get("/api/auth/bot-verify-info", async (req, res) => {
+  const code = normalizeVerifyCode(req.query.code);
+  if (!code) return res.status(400).json({ valid: false, error: "Doğrulama kodu eksik." });
+  try {
+    const VerificationCode = require("../../models/VerificationCode");
+    const record = await VerificationCode.findOne({ code });
+    if (!record) return res.json({ valid: false, error: "Bu kodun süresi dolmuş veya geçersiz. Discord'da herhangi bir komut kullanarak yeni bir kod alabilirsin." });
+    const profile = await fetchDiscordProfile(record.discordId);
+    const existing = await User.findOne({ discordId: record.discordId });
+    res.json({
+      valid: true,
+      alreadyVerified: !!(record.verified || existing?.botVerified),
+      displayName: profile?.displayName || null,
+      username: profile?.username || null,
+      avatar: profile?.avatar || null,
+      expiresAt: record.expiresAt,
+    });
+  } catch (err) {
+    console.error("[bot-verify-info]", err);
+    res.status(500).json({ valid: false, error: "Sunucu hatası." });
   }
+});
+
+// Doğrulama kodunu onayla — linke tıklanınca veya kod elle girilince çağrılır
+router.post("/api/auth/bot-verify-code", async (req, res) => {
+  const code = normalizeVerifyCode(req.body?.code);
+  const { captchaToken } = req.body || {};
+
+  if (!code) return res.status(400).json({ error: "Doğrulama kodu gereklidir." });
+  if (!captchaToken) return res.status(400).json({ error: "Lütfen \"Ben robot değilim\" kutucuğunu işaretleyin." });
 
   try {
-    // reCAPTCHA doğrulaması yap
+    // reCAPTCHA doğrulaması. Google'a ulaşılamazsa kullanıcıyı kilitlememek için
+    // isteği geçiriyoruz (kod zaten Discord'dan, kişiye özel geliyor).
     const axios = require("axios");
-    const captchaResponse = await axios.post(
-      "https://www.google.com/recaptcha/api/siteverify",
-      null,
-      {
-        params: {
-          secret: RECAPTCHA_SECRET_KEY || "6LeNZYQtAAAAAFFgURxsR8kugaDSdqkz0HudOqiD",
-          response: captchaToken,
-        },
-      }
-    ).catch(() => null);
-
-    if (!captchaResponse || !captchaResponse.data || !captchaResponse.data.success) {
-      return res.status(400).json({ error: "reCAPTCHA doğrulaması başarısız oldu. Lütfen tekrar deneyin." });
+    let captchaOk = false;
+    try {
+      const params = new URLSearchParams({
+        secret: RECAPTCHA_SECRET_KEY || "6LeNZYQtAAAAAFFgURxsR8kugaDSdqkz0HudOqiD",
+        response: String(captchaToken),
+      });
+      const ip = (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.ip;
+      if (ip) params.append("remoteip", ip);
+      const r = await axios.post("https://www.google.com/recaptcha/api/siteverify", params.toString(), {
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        timeout: 8000,
+      });
+      captchaOk = !!r?.data?.success;
+      if (!captchaOk) console.warn("[bot-verify-code] reCAPTCHA reddedildi:", r?.data?.["error-codes"]);
+    } catch (netErr) {
+      console.warn("[bot-verify-code] reCAPTCHA servisine ulaşılamadı, istek geçirildi:", netErr.message);
+      captchaOk = true;
+    }
+    if (!captchaOk) {
+      return res.status(400).json({ error: "Robot doğrulaması başarısız oldu. Kutucuğu tekrar işaretleyin.", captchaFailed: true });
     }
 
     const VerificationCode = require("../../models/VerificationCode");
-    const verificationRecord = await VerificationCode.findOne({ code });
-
-    if (!verificationRecord) {
-      return res.status(400).json({ error: "Geçersiz veya süresi dolmuş kod." });
+    const record = await VerificationCode.findOne({ code });
+    if (!record) {
+      return res.status(400).json({ error: "Bu kodun süresi dolmuş veya geçersiz. Discord'da herhangi bir komut kullanarak yeni bir kod alabilirsin.", expired: true });
     }
 
-    let user = await User.findOne({ discordId: verificationRecord.discordId });
+    const profile = await fetchDiscordProfile(record.discordId);
+    const avatarUrl = profile?.avatar || "https://cdn.discordapp.com/embed/avatars/0.png";
+
+    // Sitede hiç hesabı olmayan bot kullanıcıları için hesabı otomatik oluştur.
+    let user = await User.findOne({ discordId: record.discordId });
+    const alreadyVerified = !!user?.botVerified;
     if (!user) {
-      user = await User.create({
-        discordId: verificationRecord.discordId,
+      user = new User({
+        discordId: record.discordId,
+        discordUsername: profile?.username || null,
+        discordAvatar: avatarUrl,
         botVerified: true,
+        botVerifiedAt: new Date(),
       });
     } else {
       user.botVerified = true;
-      await user.save();
+      if (!user.botVerifiedAt) user.botVerifiedAt = new Date();
+      if (profile?.username && !user.discordUsername) user.discordUsername = profile.username;
+      if (profile?.avatar && !user.discordAvatar) user.discordAvatar = avatarUrl;
     }
+    await user.save();
     saveStoreNow();
 
-    // Mark verification as verified
+    const wasVerifiedBefore = record.verified;
     await VerificationCode.verify(code);
 
-    // Send confirmation to Discord
-    const { getDiscordClient } = require("../../bot/discordClient");
-    const client = getDiscordClient();
-    if (client && client.isReady()) {
-      const discordUser = await client.users.fetch(verificationRecord.discordId).catch(() => null);
-      if (discordUser) {
-        const { EmbedBuilder } = require("discord.js");
-        const confirmEmbed = new EmbedBuilder()
-          .setTitle("✅ Doğrulama Başarılı!")
-          .setDescription(
-            `Hesabınız başarıyla doğrulandı!\n\n` +
-            `Artık Sentara botunun tüm komutlarını ve özelliklerini kullanabilirsiniz.`
-          )
-          .setColor(0x2ecc71)
-          .setFooter({ text: "Sentara" })
-          .setTimestamp();
-
-        await discordUser.send({ embeds: [confirmEmbed] }).catch(() => { });
-      }
+    if (profile?.user && !wasVerifiedBefore && !alreadyVerified) {
+      const { EmbedBuilder } = require("discord.js");
+      const confirmEmbed = new EmbedBuilder()
+        .setTitle("✅ Doğrulama Başarılı")
+        .setDescription("Hesabın doğrulandı. Artık Sentara'nın tüm komutlarını kullanabilirsin.")
+        .setColor(0x2ecc71)
+        .setFooter({ text: "Sentara" })
+        .setTimestamp();
+      profile.user.send({ embeds: [confirmEmbed] }).catch(() => { });
     }
+
+    logger.log(`[AUTH] ${profile?.username || record.discordId} bot doğrulamasını tamamladı.`, "auth");
 
     res.json({
       success: true,
-      message: "Doğrulama başarılı! Artık botu kullanabilirsiniz."
+      message: "Doğrulama tamamlandı. Artık botu kullanabilirsin.",
+      displayName: profile?.displayName || null,
     });
   } catch (err) {
     console.error("[bot-verify-code]", err);
-    res.status(500).json({ error: err.message || "Sunucu hatası." });
+    res.status(500).json({ error: "Beklenmeyen bir hata oluştu. Lütfen tekrar deneyin." });
   }
 });
 
-// Web Verification Page (GET endpoint)
-router.get("/verify", async (req, res) => {
-  const { code } = req.query;
-
-  return res.send(`
-    <!DOCTYPE html>
-    <html lang="tr">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>🔐 Bot Doğrulaması — Sentara Premium</title>
-      <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
-      <script src="https://www.google.com/recaptcha/api.js" async defer></script>
-      <style>
-        :root {
-          --bg:      #06060e;
-          --border:  rgba(255,255,255,0.08);
-          --accent:  #a78bfa;
-          --accent2: #818cf8;
-          --text:    #f0f0f8;
-          --muted:   #7c7c9a;
-          --danger:  #fb7185;
-          --success: #34d399;
-        }
-        *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
-        body {
-          background: var(--bg);
-          background-image:
-            radial-gradient(ellipse 60% 50% at 50% 40%, rgba(99,102,241,0.06) 0%, transparent 60%);
-          color: var(--text);
-          font-family: 'Outfit', sans-serif;
-          min-height: 100vh;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          overflow: hidden;
-        }
-        .glow {
-          position: fixed; width: 500px; height: 500px; border-radius: 50%;
-          filter: blur(200px); pointer-events: none; z-index: 0;
-          animation: pulse 12s infinite alternate;
-        }
-        .glow-1 { background: var(--accent); top: -200px; left: -200px; opacity: 0.05; }
-        .glow-2 { background: var(--accent2); bottom: -200px; right: -200px; opacity: 0.05; animation-delay: -6s; }
-        @keyframes pulse {
-          0%   { transform: scale(1); opacity: 0.04; }
-          100% { transform: scale(1.15); opacity: 0.08; }
-        }
-        .container { position: relative; z-index: 10; width: 100%; max-width: 440px; padding: 1.5rem; }
-        .card {
-          background: rgba(255,255,255,0.035);
-          backdrop-filter: blur(28px) saturate(1.2);
-          -webkit-backdrop-filter: blur(28px) saturate(1.2);
-          border: 1px solid rgba(255,255,255,0.07);
-          border-radius: 24px; padding: 3rem 2.5rem;
-          text-align: center;
-          box-shadow: 0 24px 48px -12px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06);
-        }
-        .logo {
-          font-size: 2.2rem; font-weight: 800; letter-spacing: -0.5px;
-          background: linear-gradient(135deg, var(--accent), var(--accent2));
-          -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-          margin-bottom: 0.5rem; display: block;
-        }
-        h1 { font-size: 1.4rem; font-weight: 600; margin-bottom: 0.4rem; }
-        .subtitle { color: var(--muted); margin-bottom: 2rem; font-size: 0.92rem; font-weight: 300; }
-        
-        .input-field {
-          width: 100%; padding: 1rem; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1);
-          background: rgba(0,0,0,0.2); color: #fff; margin-bottom: 1.5rem;
-          font-family: 'Outfit', sans-serif; font-size: 1.1rem; text-align: center;
-          letter-spacing: 2px;
-        }
-        .btn {
-          width: 100%; padding: 1.05rem; border: none; border-radius: 14px;
-          font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 1rem;
-          cursor: pointer; color: white;
-          display: flex; align-items: center; justify-content: center; gap: 10px;
-          background: rgba(124,106,247,0.85);
-          box-shadow: 0 4px 20px rgba(124,106,247,0.2);
-          transition: all 0.3s ease;
-        }
-        .btn:hover { background: rgba(100,80,240,0.9); transform: translateY(-2px); box-shadow: 0 8px 28px rgba(124,106,247,0.3); }
-        .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-        
-        .message-box {
-          margin-top: 1.5rem; padding: 0.8rem 1rem; border-radius: 12px;
-          font-size: 0.9rem; display: none; text-align: center;
-        }
-        .message-success { background: rgba(52,211,153,0.08); border: 1px solid rgba(52,211,153,0.2); color: var(--success); }
-        .message-error { background: rgba(251,113,133,0.08); border: 1px solid rgba(251,113,133,0.2); color: var(--danger); }
-      </style>
-    </head>
-    <body>
-      <div class="glow glow-1"></div>
-      <div class="glow glow-2"></div>
-      <div class="container">
-        <div class="card">
-          <span class="logo">sentara</span>
-          <h1>🔐 Bot Doğrulaması</h1>
-          <p class="subtitle">Botu kullanabilmek için reCAPTCHA testini tamamlayın.</p>
-          
-          <form onsubmit="verify(event)">
-            <input type="text" id="code" class="input-field" placeholder="Doğrulama Kodu" maxlength="6" value="${code || ''}" required>
-            
-            <div style="display: flex; justify-content: center; margin-bottom: 1.5rem;">
-              <div class="g-recaptcha" data-sitekey="${RECAPTCHA_SITE_KEY || '6LeNZYQtAAAAAOe0UXQYO_oU_wwUeQBxr4KMHy8x'}" data-theme="dark"></div>
-            </div>
-            
-            <button type="submit" id="btn-submit" class="btn">Doğrula ve Başlat</button>
-          </form>
-          
-          <div id="msg" class="message-box"></div>
-        </div>
-      </div>
-      
-      <script>
-        async function verify(e) {
-          e.preventDefault();
-          const code = document.getElementById('code').value.trim();
-          const captchaToken = grecaptcha.getResponse();
-          const msg = document.getElementById('msg');
-          const btn = document.getElementById('btn-submit');
-          
-          if (!captchaToken) {
-            msg.className = 'message-box message-error';
-            msg.textContent = '❌ Lütfen reCAPTCHA doğrulamasını yapın.';
-            msg.style.display = 'block';
-            return;
-          }
-          
-          btn.disabled = true;
-          btn.innerText = 'Doğrulanıyor...';
-          msg.style.display = 'none';
-          
-          try {
-            const res = await fetch('/api/auth/bot-verify-code', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ code, captchaToken })
-            });
-            const data = await res.json();
-            if (res.ok && data.success) {
-              msg.className = 'message-box message-success';
-              msg.textContent = '✅ ' + data.message;
-              msg.style.display = 'block';
-              setTimeout(() => window.location.href = '/', 2500);
-            } else {
-              msg.className = 'message-box message-error';
-              msg.textContent = '❌ ' + (data.error || 'Doğrulama başarısız.');
-              msg.style.display = 'block';
-              btn.disabled = false;
-              btn.innerText = 'Doğrula ve Başlat';
-              grecaptcha.reset();
-            }
-          } catch (err) {
-            msg.className = 'message-box message-error';
-            msg.textContent = '❌ Bağlantı hatası oluştu.';
-            msg.style.display = 'block';
-            btn.disabled = false;
-            btn.innerText = 'Doğrula ve Başlat';
-          }
-        }
-      </script>
-    </body>
-    </html>
-  `);
+// Doğrulama sayfası
+router.get("/verify", (req, res) => {
+  const code = normalizeVerifyCode(req.query.code);
+  const siteKey = RECAPTCHA_SITE_KEY || "6LeNZYQtAAAAAOe0UXQYO_oU_wwUeQBxr4KMHy8x";
+  res.set("Cache-Control", "no-store");
+  return res.send(renderBotVerifyPage({ code, siteKey }));
 });
+
+function renderBotVerifyPage({ code, siteKey }) {
+  return `<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08080f">
+<meta name="robots" content="noindex">
+<title>Hesap Doğrulama · Sentara</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://www.google.com/recaptcha/api.js?hl=tr&render=explicit" async defer></script>
+<style>
+  :root{
+    --bg:#08080f; --surface:#0f0f1a; --surface-2:#151524; --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12);
+    --text:#ececf4; --muted:#8a8aa3; --dim:#5d5d75;
+    --brand:#8b7bff; --brand-2:#6d5dfc; --ok:#2fd18b; --err:#ff6b81;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased; font-feature-settings:"cv11","ss01";
+    min-height:100vh; min-height:100dvh; display:flex; flex-direction:column;
+    background-image:
+      radial-gradient(900px 500px at 50% -10%, rgba(109,93,252,.18), transparent 60%),
+      linear-gradient(rgba(255,255,255,.018) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.018) 1px, transparent 1px);
+    background-size:auto, 44px 44px, 44px 44px;
+  }
+  header{display:flex;align-items:center;justify-content:space-between;padding:20px 24px;max-width:1100px;width:100%;margin:0 auto}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:-.2px;color:var(--text);text-decoration:none}
+  .brand-mark{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--brand),var(--brand-2));display:grid;place-items:center;box-shadow:0 4px 16px rgba(109,93,252,.35)}
+  .secure{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+  main{flex:1;display:flex;align-items:center;justify-content:center;padding:12px 16px 40px}
+  .card{
+    width:100%;max-width:420px;background:linear-gradient(180deg,var(--surface-2),var(--surface));
+    border:1px solid var(--line);border-radius:20px;padding:28px 24px 24px;
+    box-shadow:0 30px 80px -20px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.04);
+    animation:rise .5s cubic-bezier(.2,.8,.2,1) both;
+  }
+  @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  .steps{display:flex;gap:6px;margin-bottom:24px}
+  .steps span{flex:1;height:3px;border-radius:3px;background:var(--line-2);transition:background .4s}
+  .steps span.on{background:linear-gradient(90deg,var(--brand),var(--brand-2))}
+  .who{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.02);margin-bottom:22px;min-height:66px}
+  .avatar{width:42px;height:42px;border-radius:50%;background:var(--surface-2) center/cover no-repeat;border:1px solid var(--line-2);flex-shrink:0;position:relative}
+  .avatar::after{content:"";position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--ok);border:2px solid var(--surface)}
+  .who-text{min-width:0;flex:1}
+  .who-name{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who-sub{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .code-chip{font:600 12.5px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:1.5px;padding:6px 9px;border-radius:8px;background:rgba(139,123,255,.12);color:#c4bbff;border:1px solid rgba(139,123,255,.25)}
+  .skeleton{background:linear-gradient(90deg,rgba(255,255,255,.04),rgba(255,255,255,.09),rgba(255,255,255,.04));background-size:200% 100%;animation:sh 1.2s infinite;border-radius:6px}
+  @keyframes sh{to{background-position:-200% 0}}
+  h1{font-size:21px;font-weight:700;letter-spacing:-.4px;margin-bottom:6px}
+  .lead{color:var(--muted);font-size:14px;line-height:1.55;margin-bottom:22px}
+  .field{margin-bottom:18px;display:none}
+  .field label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:8px;font-weight:500}
+  .field input{width:100%;height:50px;border-radius:12px;border:1px solid var(--line-2);background:rgba(0,0,0,.25);color:var(--text);
+    font:600 18px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:6px;text-align:center;text-transform:uppercase;outline:none;transition:border .2s, box-shadow .2s}
+  .field input:focus{border-color:var(--brand);box-shadow:0 0 0 4px rgba(139,123,255,.15)}
+  .captcha-wrap{display:flex;justify-content:center;margin-bottom:18px;min-height:78px}
+  .captcha-box{transform-origin:center top}
+  .btn{width:100%;height:50px;border:0;border-radius:12px;cursor:pointer;color:#fff;font:600 15px Inter,system-ui,sans-serif;
+    background:linear-gradient(180deg,#8f80ff,#6d5dfc);box-shadow:0 8px 24px -6px rgba(109,93,252,.55), inset 0 1px 0 rgba(255,255,255,.2);
+    display:flex;align-items:center;justify-content:center;gap:10px;transition:transform .15s, filter .2s, opacity .2s}
+  .btn:hover{filter:brightness(1.08)}
+  .btn:active{transform:scale(.985)}
+  .btn:disabled{opacity:.55;cursor:not-allowed;filter:none;transform:none}
+  .btn.ghost{background:transparent;border:1px solid var(--line-2);box-shadow:none;color:var(--text)}
+  .spin{width:18px;height:18px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:rot .7s linear infinite;display:none}
+  .btn.loading .spin{display:block}
+  @keyframes rot{to{transform:rotate(360deg)}}
+  .hint{font-size:12.5px;color:var(--dim);text-align:center;margin-top:14px;line-height:1.5}
+  .alert{display:none;margin-top:14px;padding:12px 14px;border-radius:12px;font-size:13.5px;line-height:1.5;align-items:flex-start;gap:10px}
+  .alert.show{display:flex;animation:rise .25s ease both}
+  .alert.err{background:rgba(255,107,129,.08);border:1px solid rgba(255,107,129,.22);color:#ffb3bf}
+  .alert svg{flex-shrink:0;margin-top:2px}
+  .done{display:none;text-align:center;padding:8px 0 4px}
+  .done.show{display:block;animation:rise .45s cubic-bezier(.2,.8,.2,1) both}
+  .check{width:76px;height:76px;margin:6px auto 18px;border-radius:50%;background:rgba(47,209,139,.1);border:1px solid rgba(47,209,139,.3);display:grid;place-items:center;box-shadow:0 0 0 10px rgba(47,209,139,.04)}
+  .check path{stroke-dasharray:40;stroke-dashoffset:40;animation:draw .5s .15s ease forwards}
+  @keyframes draw{to{stroke-dashoffset:0}}
+  .done h1{margin-bottom:8px}
+  .done .lead{margin-bottom:22px}
+  .done .actions{display:grid;gap:10px}
+  footer{text-align:center;color:var(--dim);font-size:12px;padding:0 16px 22px}
+  footer a{color:var(--muted);text-decoration:none}
+  @media (max-width:380px){ .card{padding:22px 16px 18px;border-radius:18px} header{padding:16px} }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><span class="brand-mark"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" fill="#fff"/></svg></span>sentara</a>
+  <span class="secure"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>Güvenli bağlantı</span>
+</header>
+
+<main>
+  <div class="card" id="card">
+    <div class="steps"><span class="on"></span><span id="st2"></span><span id="st3"></span></div>
+
+    <section id="form-view">
+      <div class="who" id="who">
+        <div class="avatar skeleton" id="av"></div>
+        <div class="who-text">
+          <div class="who-name" id="who-name"><span class="skeleton" style="display:inline-block;width:120px;height:14px"></span></div>
+          <div class="who-sub" id="who-sub">Discord hesabı</div>
+        </div>
+        <span class="code-chip" id="chip" style="display:none"></span>
+      </div>
+
+      <h1>Hesabını doğrula</h1>
+      <p class="lead" id="lead">Tek adım kaldı. Kutucuğu işaretle, doğrulama otomatik tamamlansın.</p>
+
+      <div class="field" id="code-field">
+        <label for="code">Doğrulama kodu</label>
+        <input id="code" inputmode="text" autocomplete="one-time-code" maxlength="8" placeholder="······" spellcheck="false">
+      </div>
+
+      <div class="captcha-wrap"><div class="captcha-box" id="cbox"><div id="recaptcha"></div></div></div>
+
+      <button class="btn" id="btn" type="button" disabled><span class="spin"></span><span id="btn-text">Doğrula</span></button>
+
+      <div class="alert err" id="alert" role="alert">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16h.01"/></svg>
+        <span id="alert-text"></span>
+      </div>
+      <p class="hint">Kod 30 dakika geçerlidir · Discord'da herhangi bir komut kullanarak yeni kod alabilirsin.</p>
+    </section>
+
+    <section class="done" id="done-view">
+      <div class="check"><svg width="34" height="34" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="#2fd18b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <h1 id="done-title">Doğrulama tamamlandı</h1>
+      <p class="lead">Hesabın aktif. Discord'a dönüp komutlarını hemen kullanmaya başlayabilirsin.</p>
+      <div class="actions">
+        <a class="btn" href="https://discord.com/channels/@me" style="text-decoration:none">Discord'a dön</a>
+        <a class="btn ghost" href="/" style="text-decoration:none">Sentara paneline git</a>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>© Sentara · Korunan sayfa · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">reCAPTCHA gizlilik</a></footer>
+
+<script>
+(function(){
+  var INITIAL_CODE = ${JSON.stringify(code)};
+  var SITE_KEY = ${JSON.stringify(siteKey)};
+  var $ = function(id){ return document.getElementById(id); };
+  var codeInput = $('code'), btn = $('btn'), btnText = $('btn-text');
+  var widgetId = null, token = '', busy = false;
+
+  function currentCode(){ return (INITIAL_CODE || codeInput.value).toUpperCase().replace(/[^A-Z0-9]/g,''); }
+  function showError(t){ $('alert-text').textContent = t; $('alert').classList.add('show'); }
+  function clearError(){ $('alert').classList.remove('show'); }
+  function refreshBtn(){ btn.disabled = busy || !token || currentCode().length < 4; }
+  function setLoading(on){ busy = on; btn.classList.toggle('loading', on); btnText.textContent = on ? 'Doğrulanıyor' : 'Doğrula'; refreshBtn(); }
+
+  // Kod yoksa elle giriş alanını aç
+  if (!INITIAL_CODE) {
+    $('code-field').style.display = 'block';
+    $('lead').textContent = "Discord'daki doğrulama kodunu gir ve kutucuğu işaretle.";
+    $('who').style.display = 'none';
+    codeInput.addEventListener('input', function(){ codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g,''); clearError(); refreshBtn(); });
+    setTimeout(function(){ codeInput.focus(); }, 300);
+  } else {
+    $('chip').textContent = INITIAL_CODE; $('chip').style.display = 'inline-block';
+    loadInfo(INITIAL_CODE);
+  }
+
+  function loadInfo(code){
+    fetch('/api/auth/bot-verify-info?code=' + encodeURIComponent(code))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        var av = $('av'); av.classList.remove('skeleton');
+        if (d.avatar) av.style.backgroundImage = 'url("' + d.avatar.replace(/"/g,'') + '")';
+        if (!d.valid) {
+          $('who-name').textContent = 'Kod geçersiz';
+          $('who-sub').textContent = 'Yeni bir kod alman gerekiyor';
+          showError(d.error || 'Bu kod geçersiz.');
+          return;
+        }
+        $('who-name').textContent = d.displayName || 'Discord kullanıcısı';
+        $('who-sub').textContent = d.username ? '@' + d.username : 'Discord hesabı';
+        if (d.alreadyVerified) $('lead').textContent = 'Bu hesap zaten doğrulanmış görünüyor. Yine de onaylamak için kutucuğu işaretleyebilirsin.';
+      })
+      .catch(function(){ $('av').classList.remove('skeleton'); $('who-name').textContent = 'Discord kullanıcısı'; });
+  }
+
+  // reCAPTCHA genişliğini küçük ekranlara sığdır (taşmayı önler)
+  function fitCaptcha(){
+    var box = $('cbox'), avail = $('card').clientWidth - 32;
+    var s = Math.min(1, avail / 304);
+    box.style.transform = s < 1 ? 'scale(' + s + ')' : '';
+    box.parentNode.style.minHeight = (78 * s) + 'px';
+    box.parentNode.style.height = (78 * s) + 'px';
+  }
+  window.addEventListener('resize', fitCaptcha);
+
+  window.__onCaptchaLoad = function(){
+    widgetId = grecaptcha.render('recaptcha', {
+      sitekey: SITE_KEY, theme: 'dark',
+      callback: function(t){ token = t; clearError(); refreshBtn(); if (currentCode().length >= 4) submit(); },
+      'expired-callback': function(){ token = ''; refreshBtn(); },
+      'error-callback': function(){ token = ''; refreshBtn(); showError('Robot doğrulaması yüklenemedi. Sayfayı yenileyip tekrar dene.'); }
+    });
+    fitCaptcha();
+  };
+  // api.js ?onload ile değil, hazır olunca render et
+  (function waitCaptcha(){
+    if (window.grecaptcha && grecaptcha.render) { grecaptcha.ready(window.__onCaptchaLoad); }
+    else setTimeout(waitCaptcha, 80);
+  })();
+
+  btn.addEventListener('click', submit);
+  codeInput.addEventListener('keydown', function(e){ if (e.key === 'Enter') submit(); });
+
+  function submit(){
+    if (busy) return;
+    var code = currentCode();
+    if (code.length < 4) { showError('Lütfen doğrulama kodunu gir.'); codeInput.focus(); return; }
+    if (!token) { showError('Lütfen "Ben robot değilim" kutucuğunu işaretle.'); return; }
+    clearError(); setLoading(true); $('st2').classList.add('on');
+
+    fetch('/api/auth/bot-verify-code', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: code, captchaToken: token })
+    })
+    .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(d){ return { ok: r.ok, d: d }; }); })
+    .then(function(res){
+      if (res.ok && res.d.success) {
+        $('st3').classList.add('on');
+        if (res.d.displayName) $('done-title').textContent = 'Hoş geldin, ' + res.d.displayName;
+        $('form-view').style.display = 'none';
+        $('done-view').classList.add('show');
+        return;
+      }
+      setLoading(false); $('st2').classList.remove('on');
+      showError(res.d.error || 'Doğrulama tamamlanamadı. Tekrar dene.');
+      resetCaptcha();
+    })
+    .catch(function(){
+      setLoading(false); $('st2').classList.remove('on');
+      showError('Bağlantı hatası. İnternetini kontrol edip tekrar dene.');
+      resetCaptcha();
+    });
+  }
+  function resetCaptcha(){ token = ''; try { grecaptcha.reset(widgetId); } catch(_){} refreshBtn(); }
+})();
+</script>
+</body>
+</html>`;
+}
 
 // ── ADMIN PANEL ENDPOINTS ──
 
