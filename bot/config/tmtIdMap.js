@@ -62,8 +62,11 @@ function loadFromStore() {
     if (!appMeta) return false;
     const doc = appMeta.findOne({ key: META_KEY });
     if (doc && typeof doc === 'object') {
+      const { _id, updatedAt, ...docFields } = doc;
       state = {
         ...state,
+        ...docFields, // ilerleme, son hata, fullResyncVersion vb. tüm örneklerde ortak görünsün
+        fullResyncVersion: Math.max(Number(doc.fullResyncVersion) || 0, Number(state.fullResyncVersion) || 0) || undefined,
         serverCloned: Boolean(doc.serverCloned || state.serverCloned),
         assetsCloned: Boolean(doc.assetsCloned || state.assetsCloned),
         panelsPosted: Boolean(doc.panelsPosted || state.panelsPosted),
@@ -98,8 +101,11 @@ async function loadFromMongo() {
     if (!conn || conn.readyState !== 1 || !conn.db) return false;
     const doc = await conn.db.collection(MONGO_COL).findOne({ _id: MONGO_DOC_ID });
     if (doc && typeof doc === 'object') {
+      const { _id, updatedAt, ...docFields } = doc;
       state = {
         ...state,
+        ...docFields, // ilerleme, son hata, fullResyncVersion vb. tüm örneklerde ortak görünsün
+        fullResyncVersion: Math.max(Number(doc.fullResyncVersion) || 0, Number(state.fullResyncVersion) || 0) || undefined,
         serverCloned: Boolean(doc.serverCloned || state.serverCloned),
         assetsCloned: Boolean(doc.assetsCloned || state.assetsCloned),
         panelsPosted: Boolean(doc.panelsPosted || state.panelsPosted),

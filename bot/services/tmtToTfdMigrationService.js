@@ -828,9 +828,9 @@ async function getMigrationReport(client) {
   const yn = (v) => (v ? '✅' : '❌');
   const lines = [
     '📊 **TMT → TFD Geçiş Durumu**',
-    `• Şu an çalışıyor mu (bu örnekte): **${migrationInProgress ? 'Evet ⏳' : 'Hayır'}**`,
+    `• Şu an çalışıyor mu (bu örnekte): **${migrationInProgress ? 'Evet ⏳' : 'Hayır'}** (cevap veren süreç: ${require('os').hostname()}/${process.pid})`,
     st.progress
-      ? `• Son aşama: **${st.progress.phase}**${st.progress.total ? ` ${st.progress.done}/${st.progress.total}` : ''} (${st.progress.at})`
+      ? `• Son aşama: **${st.progress.phase}**${st.progress.total ? ` ${st.progress.done}/${st.progress.total}` : ''} (${st.progress.at}, süreç ${st.progress.pid})`
       : '• Son aşama: henüz başlamadı',
     ...(st.lastError ? [`• ⚠️ Son hata: ${st.lastError}`] : []),
     `• ${yn(st.serverCloned)} Sunucu/rol/kanal klonu (${st.clonedAt || '-'})`,
