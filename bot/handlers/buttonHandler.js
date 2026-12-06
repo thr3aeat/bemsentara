@@ -93,6 +93,19 @@ const GUILD_SYNC_MAP = {
   },
 };
 
+// Tüm TMT branş/birim/akademi/departman alt sunucularını doğrulama haritasına ekle
+try {
+  const { TMT_SUB_SERVERS } = require("../config/tmtSubServers");
+  for (const sub of TMT_SUB_SERVERS) {
+    GUILD_SYNC_MAP[String(sub.guildId).trim()] = async (client, userId, robloxId, guild) => {
+      const { syncTmtSubServerRoles } = require("../services/tmtSubServerSyncService");
+      return syncTmtSubServerRoles(client, userId, robloxId, guild);
+    };
+  }
+} catch (subMapErr) {
+  console.warn("[buttonHandler] TMT alt sunucu sync haritası yüklenemedi:", subMapErr.message);
+}
+
 // ─── Ana Handler ──────────────────────────────────────────────────────────────
 
 async function handleButtonInteraction(interaction) {
@@ -395,6 +408,19 @@ async function handleButtonInteraction(interaction) {
       console.error('[ticket_mode_selection] Error:', err.message);
       return interaction.editReply({ content: `❌ Hata: ${err.message}` });
     }
+  }
+
+  // ── Yetkili Paneli: yalnızca yetkiliye, sadece kendisinin göreceği şekilde açılır ──
+  if (customId.startsWith("ticket_staff_panel_")) {
+    const ticketId = customId.replace("ticket_staff_panel_", "");
+    const Ticket = require("../../models/Ticket");
+    const ticket = await Ticket.findOne({ ticketId });
+    if (!ticket) return interaction.reply({ content: "❌ Ticket bulunamadı.", ephemeral: true });
+    const { isTicketStaff, buildStaffPanelReply } = require("../services/ticketPanelService");
+    if (!isTicketStaff(interaction.member, interaction.channel, ticket)) {
+      return interaction.reply({ content: "🔒 Bu panel yalnızca yetkililere açıktır.", ephemeral: true });
+    }
+    return interaction.reply(buildStaffPanelReply(ticket));
   }
 
   // ── Destek Talebi Tür / Kategori Değiştirme Butonu ──
@@ -2192,9 +2218,15 @@ async function handleButtonInteraction(interaction) {
     });
 
     try {
-      const currentMessage = interaction.message;
+      const { buildTicketPanelForMessage } = require("../services/ticketPanelService");
+      // Yetkili Paneli (ephemeral) üzerinden üstlenildiyse kanaldaki ana paneli güncelle
+      let currentMessage = interaction.message;
+      if (!currentMessage || currentMessage.flags?.has?.(MessageFlags.Ephemeral)) {
+        currentMessage = ticket.panelMessageId
+          ? await interaction.channel?.messages.fetch(ticket.panelMessageId).catch(() => null)
+          : null;
+      }
       if (currentMessage) {
-        const { buildTicketPanelForMessage } = require("../services/ticketPanelService");
         await currentMessage.edit(buildTicketPanelForMessage(ticket, currentMessage)).catch(() => { });
       }
     } catch (editErr) {

@@ -74,4 +74,32 @@ async function retryTicketPanel(ticket, dependencies) {
   }
 }
 
-module.exports = { createTicketLifecycle, retryTicketPanel, sendTicketPanels, formatPanelError };
+/**
+ * Açılışta: paneli hiç gönderilememiş (veya kaydı olmayan) açık ticketlere sade paneli bir kez gönder.
+ * Kanalda zaten bot paneli varsa dokunmaz.
+ */
+async function retryMissingTicketPanels(client) {
+  let Ticket;
+  try { Ticket = require('../../models/Ticket'); } catch (_) { return { delivered: 0 }; }
+  const open = await Ticket.find({ status: 'open' }).catch(() => []);
+  let delivered = 0;
+  for (const ticket of open || []) {
+    if (!ticket.channelId || !ticket.guildId) continue;
+    if (ticket.deliveryState === 'delivered' && ticket.panelMessageId) continue;
+    try {
+      const guild = await client.guilds.fetch(ticket.guildId).catch(() => null);
+      const channel = guild && await guild.channels.fetch(ticket.channelId).catch(() => null);
+      if (!channel || !channel.isTextBased?.()) continue;
+      const recent = await channel.messages.fetch({ limit: 30 }).catch(() => null);
+      const hasPanel = recent && [...recent.values()].some((m) => m.author.id === client.user.id &&
+        (m.components?.length || 0) > 0 && JSON.stringify(m.components).includes(`_${ticket.ticketId}`));
+      if (hasPanel) continue;
+      const res = await retryTicketPanel(ticket, { client });
+      if (res.delivered) delivered++;
+    } catch (_) { /* tek ticket hatası diğerlerini durdurmasın */ }
+  }
+  if (delivered) console.log(`[Ticket] ✅ Paneli eksik ${delivered} açık ticket'a panel gönderildi.`);
+  return { delivered };
+}
+
+module.exports = { createTicketLifecycle, retryTicketPanel, retryMissingTicketPanels, sendTicketPanels, formatPanelError };

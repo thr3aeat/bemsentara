@@ -103,18 +103,12 @@ function buildTmtTicketPanel(ticket, guild = null) {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')))
     .addSeparatorComponents(gap())
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      String(ticket?.description || 'Açıklama yok.').slice(0, 3500)
+      String(ticket?.description || 'Açıklama yok.').slice(0, 1500)
     ))
     .addSeparatorComponents(gap())
     .addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(ticket?.claimedByName ? `claimed_ticket_disabled_${id}` : `claim_ticket_${id}`)
-        .setLabel(ticket?.claimedByName ? `Üstlendi: ${ticket.claimedByName}`.slice(0, 80) : 'Üstlen')
-        .setEmoji('🙋')
-        .setStyle(ButtonStyle.Success)
-        .setDisabled(Boolean(ticket?.claimedByName)),
-      new ButtonBuilder().setCustomId(`close_ticket_${id}`).setLabel('Kapat').setEmoji('🔒').setStyle(ButtonStyle.Danger),
-      new ButtonBuilder().setCustomId(`ticket_save_transcript_${id}`).setLabel('Transkript').setEmoji('📜').setStyle(ButtonStyle.Secondary)
+      new ButtonBuilder().setCustomId(`ticket_user_close_${id}`).setLabel('Ticketi Kapat').setEmoji('🔒').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(`ticket_staff_panel_${id}`).setLabel('Yetkili Paneli').setEmoji('🛡️').setStyle(ButtonStyle.Secondary)
     ));
 
   // Bildirim yalnızca talep sahibine ve (transferde) Transfer Yetkilisi rolüne gider

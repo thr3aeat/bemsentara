@@ -48,16 +48,56 @@ function buildTicketStaffPanel(ticket) {
 }
 
 function buildTicketFallbackPanel(ticket) {
-  const { buildTicketEmbed, getTicketModActionRows } = require('../embeds');
-  const userPanel = buildTicketUserPanel(ticket);
-  const embed = buildTicketEmbed(ticket).addFields(
-    { name: '👤 Kullanıcı İşlemleri', value: 'İlk buton satırı talep sahibine aittir.', inline: false },
-    { name: '🛡️ Yetkili İşlemleri', value: 'Alttaki buton satırları yalnızca yetkili ekip içindir.', inline: false },
+  const { buildTicketEmbed } = require('../embeds');
+  const id = ticket?.ticketId || 'BILINMIYOR';
+  const embed = buildTicketEmbed(ticket);
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`ticket_user_close_${id}`).setLabel('Ticketi Kapat').setEmoji('🔒').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`ticket_staff_panel_${id}`).setLabel('Yetkili Paneli').setEmoji('🛡️').setStyle(ButtonStyle.Secondary)
   );
+  return { embeds: [embed], components: [row] };
+}
+
+/** Yetkili Paneli: yalnızca butona basan yetkiliye (ephemeral) gösterilen tüm yetkili butonları. */
+function buildStaffPanelReply(ticket) {
+  const id = ticket?.ticketId || 'BILINMIYOR';
+  const claimed = Boolean(ticket?.claimedBy);
+  const claimBtn = new ButtonBuilder()
+    .setCustomId(claimed ? `claimed_ticket_disabled_${id}` : `claim_ticket_${id}`)
+    .setLabel(claimed ? `Üstlendi: ${ticket.claimedByName || ticket.claimedBy}`.slice(0, 80) : 'Üstlen')
+    .setEmoji('🙋').setStyle(claimed ? ButtonStyle.Secondary : ButtonStyle.Success).setDisabled(claimed);
+  const closeBtn = new ButtonBuilder().setCustomId(`close_ticket_${id}`).setLabel('Kapat').setEmoji('🔒').setStyle(ButtonStyle.Danger);
+  const transcriptBtn = new ButtonBuilder().setCustomId(`ticket_save_transcript_${id}`).setLabel('Transkript').setEmoji('📜').setStyle(ButtonStyle.Secondary);
+
+  const tmt = require('./tmtTicketConfig');
+  if (tmt.isTmtTicket(ticket)) {
+    // TMT sade: Üstlen, Kapat, Transkript
+    return { content: `🛡️ **Yetkili Paneli** · \`${id}\``, components: [new ActionRowBuilder().addComponents(claimBtn, closeBtn, transcriptBtn)], ephemeral: true };
+  }
+  const b = (cid, label, emoji) => new ButtonBuilder().setCustomId(`${cid}${id}`).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
   return {
-    embeds: [embed],
-    components: [...userPanel.components, ...getTicketModActionRows(ticket.ticketId, ticket.claimedByName)],
+    content: `🛡️ **Yetkili Paneli** · \`${id}\``,
+    components: [
+      new ActionRowBuilder().addComponents(claimBtn, closeBtn, transcriptBtn, b('ticket_notify_user_', 'DM Bildirimi', '🔔')),
+      new ActionRowBuilder().addComponents(b('ticket_user_info_', 'Kullanıcı Sicili', '👤'), b('ticket_add_note_', 'Yetkili Notu', '📝'), b('ticket_toggle_slowmode_', 'Yavaş Mod', '⏱️'), b('ticket_lock_chat_', 'Yazma Kilidi', '🔇')),
+      new ActionRowBuilder().addComponents(b('ticket_add_user_prompt_', 'Kullanıcı Ekle', '👥'), b('ticket_change_priority_', 'Öncelik', '📌'), b('ticket_change_category_', 'Tür Değiştir', '🔄'), b('ticket_ai_dispute_', 'AI İhtilaf', '🚨')),
+    ],
+    ephemeral: true,
   };
+}
+
+/** Yetkili mi? Yönetici/mesaj yönetimi/üye susturma izni ya da ticket kanalında izinli bir role sahip olmak. */
+function isTicketStaff(member, channel, ticket) {
+  const { PermissionFlagsBits, OverwriteType } = require('discord.js');
+  if (!member) return false;
+  if (ticket && member.id === ticket.userId) return false;
+  const p = member.permissions;
+  if (p?.has?.(PermissionFlagsBits.Administrator) || p?.has?.(PermissionFlagsBits.ManageMessages) || p?.has?.(PermissionFlagsBits.ModerateMembers)) return true;
+  const overwrites = channel?.permissionOverwrites?.cache;
+  if (!overwrites) return false;
+  return [...overwrites.values()].some((ow) =>
+    ow.type === OverwriteType.Role && ow.id !== channel.guild?.id && ow.allow.has(PermissionFlagsBits.ViewChannel) && member.roles.cache.has(ow.id)
+  );
 }
 
 function buildTicketPanelForMessage(ticket, message) {
@@ -74,6 +114,8 @@ module.exports = {
   buildTicketPanel,
   buildTicketFallbackPanel,
   buildTicketPanelForMessage,
+  buildStaffPanelReply,
+  isTicketStaff,
   buildTicketUserPanel,
   buildTicketStaffPanel,
   buildTicketStaffFallbackPanel,

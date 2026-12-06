@@ -55,8 +55,8 @@ function buildTicketEmbed(ticket) {
     .setTitle(`🎫 ${ticket?.ticketId || 'Destek Talebi'}`)
     .setColor(categoryInfo.color || 0x7c6af7)
     .addFields(
-      { name: "📋 Konu", value: (ticket?.subject && ticket.subject.trim()) || "Belirtilmedi", inline: false },
-      { name: "📝 Açıklama", value: (ticket?.description && ticket.description.trim()) || "Belirtilmedi", inline: false },
+      { name: "📋 Konu", value: ((ticket?.subject && ticket.subject.trim()) || "Belirtilmedi").slice(0, 1000), inline: false },
+      { name: "📝 Açıklama", value: ((ticket?.description && ticket.description.trim()) || "Belirtilmedi").slice(0, 1000), inline: false },
       { name: "🎯 Öncelik", value: (ticket?.priority || "NORMAL").toUpperCase(), inline: true },
       { name: "👤 Açan", value: ticket?.userId ? `<@${ticket.userId}>` : "Bilinmiyor", inline: true },
       { name: "⏰ Tarih", value: `<t:${timeSeconds}:f>`, inline: true }
@@ -159,66 +159,27 @@ function buildTicketV2(ticket) {
   const cleanDesc = (ticket?.description && ticket.description.trim()) || 'Açıklama belirtilmedi';
   const guide = resolveTicketGuide(ticket?.category);
 
+  // Sade panel: Discord V2 toplam metin sınırı (4000) aşılmasın diye açıklama kısaltılır
+  const shortDesc = cleanDesc.length > 1500 ? `${cleanDesc.slice(0, 1500)}…` : cleanDesc;
+  const shortSubject = cleanSubject.length > 200 ? `${cleanSubject.slice(0, 200)}…` : cleanSubject;
+  void guide; void priorityText;
+
   const components = [
     ...ComponentsV2Factory.headerBlock(`Destek Talebi — #${ticketId}`, '🎫'),
     ComponentsV2Factory.text(
-      `### 👤 Kullanıcı ve Talep Künyesi\n` +
-      `> 👤 **Talep Sahibi:** <@${ticket?.userId || 'Bilinmiyor'}> (\`${ticket?.userId || '—'}\`)\n` +
-      `> 📂 **Kategori:** **${categoryName}**\n` +
-      `> 🎯 **Öncelik:** \`${priorityText}\`\n` +
-      `> ⏰ **Oluşturulma:** <t:${timeSeconds}:F> (<t:${timeSeconds}:R>)\n` +
-      `> 👑 **Yetkili Durumu:** ${claimedStatus}`
+      `> 👤 **Talep Sahibi:** <@${ticket?.userId || 'Bilinmiyor'}>\n` +
+      `> 📂 **Kategori:** ${categoryName}\n` +
+      `> ⏰ **Açılış:** <t:${timeSeconds}:R>\n` +
+      `> 👑 **Durum:** ${claimedStatus}`
     ),
     ComponentsV2Factory.separator(true),
-    ComponentsV2Factory.text(
-      `### 📋 Talep Konusu & Açıklama\n` +
-      `**Konu:** ${cleanSubject}\n\n` +
-      `>>> ${cleanDesc}`
-    ),
+    ComponentsV2Factory.text(`**Konu:** ${shortSubject}\n\n>>> ${shortDesc}`),
     ComponentsV2Factory.separator(false),
-    ComponentsV2Factory.text(
-      `### 👤 Kullanıcı İşlemleri\n` +
-      `*Bu araçlar talep sahibi için kapatma, personel çağırma ve talep bilgilerine erişim sağlar.*`
-    ),
     ComponentsV2Factory.actionRow([
       { custom_id: `ticket_user_close_${ticketId}`, label: "Ticketi Kapat", style: ButtonStyle.Danger, emoji: { name: "🔒" } },
-      { custom_id: `ticket_staff_call_${ticketId}`, label: "Personel Çağır", style: ButtonStyle.Primary, emoji: { name: "🔔" } },
-      { custom_id: `ticket_owner_info_${ticketId}`, label: "Ticket Bilgileri", style: ButtonStyle.Secondary, emoji: { name: "ℹ️" } },
-      { url: guide.url, label: "Yardım Dokümanı", style: ButtonStyle.Link, emoji: { name: "🛡️" } }
+      { custom_id: `ticket_staff_panel_${ticketId}`, label: "Yetkili Paneli", style: ButtonStyle.Secondary, emoji: { name: "🛡️" } }
     ]),
-    ComponentsV2Factory.separator(false),
-    ComponentsV2Factory.text(
-      `### 🛡️ Yetkili İşlemleri\n` +
-      `*Aşağıdaki araçları kullanarak talebi kapatabilir, üstlenebilir, kullanıcıya DM bildirimi gönderebilir veya sicilini sorgulayabilirsiniz.*`
-    ),
-    ComponentsV2Factory.actionRow([
-      { custom_id: `close_ticket_${ticketId}`, label: "Talebi Kapat", style: ButtonStyle.Danger, emoji: { name: "🔒" } },
-      {
-        custom_id: ticket?.claimedBy ? `claimed_ticket_disabled_${ticketId}` : `claim_ticket_${ticketId}`,
-        label: ticket?.claimedBy ? `Üstlendi: ${ticket.claimedByName || ticket.claimedBy}` : "Talebi Üstlen",
-        style: ticket?.claimedBy ? ButtonStyle.Secondary : ButtonStyle.Success,
-        disabled: !!ticket?.claimedBy,
-        emoji: { name: "🙋‍♂️" }
-      },
-      { custom_id: `ticket_notify_user_${ticketId}`, label: "DM Bildirimi", style: ButtonStyle.Primary, emoji: { name: "🔔" } },
-      { custom_id: `ticket_ai_dispute_${ticketId}`, label: "AI İhtilaf Analizi", style: ButtonStyle.Secondary, emoji: { name: "🚨" } }
-    ]),
-    ComponentsV2Factory.actionRow([
-      { custom_id: `ticket_user_info_${ticketId}`, label: "Kullanıcı Sicili", style: ButtonStyle.Secondary, emoji: { name: "👤" } },
-      { custom_id: `ticket_add_note_${ticketId}`, label: "Yetkili Notu", style: ButtonStyle.Secondary, emoji: { name: "📝" } },
-      { custom_id: `ticket_save_transcript_${ticketId}`, label: "Transkript Al", style: ButtonStyle.Secondary, emoji: { name: "📜" } },
-      { custom_id: `ticket_toggle_slowmode_${ticketId}`, label: "Yavaş Mod", style: ButtonStyle.Secondary, emoji: { name: "⏱️" } }
-    ]),
-    ComponentsV2Factory.actionRow([
-      { custom_id: `ticket_add_user_prompt_${ticketId}`, label: "Kullanıcı Ekle", style: ButtonStyle.Secondary, emoji: { name: "👥" } },
-      { custom_id: `ticket_change_priority_${ticketId}`, label: "Öncelik Değiştir", style: ButtonStyle.Secondary, emoji: { name: "📌" } },
-      { custom_id: `ticket_change_category_${ticketId}`, label: "Tür Değiştir", style: ButtonStyle.Secondary, emoji: { name: "🔄" } },
-      { custom_id: `ticket_lock_chat_${ticketId}`, label: "Yazma Kilidi", style: ButtonStyle.Secondary, emoji: { name: "🔇" } }
-    ]),
-    ComponentsV2Factory.separator(false),
-    ComponentsV2Factory.text(
-      `-# 🛡️ Sentara Moderation & Ticket Management System • EkoYıldız Yetkili Masası`
-    )
+    ComponentsV2Factory.text(`-# Yetkili Paneli yalnızca yetkililere açılır ve sadece basan kişi görür.`)
   ];
 
   // Components V2 Payload (accent colorsuz Container)
