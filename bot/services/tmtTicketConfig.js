@@ -130,6 +130,10 @@ function buildTmtTicketPanel(ticket, guild = null) {
  * Zaten oradaysa dokunmaz. Eski TMT sunucusundaki kanallar sunucular arası taşınamaz.
  */
 async function moveOpenTmtTicketsToParent(client) {
+  // Tek seferlik: tüm bot örneklerinde ortak bayrak (MongoDB) ile bir kez çalışır
+  const idMap = require('../config/tmtIdMap');
+  await idMap.loadFromMongo().catch(() => {});
+  if (idMap.getState().tmtTicketsMovedV1) return { moved: 0, skipped: true };
   const guild = await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
   if (!guild) return { moved: 0 };
   const parentId = await resolveTicketParent(guild);
@@ -175,6 +179,7 @@ async function moveOpenTmtTicketsToParent(client) {
     }
   }
   if (moved) console.log(`[TMT Ticket] ✅ ${moved} açık ticket ${parentId} kategorisine taşındı.`);
+  idMap.saveState({ tmtTicketsMovedV1: true, tmtTicketsMovedAt: new Date().toISOString(), tmtTicketsMovedCount: moved });
   return { moved };
 }
 
