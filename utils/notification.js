@@ -1,5 +1,4 @@
 const User = require("../models/User");
-const { saveStoreNow } = require("../models/Store");
 const crypto = require("crypto");
 const { isSiteAdmin, isSiteStaff } = require("./adminCheck");
 
@@ -22,8 +21,9 @@ async function addNotification(discordId, { title, message, icon = "🔔" }) {
       user.notifications = user.notifications.slice(-100);
     }
 
+    // user.save() kaydı zaten kalıcı yapar (dosya + MongoDB upsert). Burada ayrıca tüm veriyi
+    // yeniden yazmak, notifyStaff her yetkili için çağırınca sunucuyu kilitliyordu.
     await user.save();
-    saveStoreNow();
     return true;
   } catch (err) {
     console.error("addNotification error:", err);

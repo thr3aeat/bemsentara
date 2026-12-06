@@ -283,7 +283,7 @@ async function start() {
       } catch (err) {
         console.error("[Telegram Polling] Cleanup hatası:", err.message);
       }
-      saveStoreNow();
+      require("./models/Store").flushStoreSync();
       process.exit(0);
     });
     process.on("SIGTERM", () => {
@@ -294,7 +294,7 @@ async function start() {
       } catch (err) {
         console.error("[Telegram Polling] Cleanup hatası:", err.message);
       }
-      saveStoreNow();
+      require("./models/Store").flushStoreSync();
       process.exit(0);
     });
 

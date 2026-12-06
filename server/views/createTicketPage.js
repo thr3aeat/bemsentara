@@ -586,7 +586,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
         </div>
 
         <!-- Form fields -->
-        <form id="create-ticket-form" onsubmit="handleTicketFormSubmit(event)">
+        <form id="create-ticket-form" data-no-feedback="1" novalidate onsubmit="handleTicketFormSubmit(event)">
           <!-- Sunucu -->
           <div class="form-group">
             <label class="form-label" for="ticket-guild">
@@ -1108,7 +1108,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
               }
             }
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 60000);
+            const timer = setTimeout(() => controller.abort(), 25000);
             try {
               res = await fetch('/api/tickets', {
                 method: 'POST',

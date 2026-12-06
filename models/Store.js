@@ -325,7 +325,47 @@ async function migrateFileToMongo() {
   }
 }
 
-async function saveStoreNow() {
+// saveStoreNow() kodun pek çok yerinden (ör. her yetkiliye bildirim eklerken) art arda çağrılır.
+// Her çağrı tüm veriyi senkron serileştirip tüm koleksiyonları MongoDB'ye yeniden yazdığı için
+// art arda çağrılar olay döngüsünü dakikalarca kilitliyor, Render sağlık kontrolü zaman aşımına
+// uğrayıp sunucuyu yeniden başlatıyordu (bilet açarken HTTP 502). Artık kısa aralıktaki çağrılar
+// tek kayda birleştirilir ve aynı anda yalnızca bir kayıt çalışır; dönen promise o kayıt bitince çözülür.
+const SAVE_COALESCE_MS = 400;
+let saveTimer = null;
+let saveRunning = false;
+let saveWaiters = [];
+
+function saveStoreNow() {
+  return new Promise((resolve) => {
+    saveWaiters.push(resolve);
+    if (!saveTimer && !saveRunning) saveTimer = setTimeout(runCoalescedSave, SAVE_COALESCE_MS);
+  });
+}
+
+async function runCoalescedSave() {
+  saveTimer = null;
+  if (saveRunning) return;
+  saveRunning = true;
+  const waiters = saveWaiters;
+  saveWaiters = [];
+  try {
+    await saveStoreImmediate();
+  } catch (err) {
+    console.error('[Store] Kayıt hatası:', err && err.message);
+  } finally {
+    saveRunning = false;
+    waiters.forEach((resolve) => resolve());
+    if (saveWaiters.length && !saveTimer) saveTimer = setTimeout(runCoalescedSave, SAVE_COALESCE_MS);
+  }
+}
+
+// Kapanışta (SIGINT/SIGTERM) gecikmeden diske yazmak için.
+function flushStoreSync() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  try { flushSave(collections); } catch (err) { console.error('[Store] Kapanış kaydı hatası:', err && err.message); }
+}
+
+async function saveStoreImmediate() {
   // Her iki sisteme de yaz
   flushSave(collections);
   if (db.isMongoActive()) {
@@ -405,5 +445,6 @@ module.exports = {
   InMemoryCollection,
   initStore,
   saveStoreNow,
+  flushStoreSync,
   getRawCollectionsMap,
 };
