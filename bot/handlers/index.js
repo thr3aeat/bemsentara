@@ -232,11 +232,13 @@ function initializeDiscordHandlers(client) {
       require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
       ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
     }
-    // TMT Branş & Departman Sunucu Rehberi (Components V2 → 1579259701181284383)
-    // ve tüm TMT branş/birim/departman alt sunucularında doğrulama-yardım panelleri
+    // TMT Branş & Departman Sunucu Rehberi (Components V2 → 1579259701181284383),
+    // Transfer paneli (1579259683057832093) ve tüm TMT alt sunucularında doğrulama-yardım panelleri
     setTimeout(() => {
       require("../services/tmtServerGuideService").ensureTmtServerGuide(client)
         .catch(err => console.error("[TMT ServerGuide] hata:", err.message));
+      require("../services/tmtTransferService").ensureTransferPanel(client)
+        .catch(err => console.error("[TMTTransfer] panel:", err.message));
       require("../services/tmtSubServerSyncService").ensureTmtSubServerVerifyPanels(client)
         .catch(err => console.error("[TMT SubVerify] hata:", err.message));
     }, 12000);
