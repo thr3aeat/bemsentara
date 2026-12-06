@@ -699,166 +699,110 @@ async function ensurePermanentInvite(target) {
  * Ana giriş noktası: Bot açılışında (veya !tmttfdgecir komutuyla) çalışır.
  * Tek seferliktir: tamamlandıktan sonra sonraki açılışlarda yalnızca kaydedilmiş ID eşlemelerini yükler.
  */
-// Bu değer değiştirilince bir sonraki açılışta TAM klon (force) bir kez daha çalışır.
-const FULL_RESYNC_VERSION = 2;
+const FULL_RESYNC_VERSION = 2; // (eski) durum raporu uyumluluğu için
 
-async function runTmtToTfdMigration(client, { force = false, panelsOnly = false } = {}) {
+/**
+ * Sunucu artık ELLE kopyalanıyor. Bot kanal/rol SİLMEZ ve OLUŞTURMAZ.
+ * Eski TMT sunucusundaki her kanal/rolü yeni sunucuda İSMİNDEN bulup ID eşlemesi yapar.
+ * Kanal: önce "kategori adı + kanal adı + tür grubu", bulunamazsa benzersiz kanal adı.
+ * Rol: aynı isimli rol (aynı isim birden çoksa sırayla eşleşir).
+ */
+function channelGroup(type) {
+  if (type === ChannelType.GuildCategory) return 'cat';
+  if (type === ChannelType.GuildVoice || type === ChannelType.GuildStageVoice) return 'voice';
+  return 'text';
+}
+
+async function mapByName(source, target) {
+  const [sCh, tCh] = await Promise.all([source.channels.fetch(), target.channels.fetch()]);
+  const [sRoles, tRoles] = await Promise.all([source.roles.fetch(), target.roles.fetch()]);
+
+  const norm = (x) => String(x || '').trim().toLowerCase();
+  const key = (c) => `${channelGroup(c.type)}|${norm(c.parent?.name)}|${norm(c.name)}`;
+  const tList = [...tCh.values()].filter(Boolean);
+  const byKey = new Map();
+  const byName = new Map();
+  for (const c of tList) {
+    if (!byKey.has(key(c))) byKey.set(key(c), []);
+    byKey.get(key(c)).push(c);
+    const nk = `${channelGroup(c.type)}|${norm(c.name)}`;
+    if (!byName.has(nk)) byName.set(nk, []);
+    byName.get(nk).push(c);
+  }
+
+  const used = new Set();
+  const channelMap = {};
+  const missingChannels = [];
+  for (const c of [...sCh.values()].filter(Boolean)) {
+    const take = (arr) => arr && arr.find((x) => !used.has(x.id));
+    let hit = take(byKey.get(key(c)));
+    if (!hit) {
+      const cands = (byName.get(`${channelGroup(c.type)}|${norm(c.name)}`) || []).filter((x) => !used.has(x.id));
+      if (cands.length === 1) hit = cands[0];
+    }
+    if (hit) { used.add(hit.id); channelMap[c.id] = hit.id; } else missingChannels.push(c.name);
+  }
+
+  const roleMap = { [source.id]: target.id };
+  const usedRoles = new Set();
+  const missingRoles = [];
+  for (const r of [...sRoles.values()].filter((r) => r.id !== source.id && !r.managed)) {
+    const hit = [...tRoles.values()].find((t) => !usedRoles.has(t.id) && t.id !== target.id && norm(t.name) === norm(r.name));
+    if (hit) { usedRoles.add(hit.id); roleMap[r.id] = hit.id; } else missingRoles.push(r.name);
+  }
+
+  return { channelMap, roleMap, missingChannels, missingRoles };
+}
+
+/**
+ * Bot açılışında: yalnızca isimden ID eşlemesi (zararsız, panel göndermez).
+ * !tmttfdgecir komutunda (postPanels: true): eşleme + kurallar/paneller/honeypot/loglar kurulur.
+ */
+async function runTmtToTfdMigration(client, { force = false, panelsOnly = false, postPanels = false } = {}) {
   loadFromStore();
   await loadFromMongo();
-  const current = getState();
+  if (force || panelsOnly) postPanels = true;
 
-  if (!panelsOnly && (current.fullResyncVersion || 0) < FULL_RESYNC_VERSION) {
-    console.log(`[TMT→TFD] 🔁 Tek seferlik TAM yeniden klon (v${FULL_RESYNC_VERSION}) başlatılıyor: her şey eski TMT ile birebir yapılacak.`);
-    force = true;
-  }
-
-  if (!force && !panelsOnly && current.serverCloned && current.assetsCloned && current.panelsPosted) {
-    console.log(
-      `[TMT→TFD] ℹ️ Tek seferlik geçiş zaten tamamlanmış (${current.clonedAt || 'kayıtlı'}). ` +
-      `Eşlenen rol: ${Object.keys(current.roleMap || {}).length}, kanal: ${Object.keys(current.channelMap || {}).length}`
-    );
-    return { skipped: true, state: current };
-  }
-
-  if (migrationInProgress) {
-    console.log('[TMT→TFD] ⏳ Geçiş zaten devam ediyor, ikinci tetikleme atlandı.');
-    return { busy: true };
-  }
-
-  // 90 sn TTL: süreç deploy sırasında kapanırsa yeni süreç hemen devralabilsin
-  const distLock = await claimDistributedLock('tmt_to_tfd_migration_run', 90 * 1000);
-  if (!distLock.acquired) {
-    console.log('[TMT→TFD] ⏳ Başka bir bot örneği şu an geçişi yürütüyor, bu örnek atladı.');
-    return { busy: true };
-  }
-
+  if (migrationInProgress) return { busy: true };
   migrationInProgress = true;
   try {
-    // Kilidi aldıktan sonra son durumu MongoDB'den tekrar oku
-    await loadFromMongo();
-    const latest = getState();
-    if ((latest.fullResyncVersion || 0) >= FULL_RESYNC_VERSION && force && !panelsOnly && current.fullResyncVersion !== latest.fullResyncVersion) {
-      // Başka bir bot örneği tam klonu bu arada bitirdi
-      return { skipped: true, state: latest };
-    }
-    if (!force && !panelsOnly && latest.serverCloned && latest.assetsCloned && latest.panelsPosted) {
-      return { skipped: true, state: latest };
-    }
     const source = await client.guilds.fetch(TMT_SOURCE_GUILD_ID).catch(() => null);
     const target = await client.guilds.fetch(TMT_TARGET_GUILD_ID).catch(() => null);
-
     if (!target) {
-      console.error(`[TMT→TFD] ❌ Hedef TFD sunucusu (${TMT_TARGET_GUILD_ID}) bulunamadı! Bot sunucuda mı?`);
-      saveState({ lastError: `${new Date().toISOString()} Hedef sunucu bulunamadı (bot sunucuda değil)` });
+      saveState({ lastError: `${new Date().toISOString()} Yeni sunucu bulunamadı (bot sunucuda değil)` });
       return { ok: false, error: 'TARGET_GUILD_NOT_FOUND' };
     }
 
-    let roleStats = null;
-    let channelStats = null;
-    let botMaxPos = null;
-
-    if (!panelsOnly && (force || !current.serverCloned)) {
-      if (!source) {
-        console.error(`[TMT→TFD] ❌ Kaynak TMT sunucusu (${TMT_SOURCE_GUILD_ID}) bulunamadı!`);
-        saveState({ lastError: `${new Date().toISOString()} Eski TMT sunucusu bulunamadı (bot sunucuda değil)` });
-        return { ok: false, error: 'SOURCE_GUILD_NOT_FOUND' };
-      }
-
-      console.log(`[TMT→TFD] 🚀 Sunucu klonlama başlıyor: "${source.name}" (${source.id}) → "${target.name}" (${target.id})`);
-
-      setProgress('Başladı', 0, 0, true);
-      // Discord bir işlemi bekletirse (hız sınırı) bunu durum ekranında göster
-      if (!client.__tmtRateLimitHooked) {
-        client.__tmtRateLimitHooked = true;
-        client.rest.on('rateLimited', (info) => {
-          if (!migrationInProgress) return;
-          const sec = Math.ceil((info.retryAfter ?? info.timeToReset ?? 0) / 1000);
-          const note = `Discord bekletiyor: ${sec} sn (${info.method || ''} ${info.route || info.url || ''}${info.global ? ', GLOBAL' : ''})`;
-          console.warn('[TMT→TFD] ' + note);
-          saveState({ rateLimitNote: `${new Date().toISOString()} ${note}` });
-        });
-      }
-      // 1. Sunucu profili (ad/ikon) kopyalanmaz: yavaş ve Discord tarafından kısıtlanıyor.
-
-      // 2. Roller
-      const roleResult = await cloneRoles(source, target, force ? {} : current.roleMap);
-      roleStats = roleResult.stats;
-      botMaxPos = roleResult.botMaxPos;
-      saveState({ roleMap: roleResult.roleMap });
-
-      // 3. Kategoriler ve Kanallar
-      const channelResult = await cloneChannels(
-        source,
-        target,
-        roleResult.roleMap,
-        force ? {} : current.channelMap
-      );
-      channelStats = channelResult.stats;
-
-      saveState({
-        serverCloned: true,
-        clonedAt: new Date().toISOString(),
-        roleMap: roleResult.roleMap,
-        channelMap: channelResult.channelMap,
-        lastSummary: { roleStats, channelStats, botMaxPos },
-      });
-
-      console.log('[TMT→TFD] ✅ Sunucu klonlama tamamlandı! Tek seferlik paneller gönderiliyor...');
-    }
-
-    let assetStats = null;
-    if (!panelsOnly && (force || !getState().assetsCloned)) {
-      if (source) {
-        assetStats = await cloneEmojisAndStickers(source, target);
-      }
-      const inviteUrl = await ensurePermanentInvite(target);
-      saveState({
-        assetsCloned: true,
-        assetsClonedAt: new Date().toISOString(),
-        ...(inviteUrl ? { inviteUrl } : {}),
-        lastSummary: {
-          ...(getState().lastSummary || {}),
-          assetStats,
-        },
-      });
+    let mapStats = null;
+    if (source) {
+      setProgress('İsimden kanal/rol eşleniyor', 0, 0, true);
+      const res = await mapByName(source, target);
+      saveState({ channelMap: res.channelMap, roleMap: res.roleMap, mappedAt: new Date().toISOString() });
+      mapStats = {
+        channels: Object.keys(res.channelMap).length,
+        roles: Object.keys(res.roleMap).length - 1,
+        missingChannels: res.missingChannels,
+        missingRoles: res.missingRoles,
+      };
+      console.log(`[TMT→TFD] 🔗 İsimden eşleme: ${mapStats.channels} kanal, ${mapStats.roles} rol (eksik: ${res.missingChannels.length} kanal, ${res.missingRoles.length} rol)`);
+    } else {
+      console.warn('[TMT→TFD] Eski TMT sunucusu bulunamadı; mevcut eşleme kullanılıyor.');
     }
 
     let panelResults = null;
-    if (force || panelsOnly || !getState().panelsPosted) {
-      setProgress('Paneller/kurallar gönderiliyor', 0, 0, true);
+    if (postPanels) {
+      setProgress('Sistemler/paneller kuruluyor', 0, 0, true);
       panelResults = await postOneTimeTmtPanels(client);
-      saveState({
-        panelsPosted: true,
-        panelsPostedAt: new Date().toISOString(),
-        lastSummary: {
-          ...(getState().lastSummary || {}),
-          panelResults,
-        },
-      });
+      saveState({ panelsPosted: true, panelsPostedAt: new Date().toISOString() });
     }
-
-    setProgress('Tamamlandı', 1, 1, true);
-    if (force && !panelsOnly) {
-      saveState({ fullResyncVersion: FULL_RESYNC_VERSION, fullResyncAt: new Date().toISOString() });
-      console.log(`[TMT→TFD] ✅ Tam yeniden klon v${FULL_RESYNC_VERSION} tamamlandı; bir daha otomatik çalışmayacak.`);
-    }
-
-    return {
-      ok: true,
-      roleStats,
-      channelStats,
-      assetStats,
-      botMaxPos,
-      panelResults,
-      state: getState(),
-    };
+    setProgress(postPanels ? 'Sistemler kuruldu' : 'Eşleme yapıldı', 1, 1, true);
+    return { ok: true, mapStats, panelResults, state: getState() };
   } catch (err) {
-    console.error('[TMT→TFD] ❌ Geçiş sırasında beklenmedik hata:', err);
+    console.error('[TMT→TFD] ❌ Hata:', err);
     saveState({ lastError: `${new Date().toISOString()} ${err.message}` });
     return { ok: false, error: err.message };
   } finally {
     migrationInProgress = false;
-    await distLock.release().catch(() => {});
   }
 }
 
@@ -881,7 +825,7 @@ async function getMigrationReport(client) {
     `• ${yn(st.serverCloned)} Sunucu/rol/kanal klonu (${st.clonedAt || '-'})`,
     `• ${yn(st.assetsCloned)} Emoji/sticker + davet linki (${st.assetsClonedAt || '-'})`,
     `• ${yn(st.panelsPosted)} Paneller/kurallar/honeypot (${st.panelsPostedAt || '-'})`,
-    `• ${yn((st.fullResyncVersion || 0) >= FULL_RESYNC_VERSION)} Tek seferlik TAM yeniden klon v${FULL_RESYNC_VERSION} (${st.fullResyncAt || 'açılışta yapılacak'})`,
+    `• Sunucu ELLE kopyalanıyor; bot kanal/rol silmez/oluşturmaz. Son isim eşlemesi: ${st.mappedAt || '-'}`,
     `• Eşlenen rol: \`${Object.keys(st.roleMap || {}).length}\` | Eşlenen kanal: \`${Object.keys(st.channelMap || {}).length}\``,
   ];
 

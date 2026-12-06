@@ -3586,26 +3586,27 @@ function initializeDiscordHandlers(client) {
         });
       }
 
-      const force = arg === "force" || arg === "zorla";
-      const panelsOnly = arg === "panels" || arg === "paneller";
+      const mapOnly = arg === "esle" || arg === "eşle";
       const statusMsg = await message.reply(
-        panelsOnly
-          ? "🔄 TMT kuralları, honeypot ve panelleri TFD sunucusuna gönderiliyor..."
-          : `🔄 TMT → TFD sunucu klonlama ve sistem geçişi başlatılıyor${force ? " (zorla)" : ""}...`
+        mapOnly
+          ? "🔄 Yeni sunucudaki kanal ve roller isimden eşleniyor..."
+          : "🔄 Kanal/rol isimden eşleniyor, ardından kurallar, paneller, honeypot ve loglar yeni sunucuya kuruluyor..."
       );
-      const res = await runTmtToTfdMigration(message.client, { force, panelsOnly });
-      if (res.skipped) {
-        return statusMsg.edit("ℹ️ Geçiş zaten tamamlanmış. Tekrar çalıştırmak için `!tmttfdgecir force`, sadece paneller için `!tmttfdgecir panels` yazabilirsiniz.");
+      const res = await runTmtToTfdMigration(message.client, { postPanels: !mapOnly });
+      if (res.busy) return statusMsg.edit("⏳ İşlem şu anda zaten devam ediyor.");
+      if (!res.ok) return statusMsg.edit(`❌ Hata: \`${res.error || "Bilinmeyen hata"}\``);
+      const m = res.mapStats;
+      const list = (arr) => arr.slice(0, 20).map((x) => `\`${x}\``).join(", ") + (arr.length > 20 ? " …" : "");
+      let text = mapOnly ? "✅ **Eşleme tamamlandı.**" : "✅ **Sistemler yeni sunucuya kuruldu.**";
+      if (m) {
+        text += `
+• Eşlenen kanal: **${m.channels}** | Eşlenen rol: **${m.roles}**`;
+        if (m.missingChannels.length) text += `
+• ⚠️ Yeni sunucuda bulunamayan ${m.missingChannels.length} kanal: ${list(m.missingChannels)}`;
+        if (m.missingRoles.length) text += `
+• ⚠️ Yeni sunucuda bulunamayan ${m.missingRoles.length} rol: ${list(m.missingRoles)}`;
       }
-      if (res.busy) {
-        return statusMsg.edit("⏳ Geçiş şu anda zaten devam ediyor.");
-      }
-      if (!res.ok) {
-        return statusMsg.edit(`❌ Geçiş sırasında hata oluştu: \`${res.error || "Bilinmeyen hata"}\``);
-      }
-      const roleInfo = res.roleStats ? `Roller: +${res.roleStats.created} / -${res.roleStats.deleted}` : "Roller: değişmedi";
-      const chInfo = res.channelStats ? `Kategoriler: ${res.channelStats.categories}, Kanallar: ${res.channelStats.channels}` : "Kanallar: değişmedi";
-      return statusMsg.edit(`✅ **TMT → TFD Geçişi Tamamlandı!**\n• ${roleInfo}\n• ${chInfo}`);
+      return statusMsg.edit({ content: text.slice(0, 1990), allowedMentions: { parse: [] } });
     }
 
     if (message.content === "!emojiguncelle" || message.content === "!emojigüncelle") {
