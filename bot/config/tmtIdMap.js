@@ -120,6 +120,8 @@ async function loadFromMongo() {
   return false;
 }
 
+const BOOT_ID = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 async function claimDistributedLock(lockId, ttlMs = 15 * 60 * 1000) {
   try {
     const conn = mongoose.connection;
@@ -129,11 +131,22 @@ async function claimDistributedLock(lockId, ttlMs = 15 * 60 * 1000) {
     const col = conn.db.collection('tmt_tfd_locks');
     const now = new Date();
     const expiredBefore = new Date(Date.now() - ttlMs);
+    const myNode = process.env.HA_NODE_NAME || (process.env.RENDER ? 'render' : os.hostname());
     await col.deleteMany({ _id: lockId, at: { $lt: expiredBefore } }).catch(() => {});
+    // Aynı makinede ölmüş (yeniden başlatılmış) bir süreçten kalan kilidi hemen devral
+    const held = await col.findOne({ _id: lockId }).catch(() => null);
+    if (held && held.node === myNode && held.bootId !== BOOT_ID) {
+      let alive = false;
+      if (held.pid && held.pid !== process.pid) {
+        try { process.kill(held.pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
+      }
+      if (!alive) await col.deleteOne({ _id: lockId, bootId: held.bootId }).catch(() => {});
+    }
     await col.insertOne({
       _id: lockId,
-      node: process.env.HA_NODE_NAME || (process.env.RENDER ? 'render' : os.hostname()),
+      node: myNode,
       pid: process.pid,
+      bootId: BOOT_ID,
       at: now,
     });
     return {

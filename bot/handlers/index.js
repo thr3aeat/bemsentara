@@ -3567,6 +3567,12 @@ function initializeDiscordHandlers(client) {
       const { runTmtToTfdMigration } = require("../services/tmtToTfdMigrationService");
 
       if (arg === "status" || arg === "durum") {
+        try {
+          const { getMigrationReport } = require("../services/tmtToTfdMigrationService");
+          return message.reply({ content: await getMigrationReport(message.client), allowedMentions: { parse: [] } });
+        } catch (reportErr) {
+          console.error("[TMT→TFD] durum raporu hatası:", reportErr.message);
+        }
         await loadFromMongo();
         const st = getState();
         return message.reply({

@@ -30,6 +30,29 @@ let migrationInProgress = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Paralel ama sınırlı eşzamanlılıkla çalıştır (discord.js 429'ları kendisi bekler)
+async function runPool(items, limit, fn) {
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (idx < items.length) {
+      const item = items[idx++];
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
+// Canlı ilerleme: !tmttfdgecir durum her bot örneğinden görebilsin diye 3 sn'de bir kaydedilir
+let progress = null;
+let progressSavedAt = 0;
+function setProgress(phase, done = 0, total = 0, force = false) {
+  progress = { phase, done, total, at: new Date().toISOString(), pid: process.pid };
+  if (force || Date.now() - progressSavedAt > 3000) {
+    progressSavedAt = Date.now();
+    saveState({ progress });
+  }
+}
+
 async function fetchImageBuffer(url) {
   if (!url) return null;
   try {
@@ -142,20 +165,19 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
   const targetRoles = [...target.roles.cache.values()].filter(
     (r) => r.id !== target.id && !r.managed
   );
-  for (const role of targetRoles) {
-    if (!role.editable || role.position >= botMaxPos) {
-      stats.skippedDelete++;
-      continue;
-    }
+  const deletable = targetRoles.filter((r) => r.editable && r.position < botMaxPos);
+  stats.skippedDelete += targetRoles.length - deletable.length;
+  let rolesDone = 0;
+  await runPool(deletable, 5, async (role) => {
     try {
       await role.delete('TMT → TFD klonlama öncesi eski rol temizliği');
       stats.deleted++;
-      await sleep(200);
     } catch (err) {
       stats.skippedDelete++;
       console.warn(`[TMT→TFD] Eski rol silinemedi (${role.name}):`, err.message);
     }
-  }
+    setProgress('Eski roller siliniyor', ++rolesDone, deletable.length);
+  });
 
   // Kaynak TMT rollerini en alttan en üste doğru oluştur
   const sourceRoles = [...source.roles.cache.values()]
@@ -177,7 +199,7 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
       roleMap[sRole.id] = newRole.id;
       createdRolePairs.push({ sourcePos: sRole.position, newRole });
       stats.created++;
-      await sleep(250);
+      setProgress('Roller oluşturuluyor', stats.created + stats.failedCreate, sourceRoles.length);
     } catch (err) {
       stats.failedCreate++;
       console.error(`[TMT→TFD] Rol oluşturulamadı (${sRole.name}):`, err.message);
@@ -231,14 +253,18 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
   const oldChildren = oldChannels.filter((c) => c.type !== ChannelType.GuildCategory && !protectedIds.has(c.id));
   const oldCategories = oldChannels.filter((c) => c.type === ChannelType.GuildCategory && !protectedIds.has(c.id));
 
-  for (const ch of [...oldChildren, ...oldCategories]) {
-    try {
-      await ch.delete('TMT → TFD klonlama öncesi eski kanal temizliği');
-      stats.deleted++;
-      await sleep(220);
-    } catch (err) {
-      console.warn(`[TMT→TFD] Eski kanal silinemedi (${ch.name}):`, err.message);
-    }
+  const delTotal = oldChildren.length + oldCategories.length;
+  let delDone = 0;
+  for (const group of [oldChildren, oldCategories]) {
+    await runPool(group, 8, async (ch) => {
+      try {
+        await ch.delete('TMT → TFD klonlama öncesi eski kanal temizliği');
+        stats.deleted++;
+      } catch (err) {
+        console.warn(`[TMT→TFD] Eski kanal silinemedi (${ch.name}):`, err.message);
+      }
+      setProgress('Eski kanallar siliniyor', ++delDone, delTotal);
+    });
   }
 
   // Üye overwrite'ları yalnızca hedef sunucuda bulunan üyeler için geçerlidir
@@ -264,7 +290,7 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
       });
       channelMap[cat.id] = created.id;
       stats.categories++;
-      await sleep(250);
+      setProgress('Kategoriler oluşturuluyor', stats.categories, sourceCategories.length);
     } catch (err) {
       stats.failed++;
       console.error(`[TMT→TFD] Kategori oluşturulamadı (${cat.name}):`, err.message);
@@ -330,7 +356,7 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
       const created = await target.channels.create(createOptions);
       channelMap[ch.id] = created.id;
       stats.channels++;
-      await sleep(280);
+      setProgress('Kanallar oluşturuluyor', stats.channels, sourceNonCategories.length);
     } catch (err) {
       stats.failed++;
       console.error(`[TMT→TFD] Kanal oluşturulamadı (${ch.name}):`, err.message);
@@ -366,7 +392,6 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
     try {
       await oldCh.delete('TMT → TFD eski sistem/kurallar kanalı temizliği');
       stats.deleted++;
-      await sleep(220);
     } catch (err) {
       console.warn(`[TMT→TFD] Eski korumalı kanal silinemedi (${oldCh.name}):`, err.message);
     }
@@ -545,7 +570,7 @@ async function cloneEmojisAndStickers(source, target) {
         });
         existingNames.add(emoji.name.toLowerCase());
         stats.emojisCreated++;
-        await sleep(350);
+        setProgress('Emojiler kopyalanıyor', stats.emojisCreated, source.emojis.cache.size);
       } catch (err) {
         stats.emojisSkipped++;
         // Slot doluysa (30008 / 30018) döngüyü uzatma
@@ -582,7 +607,7 @@ async function cloneEmojisAndStickers(source, target) {
         });
         existingStickers.add(sticker.name.toLowerCase());
         stats.stickersCreated++;
-        await sleep(400);
+        setProgress('Çıkartmalar kopyalanıyor', stats.stickersCreated, source.stickers.cache.size);
       } catch (err) {
         stats.stickersSkipped++;
         if (err.code === 30039) {
@@ -691,6 +716,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
 
     if (!target) {
       console.error(`[TMT→TFD] ❌ Hedef TFD sunucusu (${TMT_TARGET_GUILD_ID}) bulunamadı! Bot sunucuda mı?`);
+      saveState({ lastError: `${new Date().toISOString()} Hedef sunucu bulunamadı (bot sunucuda değil)` });
       return { ok: false, error: 'TARGET_GUILD_NOT_FOUND' };
     }
 
@@ -701,11 +727,13 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
     if (!panelsOnly && (force || !current.serverCloned)) {
       if (!source) {
         console.error(`[TMT→TFD] ❌ Kaynak TMT sunucusu (${TMT_SOURCE_GUILD_ID}) bulunamadı!`);
+        saveState({ lastError: `${new Date().toISOString()} Eski TMT sunucusu bulunamadı (bot sunucuda değil)` });
         return { ok: false, error: 'SOURCE_GUILD_NOT_FOUND' };
       }
 
       console.log(`[TMT→TFD] 🚀 Sunucu klonlama başlıyor: "${source.name}" (${source.id}) → "${target.name}" (${target.id})`);
 
+      setProgress('Başladı: sunucu profili', 0, 0, true);
       // 1. Sunucu profili
       await cloneServerProfile(source, target);
 
@@ -732,8 +760,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
         lastSummary: { roleStats, channelStats, botMaxPos },
       });
 
-      console.log('[TMT→TFD] ✅ Sunucu klonlama tamamlandı! 2 sn sonra tek seferlik paneller gönderiliyor...');
-      await sleep(2000);
+      console.log('[TMT→TFD] ✅ Sunucu klonlama tamamlandı! Tek seferlik paneller gönderiliyor...');
     }
 
     let assetStats = null;
@@ -755,6 +782,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
 
     let panelResults = null;
     if (force || panelsOnly || !getState().panelsPosted) {
+      setProgress('Paneller/kurallar gönderiliyor', 0, 0, true);
       panelResults = await postOneTimeTmtPanels(client);
       saveState({
         panelsPosted: true,
@@ -766,6 +794,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
       });
     }
 
+    setProgress('Tamamlandı', 1, 1, true);
     if (force && !panelsOnly) {
       saveState({ fullResyncVersion: FULL_RESYNC_VERSION, fullResyncAt: new Date().toISOString() });
       console.log(`[TMT→TFD] ✅ Tam yeniden klon v${FULL_RESYNC_VERSION} tamamlandı; bir daha otomatik çalışmayacak.`);
@@ -782,6 +811,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
     };
   } catch (err) {
     console.error('[TMT→TFD] ❌ Geçiş sırasında beklenmedik hata:', err);
+    saveState({ lastError: `${new Date().toISOString()} ${err.message}` });
     return { ok: false, error: err.message };
   } finally {
     migrationInProgress = false;
@@ -794,11 +824,16 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
  */
 async function getMigrationReport(client) {
   loadFromStore();
+  await loadFromMongo().catch(() => {});
   const st = getState();
   const yn = (v) => (v ? '✅' : '❌');
   const lines = [
     '📊 **TMT → TFD Geçiş Durumu**',
-    `• Şu an çalışıyor mu: **${migrationInProgress ? 'Evet ⏳' : 'Hayır'}**`,
+    `• Şu an çalışıyor mu (bu örnekte): **${migrationInProgress ? 'Evet ⏳' : 'Hayır'}**`,
+    st.progress
+      ? `• Son aşama: **${st.progress.phase}**${st.progress.total ? ` ${st.progress.done}/${st.progress.total}` : ''} (${st.progress.at})`
+      : '• Son aşama: henüz başlamadı',
+    ...(st.lastError ? [`• ⚠️ Son hata: ${st.lastError}`] : []),
     `• ${yn(st.serverCloned)} Sunucu/rol/kanal klonu (${st.clonedAt || '-'})`,
     `• ${yn(st.assetsCloned)} Emoji/sticker + davet linki (${st.assetsClonedAt || '-'})`,
     `• ${yn(st.panelsPosted)} Paneller/kurallar/honeypot (${st.panelsPostedAt || '-'})`,
