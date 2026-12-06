@@ -60,8 +60,8 @@ const RAW_TMT_UNVERIFIED_ROLE_ID = "1579262351431962696"; // Askeri Misafir
 const RAW_TMT_VERIFIED_ROLE_ID = "1579262351838937139"; // Askeri Personel
 
 // ── TMT Oyun ve Özel Kanallar (Yeni TFD ID'leri) ─────────────────────────────
-const RAW_TMT_HONEYPOT_CHANNEL_ID = "1579259684781559920"; // uzun-ağaçlar (honeypot)
-const RAW_TMT_OWO_CHANNEL_ID = "1579259764825923705"; // bot-komut
+const RAW_TMT_HONEYPOT_CHANNEL_ID = "1579259611775639746"; // önemli-bilgilendirme (honeypot)
+const RAW_TMT_OWO_CHANNEL_ID = ""; // eski TMT'de OwO kanalı yok
 const RAW_TMT_TUTTU_CHANNEL_ID = "1579259793913413703"; // tuttu-tutmadı
 const RAW_TMT_BOM_CHANNEL_ID = "1579259792919109663"; // boom-oyunu
 const RAW_TMT_WORDGAME_CHANNEL_ID = "1579259782705979514"; // kelime-oyunu
