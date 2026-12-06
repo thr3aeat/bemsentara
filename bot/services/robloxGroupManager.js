@@ -230,9 +230,11 @@ async function initializeRoblox() {
  */
 async function ensureRobloxManagementMenu(client) {
   try {
-    const channel = await client.channels.fetch(ROBLOX_MENU_CHANNEL_ID).catch(() => null);
+    const { mapChannelId } = require("../config/tmtIdMap");
+    const targetChannelId = mapChannelId(ROBLOX_MENU_CHANNEL_ID);
+    const channel = await client.channels.fetch(targetChannelId).catch(() => null);
     if (!channel || !channel.isTextBased()) {
-      console.warn("⚠️ [RobloxGroupManager] Roblox yönetim kanalı bulunamadı:", ROBLOX_MENU_CHANNEL_ID);
+      console.warn("⚠️ [RobloxGroupManager] Roblox yönetim kanalı bulunamadı:", targetChannelId);
       return;
     }
 

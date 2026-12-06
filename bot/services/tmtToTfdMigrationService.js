@@ -1,0 +1,626 @@
+'use strict';
+
+/**
+ * TMT Ana Sunucusu (1514569307886063666) → TFD Sunucusu (1546319697526390806)
+ * Tek Seferlik Tam Sunucu Klonlama ve Sistem Geçiş Servisi.
+ *
+ * Sırasıyla şunları yapar:
+ *  1. Sunucu profili (isim, ikon, banner, açıklama, doğrulama & filtre ayarları)
+ *  2. Tüm roller (isim, renk, hoist, mentionable, izinler, @everyone izinleri, hiyerarşi)
+ *  3. Tüm kategoriler ve kanallar (isim, tip, açıklama/topic, slowmode, nsfw, ses ayarları,
+ *     yeni rol ID'lerine eşlenmiş tüm kanal izinleri ve sıralama)
+ *  4. Yeni rol/kanal eşlemelerini kalıcı olarak kaydedip bemsentara TMT sistemlerini günceller
+ *  5. Kurallar, Otomod, Honeypot, Doğrulama Yardım, Destek, Transfer, Ses Paneli ve Log
+ *     mesajlarını TFD sunucusuna tek seferlik gönderir.
+ */
+
+const axios = require('axios');
+const { ChannelType, OverwriteType } = require('discord.js');
+const {
+  TMT_SOURCE_GUILD_ID,
+  TMT_TARGET_GUILD_ID,
+  getState,
+  loadFromStore,
+  saveState,
+} = require('../config/tmtIdMap');
+
+let migrationInProgress = false;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function fetchImageBuffer(url) {
+  if (!url) return null;
+  try {
+    const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 15000 });
+    return Buffer.from(res.data);
+  } catch (err) {
+    console.warn(`[TMT→TFD] Görsel indirilemedi (${url}):`, err.message);
+    return null;
+  }
+}
+
+function buildMappedOverwrites(sourceChannel, sourceGuildId, targetGuildId, roleMap) {
+  const overwrites = [];
+  if (!sourceChannel.permissionOverwrites?.cache) return overwrites;
+
+  for (const ow of sourceChannel.permissionOverwrites.cache.values()) {
+    if (ow.type === OverwriteType.Role) {
+      const mappedId = ow.id === sourceGuildId ? targetGuildId : roleMap[ow.id];
+      if (!mappedId) continue;
+      overwrites.push({
+        id: mappedId,
+        type: OverwriteType.Role,
+        allow: ow.allow.bitfield,
+        deny: ow.deny.bitfield,
+      });
+    } else if (ow.type === OverwriteType.Member) {
+      // Sadece hedef sunucuda mevcut üyelerin izinlerini taşı
+      overwrites.push({
+        id: ow.id,
+        type: OverwriteType.Member,
+        allow: ow.allow.bitfield,
+        deny: ow.deny.bitfield,
+      });
+    }
+  }
+  return overwrites;
+}
+
+function resolveTargetChannelType(sourceType, targetFeatures) {
+  const isCommunity = targetFeatures.has('COMMUNITY');
+  if (sourceType === ChannelType.GuildAnnouncement && !isCommunity) return ChannelType.GuildText;
+  if (sourceType === ChannelType.GuildForum && !isCommunity) return ChannelType.GuildText;
+  if (sourceType === ChannelType.GuildMedia && !isCommunity) return ChannelType.GuildText;
+  if (sourceType === ChannelType.GuildStageVoice && !isCommunity) return ChannelType.GuildVoice;
+  const supported = new Set([
+    ChannelType.GuildText,
+    ChannelType.GuildVoice,
+    ChannelType.GuildCategory,
+    ChannelType.GuildAnnouncement,
+    ChannelType.GuildStageVoice,
+    ChannelType.GuildForum,
+    ChannelType.GuildMedia,
+  ]);
+  return supported.has(sourceType) ? sourceType : ChannelType.GuildText;
+}
+
+async function cloneServerProfile(source, target) {
+  const iconBuf = await fetchImageBuffer(source.iconURL({ extension: 'png', size: 1024 }));
+  const bannerBuf = source.bannerURL
+    ? await fetchImageBuffer(source.bannerURL({ extension: 'png', size: 1024 }))
+    : null;
+
+  const baseEdit = {
+    name: source.name,
+    verificationLevel: source.verificationLevel,
+    defaultMessageNotifications: source.defaultMessageNotifications,
+    explicitContentFilter: source.explicitContentFilter,
+  };
+  if (iconBuf) baseEdit.icon = iconBuf;
+  if (source.afkTimeout) baseEdit.afkTimeout = source.afkTimeout;
+
+  try {
+    await target.edit(baseEdit, 'TMT → TFD sunucu profili klonlandı');
+    console.log(`[TMT→TFD] ✅ Sunucu profili güncellendi: ${source.name}`);
+  } catch (err) {
+    console.warn('[TMT→TFD] Toplu profil düzenleme başarısız, tek tek deneniyor:', err.message);
+    await target.setName(source.name).catch((e) => console.warn('[TMT→TFD] İsim ayarlanamadı:', e.message));
+    if (iconBuf) await target.setIcon(iconBuf).catch((e) => console.warn('[TMT→TFD] İkon ayarlanamadı:', e.message));
+  }
+
+  // Banner ve açıklama (boost / community özelliğine bağlı olabilir)
+  if (bannerBuf && target.features?.includes('BANNER')) {
+    await target.setBanner(bannerBuf).catch((e) => console.warn('[TMT→TFD] Banner ayarlanamadı:', e.message));
+  }
+  if (source.description && target.features?.includes('COMMUNITY')) {
+    await target.edit({ description: source.description }).catch(() => {});
+  }
+}
+
+async function cloneRoles(source, target, existingRoleMap = {}) {
+  const roleMap = { ...existingRoleMap, [source.id]: target.id };
+  const stats = { deleted: 0, skippedDelete: 0, created: 0, failedCreate: 0, reordered: false };
+
+  await source.roles.fetch();
+  await target.roles.fetch();
+  const me = await target.members.fetchMe();
+  const botMaxPos = me.roles.highest?.position || 1;
+
+  // @everyone izinlerini birebir kopyala
+  try {
+    await target.roles.everyone.setPermissions(
+      source.roles.everyone.permissions,
+      'TMT → TFD @everyone izinleri'
+    );
+  } catch (err) {
+    console.warn('[TMT→TFD] @everyone izinleri kopyalanamadı:', err.message);
+  }
+
+  // Eski TFD rollerini temizle (silinebilir ve yönetilmeyen roller)
+  const targetRoles = [...target.roles.cache.values()].filter(
+    (r) => r.id !== target.id && !r.managed
+  );
+  for (const role of targetRoles) {
+    if (!role.editable || role.position >= botMaxPos) {
+      stats.skippedDelete++;
+      continue;
+    }
+    try {
+      await role.delete('TMT → TFD klonlama öncesi eski rol temizliği');
+      stats.deleted++;
+      await sleep(200);
+    } catch (err) {
+      stats.skippedDelete++;
+      console.warn(`[TMT→TFD] Eski rol silinemedi (${role.name}):`, err.message);
+    }
+  }
+
+  // Kaynak TMT rollerini en alttan en üste doğru oluştur
+  const sourceRoles = [...source.roles.cache.values()]
+    .filter((r) => r.id !== source.id && !r.managed)
+    .sort((a, b) => a.position - b.position);
+
+  const createdRolePairs = [];
+  for (const sRole of sourceRoles) {
+    try {
+      const payload = {
+        name: sRole.name,
+        color: sRole.color,
+        hoist: sRole.hoist,
+        mentionable: sRole.mentionable,
+        permissions: sRole.permissions,
+        reason: 'TMT → TFD rol klonlama',
+      };
+      const newRole = await target.roles.create(payload);
+      roleMap[sRole.id] = newRole.id;
+      createdRolePairs.push({ sourcePos: sRole.position, newRole });
+      stats.created++;
+      await sleep(250);
+    } catch (err) {
+      stats.failedCreate++;
+      console.error(`[TMT→TFD] Rol oluşturulamadı (${sRole.name}):`, err.message);
+    }
+  }
+
+  // Rol hiyerarşisini TMT ile aynı sıraya getir (botun en yüksek rolünün altında kalacak şekilde)
+  try {
+    await target.roles.fetch();
+    const freshMe = await target.members.fetchMe();
+    const maxAllowedPos = Math.max(1, (freshMe.roles.highest?.position || 1) - 1);
+    const positionUpdates = [];
+    // sourcePos küçükten büyüğe sıralı; 1..N aralığına sıkıştır
+    createdRolePairs.sort((a, b) => a.sourcePos - b.sourcePos);
+    const total = createdRolePairs.length;
+    for (let i = 0; i < total; i++) {
+      const targetPos = Math.min(i + 1, maxAllowedPos);
+      positionUpdates.push({ role: createdRolePairs[i].newRole.id, position: targetPos });
+    }
+    if (positionUpdates.length > 0 && maxAllowedPos >= 2) {
+      await target.roles.setPositions(positionUpdates);
+      stats.reordered = true;
+    }
+  } catch (err) {
+    console.warn('[TMT→TFD] Rol sıralaması tam uygulanamadı (Sentara rolü üstte olmayabilir):', err.message);
+  }
+
+  console.log(
+    `[TMT→TFD] ✅ Roller klonlandı: +${stats.created} oluşturuldu, -${stats.deleted} eski silindi` +
+    (stats.skippedDelete ? `, ${stats.skippedDelete} üst rol atlandı (bot rol pozisyonu: ${botMaxPos})` : '')
+  );
+
+  return { roleMap, stats, botMaxPos };
+}
+
+async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
+  const channelMap = { ...existingChannelMap };
+  const stats = { deleted: 0, categories: 0, channels: 0, failed: 0 };
+
+  await source.channels.fetch();
+  await target.channels.fetch();
+  await target.members.fetch().catch(() => {});
+
+  const targetFeatures = new Set(target.features || []);
+  const protectedIds = new Set(
+    [target.rulesChannelId, target.publicUpdatesChannelId, target.systemChannelId].filter(Boolean)
+  );
+
+  // 1) Korumasız eski TFD kanallarını sil (önce alt kanallar, sonra kategoriler)
+  const oldChannels = [...target.channels.cache.values()];
+  const oldChildren = oldChannels.filter((c) => c.type !== ChannelType.GuildCategory && !protectedIds.has(c.id));
+  const oldCategories = oldChannels.filter((c) => c.type === ChannelType.GuildCategory && !protectedIds.has(c.id));
+
+  for (const ch of [...oldChildren, ...oldCategories]) {
+    try {
+      await ch.delete('TMT → TFD klonlama öncesi eski kanal temizliği');
+      stats.deleted++;
+      await sleep(220);
+    } catch (err) {
+      console.warn(`[TMT→TFD] Eski kanal silinemedi (${ch.name}):`, err.message);
+    }
+  }
+
+  // Üye overwrite'ları yalnızca hedef sunucuda bulunan üyeler için geçerlidir
+  const sanitizeOverwrites = (overwrites) =>
+    overwrites.filter((ow) => ow.type !== OverwriteType.Member || target.members.cache.has(ow.id));
+
+  // 2) Kategorileri sırayla klonla
+  const sourceCategories = [...source.channels.cache.values()]
+    .filter((c) => c.type === ChannelType.GuildCategory)
+    .sort((a, b) => (a.rawPosition ?? a.position ?? 0) - (b.rawPosition ?? b.position ?? 0));
+
+  for (const cat of sourceCategories) {
+    try {
+      const permissionOverwrites = sanitizeOverwrites(
+        buildMappedOverwrites(cat, source.id, target.id, roleMap)
+      );
+      const created = await target.channels.create({
+        name: cat.name,
+        type: ChannelType.GuildCategory,
+        position: cat.rawPosition ?? cat.position,
+        permissionOverwrites,
+        reason: 'TMT → TFD kategori klonlama',
+      });
+      channelMap[cat.id] = created.id;
+      stats.categories++;
+      await sleep(250);
+    } catch (err) {
+      stats.failed++;
+      console.error(`[TMT→TFD] Kategori oluşturulamadı (${cat.name}):`, err.message);
+    }
+  }
+
+  // 3) Alt kanalları (metin, duyuru, ses, sahne, forum) sırayla klonla
+  const sourceNonCategories = [...source.channels.cache.values()]
+    .filter((c) => c.type !== ChannelType.GuildCategory && !c.isThread?.())
+    .sort((a, b) => {
+      const parentA = a.parent ? (a.parent.rawPosition ?? a.parent.position ?? 0) : -1;
+      const parentB = b.parent ? (b.parent.rawPosition ?? b.parent.position ?? 0) : -1;
+      if (parentA !== parentB) return parentA - parentB;
+      return (a.rawPosition ?? a.position ?? 0) - (b.rawPosition ?? b.position ?? 0);
+    });
+
+  const maxBitrate = target.maximumBitrate || 96000;
+
+  for (const ch of sourceNonCategories) {
+    try {
+      const targetType = resolveTargetChannelType(ch.type, targetFeatures);
+      const permissionOverwrites = sanitizeOverwrites(
+        buildMappedOverwrites(ch, source.id, target.id, roleMap)
+      );
+
+      const createOptions = {
+        name: ch.name,
+        type: targetType,
+        parent: ch.parentId ? channelMap[ch.parentId] || null : null,
+        permissionOverwrites,
+        reason: 'TMT → TFD kanal klonlama',
+      };
+
+      if (
+        targetType === ChannelType.GuildText ||
+        targetType === ChannelType.GuildAnnouncement ||
+        targetType === ChannelType.GuildForum ||
+        targetType === ChannelType.GuildMedia
+      ) {
+        if (ch.topic) createOptions.topic = ch.topic;
+        if (typeof ch.nsfw === 'boolean') createOptions.nsfw = ch.nsfw;
+        if (typeof ch.rateLimitPerUser === 'number' && ch.rateLimitPerUser > 0) {
+          createOptions.rateLimitPerUser = ch.rateLimitPerUser;
+        }
+        if (ch.defaultAutoArchiveDuration) {
+          createOptions.defaultAutoArchiveDuration = ch.defaultAutoArchiveDuration;
+        }
+      }
+
+      if (targetType === ChannelType.GuildVoice || targetType === ChannelType.GuildStageVoice) {
+        if (typeof ch.bitrate === 'number') {
+          createOptions.bitrate = Math.min(Math.max(ch.bitrate, 8000), maxBitrate);
+        }
+        if (typeof ch.userLimit === 'number') {
+          createOptions.userLimit = ch.userLimit;
+        }
+        if (ch.rtcRegion) {
+          createOptions.rtcRegion = ch.rtcRegion;
+        }
+        if (typeof ch.nsfw === 'boolean') createOptions.nsfw = ch.nsfw;
+      }
+
+      const created = await target.channels.create(createOptions);
+      channelMap[ch.id] = created.id;
+      stats.channels++;
+      await sleep(280);
+    } catch (err) {
+      stats.failed++;
+      console.error(`[TMT→TFD] Kanal oluşturulamadı (${ch.name}):`, err.message);
+    }
+  }
+
+  // 4) Sunucunun sistem / kurallar / topluluk güncelleme / AFK kanallarını yeni kanallara yönlendir
+  const guildChannelPatch = {};
+  if (source.rulesChannelId && channelMap[source.rulesChannelId]) {
+    guildChannelPatch.rulesChannel = channelMap[source.rulesChannelId];
+  }
+  if (source.publicUpdatesChannelId && channelMap[source.publicUpdatesChannelId]) {
+    guildChannelPatch.publicUpdatesChannel = channelMap[source.publicUpdatesChannelId];
+  }
+  if (source.systemChannelId && channelMap[source.systemChannelId]) {
+    guildChannelPatch.systemChannel = channelMap[source.systemChannelId];
+  }
+  if (source.afkChannelId && channelMap[source.afkChannelId]) {
+    guildChannelPatch.afkChannel = channelMap[source.afkChannelId];
+  }
+
+  if (Object.keys(guildChannelPatch).length > 0) {
+    await target.edit(guildChannelPatch, 'TMT → TFD sistem/kurallar kanal bağlantıları').catch((err) => {
+      console.warn('[TMT→TFD] Sistem/kurallar kanal bağlantıları güncellenemedi:', err.message);
+    });
+  }
+
+  // 5) Artık korumasız kalan eski TFD sistem/kurallar kanallarını da sil
+  for (const oldProtectedId of protectedIds) {
+    if (Object.values(channelMap).includes(oldProtectedId)) continue;
+    const oldCh = target.channels.cache.get(oldProtectedId);
+    if (!oldCh) continue;
+    try {
+      await oldCh.delete('TMT → TFD eski sistem/kurallar kanalı temizliği');
+      stats.deleted++;
+      await sleep(220);
+    } catch (err) {
+      console.warn(`[TMT→TFD] Eski korumalı kanal silinemedi (${oldCh.name}):`, err.message);
+    }
+  }
+
+  // 6) Kategori ve kanal sıralamasını TMT ile birebir eşitle
+  try {
+    const posUpdates = [];
+    for (const cat of sourceCategories) {
+      if (channelMap[cat.id]) {
+        posUpdates.push({ channel: channelMap[cat.id], position: cat.rawPosition ?? cat.position ?? 0 });
+      }
+    }
+    for (const ch of sourceNonCategories) {
+      if (channelMap[ch.id]) {
+        posUpdates.push({
+          channel: channelMap[ch.id],
+          position: ch.rawPosition ?? ch.position ?? 0,
+          parent: ch.parentId ? channelMap[ch.parentId] || null : null,
+        });
+      }
+    }
+    if (posUpdates.length > 0) {
+      await target.channels.setPositions(posUpdates).catch((err) => {
+        console.warn('[TMT→TFD] Kanal pozisyonları kısmen ayarlandı:', err.message);
+      });
+    }
+  } catch (err) {
+    console.warn('[TMT→TFD] Kanal sıralaması uygulanırken hata:', err.message);
+  }
+
+  console.log(
+    `[TMT→TFD] ✅ Kanallar klonlandı: ${stats.categories} kategori, ${stats.channels} kanal, -${stats.deleted} eski silindi`
+  );
+
+  return { channelMap, stats };
+}
+
+async function postOneTimeTmtPanels(client) {
+  const results = {};
+
+  // 1) Kurallar + Otomod Kuralları + Discord AutoMod kuralları
+  try {
+    const { postTMTRules } = require('./tmtRulesService');
+    results.rules = await postTMTRules(client, { clear: true });
+  } catch (err) {
+    results.rules = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Kurallar gönderilirken hata:', err.message);
+  }
+
+  // 2) Honeypot paneli (eski TMT messageId'sini sıfırla ki yeni TFD kanalına atsın)
+  try {
+    const { appMeta, saveStoreNow } = require('../../models/Store');
+    if (appMeta) {
+      const hpMeta = appMeta.findOne({ key: 'tmtHoneypot' });
+      if (hpMeta) {
+        hpMeta.messageId = null;
+        if (typeof hpMeta.save === 'function') hpMeta.save();
+        if (typeof saveStoreNow === 'function') saveStoreNow();
+      }
+    }
+    const { ensureHoneypotPanel } = require('./tmtHoneypotService');
+    await ensureHoneypotPanel(client);
+    results.honeypot = true;
+  } catch (err) {
+    results.honeypot = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Honeypot paneli gönderilirken hata:', err.message);
+  }
+
+  // 3) Doğrulama yardım paneli
+  try {
+    const { ensureTMTVerifyHelpMessage } = require('./tmtVerifyHelpMessage');
+    await ensureTMTVerifyHelpMessage(client);
+    results.verifyHelp = true;
+  } catch (err) {
+    results.verifyHelp = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Doğrulama yardım paneli hatası:', err.message);
+  }
+
+  // 4) Destek sistemi paneli
+  try {
+    const { ensureTMTSupportMessage } = require('./tmtSupportMessage');
+    await ensureTMTSupportMessage(client);
+    results.support = true;
+  } catch (err) {
+    results.support = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Destek paneli hatası:', err.message);
+  }
+
+  // 5) Ordu transfer başvuru paneli (eski TMT messageId'sini sıfırla)
+  try {
+    const { appMeta, saveStoreNow } = require('../../models/Store');
+    if (appMeta) {
+      const trMeta = appMeta.findOne({ key: 'tmtTransferPanel' });
+      if (trMeta) {
+        trMeta.messageId = null;
+        if (typeof trMeta.save === 'function') trMeta.save();
+        if (typeof saveStoreNow === 'function') saveStoreNow();
+      }
+    }
+    const { ensureTransferPanel } = require('./tmtTransferService');
+    await ensureTransferPanel(client);
+    results.transfer = true;
+  } catch (err) {
+    results.transfer = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Transfer paneli hatası:', err.message);
+  }
+
+  // 6) Ses paneli (TMT ses paneli kanalı için)
+  try {
+    const config = require('../../config');
+    const { ensureVoicePanelForGuild } = require('./voicePanelMessage');
+    if (typeof ensureVoicePanelForGuild === 'function') {
+      if (config.TMT_VOICE_PANEL_CHANNEL_ID) {
+        await ensureVoicePanelForGuild(client, config.TMT_GUILD_ID, config.TMT_VOICE_PANEL_CHANNEL_ID);
+      }
+      if (
+        config.TMT_VOICE_JOIN_CHANNEL_ID &&
+        config.TMT_VOICE_JOIN_CHANNEL_ID !== config.TMT_VOICE_PANEL_CHANNEL_ID
+      ) {
+        await ensureVoicePanelForGuild(client, config.TMT_GUILD_ID, config.TMT_VOICE_JOIN_CHANNEL_ID);
+      }
+    }
+    results.voicePanel = true;
+  } catch (err) {
+    results.voicePanel = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Ses paneli hatası:', err.message);
+  }
+
+  // 7) TMT Gelişmiş Log Yönetim Sistemi embed'i
+  try {
+    const { ensureTMTLogEmbed } = require('./tmtLogger');
+    await ensureTMTLogEmbed(client);
+    results.logEmbed = true;
+  } catch (err) {
+    results.logEmbed = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Log embed hatası:', err.message);
+  }
+
+  // 8) Roblox Grup Yönetimi menüsü (eğer kanal TMT içindeydiyse yeni klonlanmış kanala atılır)
+  try {
+    const { ensureRobloxManagementMenu } = require('./robloxGroupManager');
+    await ensureRobloxManagementMenu(client);
+    results.robloxMenu = true;
+  } catch (err) {
+    results.robloxMenu = `Hata: ${err.message}`;
+    console.error('[TMT→TFD] Roblox grup yönetim menüsü hatası:', err.message);
+  }
+
+  console.log('[TMT→TFD] ✅ Tek seferlik panel/kural/honeypot gönderimi tamamlandı:', results);
+  return results;
+}
+
+/**
+ * Ana giriş noktası: Bot açılışında (veya !tmttfdgecir komutuyla) çalışır.
+ * Tek seferliktir: tamamlandıktan sonra sonraki açılışlarda yalnızca kaydedilmiş ID eşlemelerini yükler.
+ */
+async function runTmtToTfdMigration(client, { force = false, panelsOnly = false } = {}) {
+  loadFromStore();
+  const current = getState();
+
+  if (!force && !panelsOnly && current.serverCloned && current.panelsPosted) {
+    console.log(
+      `[TMT→TFD] ℹ️ Tek seferlik geçiş zaten tamamlanmış (${current.clonedAt || 'kayıtlı'}). ` +
+      `Eşlenen rol: ${Object.keys(current.roleMap || {}).length}, kanal: ${Object.keys(current.channelMap || {}).length}`
+    );
+    return { skipped: true, state: current };
+  }
+
+  if (migrationInProgress) {
+    console.log('[TMT→TFD] ⏳ Geçiş zaten devam ediyor, ikinci tetikleme atlandı.');
+    return { busy: true };
+  }
+
+  migrationInProgress = true;
+  try {
+    const source = await client.guilds.fetch(TMT_SOURCE_GUILD_ID).catch(() => null);
+    const target = await client.guilds.fetch(TMT_TARGET_GUILD_ID).catch(() => null);
+
+    if (!target) {
+      console.error(`[TMT→TFD] ❌ Hedef TFD sunucusu (${TMT_TARGET_GUILD_ID}) bulunamadı! Bot sunucuda mı?`);
+      return { ok: false, error: 'TARGET_GUILD_NOT_FOUND' };
+    }
+
+    let roleStats = null;
+    let channelStats = null;
+    let botMaxPos = null;
+
+    if (!panelsOnly && (force || !current.serverCloned)) {
+      if (!source) {
+        console.error(`[TMT→TFD] ❌ Kaynak TMT sunucusu (${TMT_SOURCE_GUILD_ID}) bulunamadı!`);
+        return { ok: false, error: 'SOURCE_GUILD_NOT_FOUND' };
+      }
+
+      console.log(`[TMT→TFD] 🚀 Sunucu klonlama başlıyor: "${source.name}" (${source.id}) → "${target.name}" (${target.id})`);
+
+      // 1. Sunucu profili
+      await cloneServerProfile(source, target);
+
+      // 2. Roller
+      const roleResult = await cloneRoles(source, target, force ? {} : current.roleMap);
+      roleStats = roleResult.stats;
+      botMaxPos = roleResult.botMaxPos;
+      saveState({ roleMap: roleResult.roleMap });
+
+      // 3. Kategoriler ve Kanallar
+      const channelResult = await cloneChannels(
+        source,
+        target,
+        roleResult.roleMap,
+        force ? {} : current.channelMap
+      );
+      channelStats = channelResult.stats;
+
+      saveState({
+        serverCloned: true,
+        clonedAt: new Date().toISOString(),
+        roleMap: roleResult.roleMap,
+        channelMap: channelResult.channelMap,
+        lastSummary: { roleStats, channelStats, botMaxPos },
+      });
+
+      console.log('[TMT→TFD] ✅ Sunucu klonlama tamamlandı! 2 sn sonra tek seferlik paneller gönderiliyor...');
+      await sleep(2000);
+    }
+
+    let panelResults = null;
+    if (force || panelsOnly || !getState().panelsPosted) {
+      panelResults = await postOneTimeTmtPanels(client);
+      saveState({
+        panelsPosted: true,
+        panelsPostedAt: new Date().toISOString(),
+        lastSummary: {
+          ...(getState().lastSummary || {}),
+          panelResults,
+        },
+      });
+    }
+
+    return {
+      ok: true,
+      roleStats,
+      channelStats,
+      botMaxPos,
+      panelResults,
+      state: getState(),
+    };
+  } catch (err) {
+    console.error('[TMT→TFD] ❌ Geçiş sırasında beklenmedik hata:', err);
+    return { ok: false, error: err.message };
+  } finally {
+    migrationInProgress = false;
+  }
+}
+
+module.exports = {
+  runTmtToTfdMigration,
+  postOneTimeTmtPanels,
+};

@@ -1,5 +1,6 @@
 const { EmbedBuilder, AuditLogEvent } = require("discord.js");
 const { TMT_GUILD_ID } = require("../../config");
+const { mapChannelId } = require("../config/tmtIdMap");
 
 // Configured active channels
 const LOG_CHANNELS = {
@@ -27,8 +28,9 @@ const inviteCache = new Map(); // guildId -> Map(inviteCode -> uses)
 
 // Helper to find the log channel
 async function findLogChannel(guild, type) {
-  const identifier = LOG_CHANNELS[type];
-  if (!identifier) return null;
+  const rawIdentifier = LOG_CHANNELS[type];
+  if (!rawIdentifier) return null;
+  const identifier = mapChannelId(rawIdentifier);
 
   let channel = guild.channels.cache.get(identifier);
   if (channel) return channel;
@@ -70,7 +72,7 @@ async function ensureTMTLogEmbed(client) {
     const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
     if (!guild) return;
 
-    const channel = await guild.channels.fetch(LOG_CHANNELS.status).catch(() => null);
+    const channel = await guild.channels.fetch(mapChannelId(LOG_CHANNELS.status)).catch(() => null);
     if (!channel || !channel.isTextBased()) return;
 
     const messages = await channel.messages.fetch({ limit: 10 }).catch(() => []);

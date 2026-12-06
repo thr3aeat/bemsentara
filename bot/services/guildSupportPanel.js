@@ -14,7 +14,8 @@ const {
   ButtonStyle,
   MessageFlags
 } = require('discord.js');
-const { BASE_URL, TMT_GUILD_ID, TMT_SUPPORT_CHANNEL_ID } = require('../../config');
+const config = require('../../config');
+const { BASE_URL } = config;
 const { appMeta, saveStoreNow } = require('../../models/Store');
 
 const ACCOUNT_STATUS_ID = 'guild_support_account_status';
@@ -110,8 +111,8 @@ async function ensureSupportPanel(channel, key) {
 }
 
 async function ensureTMTSupportPanel(client) {
-  const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
-  const channel = guild && await guild.channels.fetch(TMT_SUPPORT_CHANNEL_ID).catch(() => null);
+  const guild = await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
+  const channel = guild && await guild.channels.fetch(config.TMT_SUPPORT_CHANNEL_ID).catch(() => null);
   if (channel) await ensureSupportPanel(channel, 'tmt');
 }
 

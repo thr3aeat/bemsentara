@@ -417,7 +417,7 @@ async function handleModeratorDecision(interaction, appealId, decision) {
         member.send({
           content: `❌ **İtirazınız Reddedildi:**\n\n` +
             `\`${appealId}\` numaralı itirazınız yetkili kurulunca değerlendirildi ve onaylanmadı.\n` +
-            `Cezanızın bitmesini bekleyebilir veya genel kurallarımızı inceleyebilirsiniz: <#1514583014208700519>`
+            `Cezanızın bitmesini bekleyebilir veya genel kurallarımızı inceleyebilirsiniz: <#${require('../../config').TMT_RULES_CHANNEL_ID}>`
         }).catch(() => {});
       }
     }

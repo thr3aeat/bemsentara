@@ -1,9 +1,10 @@
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent, PermissionFlagsBits } = require("discord.js");
-const { SERVER_INVITE_LINKS, ADMIN_IDS } = require("../../config");
+const { SERVER_INVITE_LINKS, ADMIN_IDS, TMT_GUILD_ID } = require("../../config");
 
 // ─── İzlenen sunucular ────────────────────────────────────────────────────────
 const MONITORED_GUILDS = {
-  "1514569307886063666": "TMT | Turkish Armed Forces",
+  [TMT_GUILD_ID]: "TMT | Turkish Armed Forces",
+  "1514569307886063666": "TMT | Turkish Armed Forces (Eski)",
   "1367646464804655104": "EkoYıldız",
   "1414639355456389344": "BEM Sentara"
 };
@@ -1145,7 +1146,7 @@ async function executeNightModeAutoBan(client, guild, executor, type, detailLine
   }
 
   // ─── 2. Roblox gruptan atma (TMT grup için) ──────────────────────────────────
-  if (guild.id === "1514569307886063666") {
+  if (guild.id === TMT_GUILD_ID || guild.id === "1514569307886063666") {
     try {
       console.log(`[NightMode] 📤 Roblox grup atılması işlemi başlatıldı: ${executor.tag}`);
       const User = require("../../models/User");

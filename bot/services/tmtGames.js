@@ -1,11 +1,4 @@
-const { 
-  TMT_GUILD_ID, 
-  TMT_HONEYPOT_CHANNEL_ID,
-  TMT_OWO_CHANNEL_ID,
-  TMT_TUTTU_CHANNEL_ID,
-  TMT_BOM_CHANNEL_ID,
-  TMT_WORDGAME_CHANNEL_ID
-} = require("../../config");
+const config = require("../../config");
 
 // --- In-Memory States for Games ---
 
@@ -174,6 +167,14 @@ async function doSyncWord(channel, currentMsgId) {
  * Returns true if the message was handled by a game/honeypot.
  */
 async function handleTMTGames(message, client) {
+  const {
+    TMT_GUILD_ID,
+    TMT_HONEYPOT_CHANNEL_ID,
+    TMT_OWO_CHANNEL_ID,
+    TMT_TUTTU_CHANNEL_ID,
+    TMT_BOM_CHANNEL_ID,
+    TMT_WORDGAME_CHANNEL_ID,
+  } = config;
   // Sadece TMT sunucusundaki mesajlar
   if (!message.guild || message.guild.id !== TMT_GUILD_ID) return false;
   if (message.author.bot) return false; // Botların mesajlarına tepki verme

@@ -36,33 +36,34 @@ const GUILD2_VOICE_CATEGORY_ID = process.env.GUILD2_VOICE_CATEGORY_ID || "151869
 /** Ses sistemi panel kanalı */
 const GUILD2_VOICE_PANEL_ID = process.env.GUILD2_VOICE_PANEL_ID || "1518716065872609490";
 
-// ── Üçüncü sunucu (TMT - Türk Silahlı Kuvvetleri) ──────────────────────────────
-const TMT_GUILD_ID = "1514569307886063666";
-/** Sunucu kuralları kanalı */
-const TMT_RULES_CHANNEL_ID = "1514583014208700519";
-/** Otomod kuralları kanalı */
-const TMT_AUTOMOD_RULES_CHANNEL_ID = "1514583015412600832";
-/** Doğrulama yardım mesajı kanalı */
-const TMT_VERIFY_HELP_CHANNEL_ID = "1514583038598713404";
-/** Destek sistemi kanalı */
-const TMT_SUPPORT_CHANNEL_ID = "1514583035327156254";
-/** Ses paneli kanalı */
-const TMT_VOICE_PANEL_CHANNEL_ID = "1514583184275279992";
-/** Ses kanalı oluşturma kanalı */
-const TMT_VOICE_JOIN_CHANNEL_ID = "1514583245260329001";
-/** Roblox Grup Yönetimi Rütbe Değiştirme Log Kanalı */
-const TMT_ROBLOX_RANK_LOG_CHANNEL_ID = "1514583232111317054";
+// ── Üçüncü sunucu (TMT - Türk Silahlı Kuvvetleri — TFD sunucusuna geçirildi) ───
+const {
+  TMT_SOURCE_GUILD_ID,
+  TMT_TARGET_GUILD_ID,
+  mapChannelId: mapTmtChannelId,
+  mapRoleId: mapTmtRoleId,
+} = require("./bot/config/tmtIdMap");
+
+const TMT_GUILD_ID = TMT_TARGET_GUILD_ID; // TFD → Yeni TMT Ana Sunucusu (1546319697526390806)
+/** Kaynak TMT kanalları (tmtIdMap ile yeni TFD kanal ID'lerine dinamik eşlenir) */
+const RAW_TMT_RULES_CHANNEL_ID = "1514583014208700519";
+const RAW_TMT_AUTOMOD_RULES_CHANNEL_ID = "1514583015412600832";
+const RAW_TMT_VERIFY_HELP_CHANNEL_ID = "1514583038598713404";
+const RAW_TMT_SUPPORT_CHANNEL_ID = "1514583035327156254";
+const RAW_TMT_VOICE_PANEL_CHANNEL_ID = "1514583184275279992";
+const RAW_TMT_VOICE_JOIN_CHANNEL_ID = "1514583245260329001";
+const RAW_TMT_ROBLOX_RANK_LOG_CHANNEL_ID = "1514583232111317054";
 
 // ── TMT Rolleri ──────────────────────────────────────────────────────────────
-const TMT_UNVERIFIED_ROLE_ID = "1514642404932718724";
-const TMT_VERIFIED_ROLE_ID = "1514582790639980635";
+const RAW_TMT_UNVERIFIED_ROLE_ID = "1514642404932718724";
+const RAW_TMT_VERIFIED_ROLE_ID = "1514582790639980635";
 
 // ── TMT Oyun ve Özel Kanallar ────────────────────────────────────────────────
-const TMT_HONEYPOT_CHANNEL_ID = "1514583028331184229"; // Mesaj atanların atılacağı kanal
-const TMT_OWO_CHANNEL_ID = "1514583077308072036";
-const TMT_TUTTU_CHANNEL_ID = "1514583081304985640";
-const TMT_BOM_CHANNEL_ID = "1514583084190924871";
-const TMT_WORDGAME_CHANNEL_ID = "1514583088129376316";
+const RAW_TMT_HONEYPOT_CHANNEL_ID = "1514583028331184229"; // Mesaj atanların atılacağı kanal
+const RAW_TMT_OWO_CHANNEL_ID = "1514583077308072036";
+const RAW_TMT_TUTTU_CHANNEL_ID = "1514583081304985640";
+const RAW_TMT_BOM_CHANNEL_ID = "1514583084190924871";
+const RAW_TMT_WORDGAME_CHANNEL_ID = "1514583088129376316";
 
 const SUPPORT_CATEGORIES = {
   ban: { name: "🔨 Ban/Şikayet Talebi", color: 0xff4444 },
@@ -114,6 +115,7 @@ const EKOYILDIZ_VIDEO_EKIBI_ROLE_ID = process.env.EKOYILDIZ_VIDEO_EKIBI_ROLE_ID 
 
 // ── Sunucu Davet Linkleri (Gece Ban Sistemi İçin) ──────────────────────────────
 const SERVER_INVITE_LINKS = {
+  "1546319697526390806": process.env.TMT_INVITE || "https://discord.gg/Pq7GNdQtde",
   "1514569307886063666": process.env.TMT_INVITE || "https://discord.gg/Pq7GNdQtde",
   "1367646464804655104": process.env.EKOYILDIZ_INVITE || "https://discord.gg/XUTYbU5wgd",
   "1414639355456389344": process.env.BEM_INVITE || "https://discord.gg/9NzKxVrs8Z",
@@ -158,22 +160,23 @@ module.exports = {
   GUILD2_VOICE_JOIN_ID,
   GUILD2_VOICE_CATEGORY_ID,
   GUILD2_VOICE_PANEL_ID,
-  // Üçüncü sunucu (TMT)
+  // Üçüncü sunucu (TMT — TFD'ye geçirildi)
   TMT_GUILD_ID,
-  TMT_RULES_CHANNEL_ID,
-  TMT_AUTOMOD_RULES_CHANNEL_ID,
-  TMT_VERIFY_HELP_CHANNEL_ID,
-  TMT_SUPPORT_CHANNEL_ID,
-  TMT_UNVERIFIED_ROLE_ID,
-  TMT_VERIFIED_ROLE_ID,
-  TMT_HONEYPOT_CHANNEL_ID,
-  TMT_OWO_CHANNEL_ID,
-  TMT_TUTTU_CHANNEL_ID,
-  TMT_BOM_CHANNEL_ID,
-  TMT_WORDGAME_CHANNEL_ID,
-  TMT_VOICE_PANEL_CHANNEL_ID,
-  TMT_VOICE_JOIN_CHANNEL_ID,
-  TMT_ROBLOX_RANK_LOG_CHANNEL_ID,
+  TMT_SOURCE_GUILD_ID,
+  get TMT_RULES_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_RULES_CHANNEL_ID); },
+  get TMT_AUTOMOD_RULES_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_AUTOMOD_RULES_CHANNEL_ID); },
+  get TMT_VERIFY_HELP_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_VERIFY_HELP_CHANNEL_ID); },
+  get TMT_SUPPORT_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_SUPPORT_CHANNEL_ID); },
+  get TMT_UNVERIFIED_ROLE_ID() { return mapTmtRoleId(RAW_TMT_UNVERIFIED_ROLE_ID); },
+  get TMT_VERIFIED_ROLE_ID() { return mapTmtRoleId(RAW_TMT_VERIFIED_ROLE_ID); },
+  get TMT_HONEYPOT_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_HONEYPOT_CHANNEL_ID); },
+  get TMT_OWO_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_OWO_CHANNEL_ID); },
+  get TMT_TUTTU_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_TUTTU_CHANNEL_ID); },
+  get TMT_BOM_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_BOM_CHANNEL_ID); },
+  get TMT_WORDGAME_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_WORDGAME_CHANNEL_ID); },
+  get TMT_VOICE_PANEL_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_VOICE_PANEL_CHANNEL_ID); },
+  get TMT_VOICE_JOIN_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_VOICE_JOIN_CHANNEL_ID); },
+  get TMT_ROBLOX_RANK_LOG_CHANNEL_ID() { return mapTmtChannelId(RAW_TMT_ROBLOX_RANK_LOG_CHANNEL_ID); },
   ADMIN_IDS,
   DATA_DIR,
   SUPPORT_CATEGORIES,

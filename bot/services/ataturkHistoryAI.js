@@ -4,7 +4,9 @@ const { buildDailyPayload, TMT_DAILY_FOOTER } = require("./historyV2Messages");
 
 const { hasPostedDate, recordPostedDate, claimDateShared, removeDuplicateDailyPosts } = require("./historyTracker");
 
-const TARGET_CHANNEL_IDS = [process.env.TMT_HISTORY_CHANNEL_ID || "1514583020680777760"];
+const { mapChannelId } = require("../config/tmtIdMap");
+const RAW_TARGET_CHANNEL_IDS = [process.env.TMT_HISTORY_CHANNEL_ID || "1514583020680777760"];
+const getTargetChannelIds = () => RAW_TARGET_CHANNEL_IDS.map((id) => mapChannelId(id));
 
 let lastPostedDateTR = null;
 let isPostingInProgress = false;
@@ -73,7 +75,7 @@ async function checkAndCatchUpAtaturkHistory(client) {
 
     // Kanalda zaten mevcut mu kontrol et
     let anyAlreadyPosted = false;
-    for (const channelId of TARGET_CHANNEL_IDS) {
+    for (const channelId of getTargetChannelIds()) {
       const channel = await client.channels.fetch(channelId).catch(() => null);
       if (channel && await hasAlreadyPostedToday(channel, dateHeaderStr, trDateStr)) {
         anyAlreadyPosted = true;
@@ -90,7 +92,7 @@ async function checkAndCatchUpAtaturkHistory(client) {
 
     // Kilit kanal+gün ile: aynı kanala atan her süreç/servis aynı kaydı paylaşır
     const releases = [];
-    for (const channelId of TARGET_CHANNEL_IDS) {
+    for (const channelId of getTargetChannelIds()) {
       const release = await claimDateShared(`channel_${channelId}`, trDateStr);
       if (!release) {
         releases.forEach((r) => r());
@@ -105,7 +107,7 @@ async function checkAndCatchUpAtaturkHistory(client) {
       lastPostedDateTR = trDateStr;
       recordPostedDate('ataturk', trDateStr);
       // Yine de iki mesaj düştüyse ilk geleni bırak, sonrakini sil
-      for (const channelId of TARGET_CHANNEL_IDS) {
+      for (const channelId of getTargetChannelIds()) {
         const channel = await client.channels.fetch(channelId).catch(() => null);
         const removed = channel ? await removeDuplicateDailyPosts(channel, trDateStr) : 0;
         if (removed) console.log(`🧹 [AtaturkHistoryAI] ${removed} çift mesaj silindi (${channelId}), ilk mesaj bırakıldı.`);
@@ -164,7 +166,7 @@ function startAtaturkHistoryScheduler(client) {
 async function postAtaturkHistory(client, customDate = null) {
   try {
     const channels = [];
-    for (const channelId of TARGET_CHANNEL_IDS) {
+    for (const channelId of getTargetChannelIds()) {
       const channel = await client.channels.fetch(channelId).catch(() => null);
       if (channel && channel.isTextBased()) channels.push(channel);
       else console.warn(`⚠️ [AtaturkHistoryAI] Hedef kanal bulunamadı veya metin kanalı değil: ${channelId}`);

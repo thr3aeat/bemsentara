@@ -17,6 +17,7 @@ const {
   MessageFlags
 } = require('discord.js');
 const { TMT_GUILD_ID } = require('../../config');
+const { mapChannelId } = require('../config/tmtIdMap');
 const { appMeta, saveStoreNow } = require('../../models/Store');
 
 const TRANSFER_CHANNEL_ID = '1563518341048565800';
@@ -60,7 +61,7 @@ function buildTransferPanel() {
 // Kanalda tek panel tutar: kayıtlı mesajı günceller, yoksa gönderir.
 async function ensureTransferPanel(client) {
   const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
-  const channel = guild && await guild.channels.fetch(TRANSFER_CHANNEL_ID).catch(() => null);
+  const channel = guild && await guild.channels.fetch(mapChannelId(TRANSFER_CHANNEL_ID)).catch(() => null);
   if (!channel) return;
 
   const payload = buildTransferPanel();

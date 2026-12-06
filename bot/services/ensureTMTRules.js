@@ -1,8 +1,4 @@
-const { 
-  TMT_GUILD_ID, 
-  TMT_RULES_CHANNEL_ID, 
-  TMT_AUTOMOD_RULES_CHANNEL_ID
-} = require("../../config");
+const config = require("../../config");
 const { postTMTRules } = require("./tmtRulesService");
 const { ensureTMTAutoMod } = require("./tmtAutomodService");
 
@@ -12,6 +8,7 @@ const { ensureTMTAutoMod } = require("./tmtAutomodService");
  */
 async function ensureTMTRules(client) {
   try {
+    const { TMT_GUILD_ID, TMT_RULES_CHANNEL_ID, TMT_AUTOMOD_RULES_CHANNEL_ID } = config;
     const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
     if (!guild) return; // TMT guild bulunamadıysa çık
     let autoModSynced = false;

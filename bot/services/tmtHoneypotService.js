@@ -19,7 +19,7 @@ const {
   AttachmentBuilder,
   MessageFlags
 } = require('discord.js');
-const { TMT_GUILD_ID, TMT_HONEYPOT_CHANNEL_ID } = require('../../config');
+const config = require('../../config');
 const { appMeta, saveStoreNow } = require('../../models/Store');
 
 const META_KEY = 'tmtHoneypot';
@@ -135,7 +135,7 @@ function buildInfo(guild) {
       '### Honeypot istatistikleri\n' +
       `**${guild?.name || 'Sunucu'}**\n` +
       `Toplam yasaklanan: \`${fmt(s.total)}\`\n` +
-      `* <#${TMT_HONEYPOT_CHANNEL_ID}>: \`${fmt(s.total)}\`\n` +
+      `* <#${config.TMT_HONEYPOT_CHANNEL_ID}>: \`${fmt(s.total)}\`\n` +
       `Son 7 gün: \`${fmt(s.last7d)}\`\n` +
       `Son 24 saat: \`${fmt(s.last24h)}\`\n\n` +
       lastLine
@@ -155,8 +155,8 @@ function buildInfo(guild) {
 
 // Kanalda tek panel tutar: kayıtlı paneli günceller, yoksa kanalı temizleyip yenisini gönderir.
 async function ensureHoneypotPanel(client) {
-  const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
-  const channel = guild && await guild.channels.fetch(TMT_HONEYPOT_CHANNEL_ID).catch(() => null);
+  const guild = await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
+  const channel = guild && await guild.channels.fetch(config.TMT_HONEYPOT_CHANNEL_ID).catch(() => null);
   if (!channel || !channel.isTextBased?.()) return;
 
   const meta = getMeta();
@@ -229,7 +229,7 @@ function canSelfUnban(userId) {
 async function getUnbanInfo(client, query) {
   const check = checkUnbanLink(query);
   if (check.error) return { valid: false, error: check.error };
-  const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
+  const guild = await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
   const user = await client.users.fetch(query.u).catch(() => null);
   const ban = guild && await guild.bans.fetch(query.u).catch(() => null);
   return {
@@ -248,7 +248,7 @@ async function selfUnban(client, query) {
   if (check.error) return { ok: false, error: check.error };
   const userId = query.u;
 
-  const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
+  const guild = await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
   if (!guild) return { ok: false, error: 'Sunucuya şu an ulaşılamıyor. Biraz sonra tekrar dene.' };
 
   const ban = await guild.bans.fetch(userId).catch(() => null);

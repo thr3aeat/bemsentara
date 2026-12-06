@@ -2,7 +2,8 @@ const { EmbedBuilder } = require("discord.js");
 const User = require("../../models/User");
 const { saveStoreNow } = require("../../models/Store");
 
-const TMT_WARN_LOG_CHANNEL_ID = "1514583180173381682";
+const { mapChannelId } = require("../config/tmtIdMap");
+const RAW_TMT_WARN_LOG_CHANNEL_ID = "1514583180173381682";
 
 // Yalnızca bu kurallar uyarı sayar. 1.0 (telefon), 1.2 (siyaset) ve 1.4 (etiket) sadece mesajı engeller.
 const COUNTED_RULES = ["1.1", "1.3"];
@@ -64,7 +65,7 @@ async function handleTMTAutoModViolation(execution, client) {
       });
     }
 
-    const warnChannel = await guild.channels.fetch(TMT_WARN_LOG_CHANNEL_ID).catch(() => null);
+    const warnChannel = await guild.channels.fetch(mapChannelId(RAW_TMT_WARN_LOG_CHANNEL_ID)).catch(() => null);
     if (warnChannel && warnChannel.isSendable()) {
       const logEmbed = new EmbedBuilder()
         .setAuthor({ name: `${member.user.username} · ${member.id}`, iconURL: member.user.displayAvatarURL({ size: 64 }) })
@@ -111,7 +112,7 @@ async function undoTMTFalsePositive(execution, verdict) {
       }).catch(() => {});
     }
 
-    const warnChannel = await guild.channels.fetch(TMT_WARN_LOG_CHANNEL_ID).catch(() => null);
+    const warnChannel = await guild.channels.fetch(mapChannelId(RAW_TMT_WARN_LOG_CHANNEL_ID)).catch(() => null);
     if (warnChannel?.isSendable?.()) {
       await warnChannel.send({
         embeds: [new EmbedBuilder()

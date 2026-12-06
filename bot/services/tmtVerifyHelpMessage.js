@@ -7,7 +7,8 @@ const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, TextDisplayBuilder,
   SeparatorBuilder, SeparatorSpacingSize, MessageFlags,
 } = require("discord.js");
-const { TMT_GUILD_ID, TMT_VERIFY_HELP_CHANNEL_ID, BASE_URL } = require("../../config");
+const config = require("../../config");
+const { BASE_URL } = config;
 
 function buildTMTVerifyHelpContainer() {
   const quickUrl = `${BASE_URL || "https://ekoyildiz.duckdns.org"}/baglan/tmt`;
@@ -62,8 +63,8 @@ function buildTMTVerifyHelpContainer() {
  */
 async function postTMTVerifyHelpMessage(client) {
   try {
-    const guild = await client.guilds.fetch(TMT_GUILD_ID);
-    const channel = await guild.channels.fetch(TMT_VERIFY_HELP_CHANNEL_ID);
+    const guild = await client.guilds.fetch(config.TMT_GUILD_ID);
+    const channel = await guild.channels.fetch(config.TMT_VERIFY_HELP_CHANNEL_ID);
     const container = buildTMTVerifyHelpContainer();
 
     await channel.send({ components: [container], flags: MessageFlags.IsComponentsV2 });
@@ -80,8 +81,8 @@ async function postTMTVerifyHelpMessage(client) {
  */
 async function ensureTMTVerifyHelpMessage(client) {
   try {
-    const guild = await client.guilds.fetch(TMT_GUILD_ID);
-    const channel = await guild.channels.fetch(TMT_VERIFY_HELP_CHANNEL_ID);
+    const guild = await client.guilds.fetch(config.TMT_GUILD_ID);
+    const channel = await guild.channels.fetch(config.TMT_VERIFY_HELP_CHANNEL_ID);
 
     const messages = await channel.messages.fetch({ limit: 10 });
     const existingMessage = messages.find(m => m.author.id === client.user.id && (m.embeds.length > 0 || m.components.length > 0));

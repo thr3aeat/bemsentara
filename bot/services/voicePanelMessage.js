@@ -13,6 +13,7 @@ const {
   ButtonBuilder,
   ButtonStyle,
 } = require("discord.js");
+const config = require("../../config");
 const {
   TARGET_GUILD_ID,
   VOICE_PANEL_CHANNEL_ID,
@@ -20,10 +21,7 @@ const {
   GUILD2_ID,
   GUILD2_VOICE_PANEL_ID,
   GUILD2_VOICE_JOIN_ID,
-  TMT_GUILD_ID,
-  TMT_VOICE_PANEL_CHANNEL_ID,
-  TMT_VOICE_JOIN_CHANNEL_ID,
-} = require("../../config");
+} = config;
 
 const VOICE_PANEL_MARKER = "Sentara-Voice-Panel-v2";
 
@@ -198,6 +196,7 @@ async function ensureVoicePanelMessage(client) {
     }
   }
 
+  const { TMT_GUILD_ID, TMT_VOICE_PANEL_CHANNEL_ID, TMT_VOICE_JOIN_CHANNEL_ID } = config;
   if (TMT_GUILD_ID) {
     if (TMT_VOICE_PANEL_CHANNEL_ID) await ensureVoicePanelForGuild(client, TMT_GUILD_ID, TMT_VOICE_PANEL_CHANNEL_ID);
     if (TMT_VOICE_JOIN_CHANNEL_ID && TMT_VOICE_JOIN_CHANNEL_ID !== TMT_VOICE_PANEL_CHANNEL_ID) {

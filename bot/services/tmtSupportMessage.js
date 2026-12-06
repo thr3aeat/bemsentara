@@ -4,7 +4,7 @@
  */
 
 const { EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder } = require("discord.js");
-const { TMT_GUILD_ID, TMT_SUPPORT_CHANNEL_ID, TMT_SUPPORT_CATEGORIES } = require("../../config");
+const config = require("../../config");
 
 /**
  * Get TMT support menu embed
@@ -47,8 +47,8 @@ function getTMTCategorySelectMenu() {
  */
 async function postTMTSupportMessage(client) {
   try {
-    const guild = await client.guilds.fetch(TMT_GUILD_ID);
-    const channel = await guild.channels.fetch(TMT_SUPPORT_CHANNEL_ID);
+    const guild = await client.guilds.fetch(config.TMT_GUILD_ID);
+    const channel = await guild.channels.fetch(config.TMT_SUPPORT_CHANNEL_ID);
 
     const embed = getTMTSupportMenuEmbed();
     const menu = getTMTCategorySelectMenu();

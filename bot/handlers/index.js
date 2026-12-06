@@ -208,14 +208,32 @@ function initializeDiscordHandlers(client) {
       console.error("[TrustScore] Ses tarayıcı/decay başlatılamadı:", trustErr.message);
     }
 
-    // TMT destek paneli tek mesajı düzenler (yeni mesaj atmaz), bu yüzden her açılışta güncel tutulur
-    ensureTMTSupportMessage(client).catch(err => console.error("[TMTSupport] panel:", err.message));
-    // TMT transfer başvuru paneli (tek mesajı düzenler)
-    require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
+    // TMT → TFD tek seferlik tam sunucu klonlama + kurallar/honeypot/panel kurulumu
+    // Önce sunucu klonlanır ve yeni rol/kanal ID'leri eşlenir, ardından normal TMT servisleri çalışır.
+    try {
+      const { runTmtToTfdMigration } = require("../services/tmtToTfdMigrationService");
+      runTmtToTfdMigration(client)
+        .then((migRes) => {
+          // Eğer bu açılışta paneller zaten tek seferlik gönderildiyse tekrar tetikleme
+          if (migRes && migRes.ok && migRes.panelResults) return;
+          ensureTMTSupportMessage(client).catch(err => console.error("[TMTSupport] panel:", err.message));
+          require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
+          ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
+        })
+        .catch(err => {
+          console.error("[TMT→TFD Migration] Başlatma hatası:", err.message);
+          ensureTMTSupportMessage(client).catch(e => console.error("[TMTSupport] panel:", e.message));
+          require("../services/tmtTransferService").ensureTransferPanel(client).catch(e => console.error("[TMTTransfer] panel:", e.message));
+          ensureTMTRules(client).catch(e => console.error("[TMT Rules] ensure:", e.message));
+        });
+    } catch (migLoadErr) {
+      console.error("[TMT→TFD Migration] Modül yüklenemedi:", migLoadErr.message);
+      ensureTMTSupportMessage(client).catch(err => console.error("[TMTSupport] panel:", err.message));
+      require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
+      ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
+    }
     // 2027 Zaman Kapsülü bilgilendirme mesajı (yalnızca yoksa gönderir) + arşiv tamamlama
     require("../services/timeCapsuleService").initTimeCapsule(client).catch(err => console.error("[TimeCapsule]", err.message));
-    // TMT kuralları yalnızca boşsa veya V2 tasarımı henüz gönderilmediyse yeniden gönderilir
-    ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
 
     // Startup panel sync (Her başlatmada gereksiz mesaj güncellemesi yapılmaması için varsayılan olarak kapalıdır)
     if (process.env.SYNC_PANELS_ON_STARTUP === "true") {
@@ -3533,19 +3551,64 @@ function initializeDiscordHandlers(client) {
 
     // (Sunucu inceleme ve düzenleme komutları guildInspectionCommands modülünde yönetilmektedir)
 
+    if (message.content === "!tmttfdgecir" || message.content.startsWith("!tmttfdgecir ")) {
+      const { PermissionFlagsBits } = require('discord.js');
+      const { ADMIN_IDS } = require("../../config");
+      const isAllowed = ADMIN_IDS.includes(message.author.id) || message.member?.permissions?.has(PermissionFlagsBits.Administrator);
+      if (!isAllowed) {
+        return message.reply("❌ Bu komutu kullanmak için yönetici yetkisine sahip olmalısınız.");
+      }
+
+      const arg = message.content.slice("!tmttfdgecir".length).trim().toLowerCase();
+      const { getState } = require("../config/tmtIdMap");
+      const { runTmtToTfdMigration } = require("../services/tmtToTfdMigrationService");
+
+      if (arg === "status" || arg === "durum") {
+        const st = getState();
+        return message.reply(
+          `📊 **TMT → TFD Geçiş Durumu**\n` +
+          `• Sunucu klonlandı: **${st.serverCloned ? "Evet" : "Hayır"}** (${st.clonedAt || "-"})\n` +
+          `• Paneller/Kurallar/Honeypot gönderildi: **${st.panelsPosted ? "Evet" : "Hayır"}** (${st.panelsPostedAt || "-"})\n` +
+          `• Eşlenen rol: \`${Object.keys(st.roleMap || {}).length}\` | Eşlenen kanal: \`${Object.keys(st.channelMap || {}).length}\``
+        );
+      }
+
+      const force = arg === "force" || arg === "zorla";
+      const panelsOnly = arg === "panels" || arg === "paneller";
+      const statusMsg = await message.reply(
+        panelsOnly
+          ? "🔄 TMT kuralları, honeypot ve panelleri TFD sunucusuna gönderiliyor..."
+          : `🔄 TMT → TFD sunucu klonlama ve sistem geçişi başlatılıyor${force ? " (zorla)" : ""}...`
+      );
+      const res = await runTmtToTfdMigration(message.client, { force, panelsOnly });
+      if (res.skipped) {
+        return statusMsg.edit("ℹ️ Geçiş zaten tamamlanmış. Tekrar çalıştırmak için `!tmttfdgecir force`, sadece paneller için `!tmttfdgecir panels` yazabilirsiniz.");
+      }
+      if (res.busy) {
+        return statusMsg.edit("⏳ Geçiş şu anda zaten devam ediyor.");
+      }
+      if (!res.ok) {
+        return statusMsg.edit(`❌ Geçiş sırasında hata oluştu: \`${res.error || "Bilinmeyen hata"}\``);
+      }
+      const roleInfo = res.roleStats ? `Roller: +${res.roleStats.created} / -${res.roleStats.deleted}` : "Roller: değişmedi";
+      const chInfo = res.channelStats ? `Kategoriler: ${res.channelStats.categories}, Kanallar: ${res.channelStats.channels}` : "Kanallar: değişmedi";
+      return statusMsg.edit(`✅ **TMT → TFD Geçişi Tamamlandı!**\n• ${roleInfo}\n• ${chInfo}`);
+    }
+
     if (message.content === "!emojiguncelle" || message.content === "!emojigüncelle") {
       const { PermissionFlagsBits } = require('discord.js');
+      const { TMT_GUILD_ID } = require("../../config");
       if (!message.member.permissions.has(PermissionFlagsBits.Administrator)) {
         return message.reply("❌ Bu komutu kullanmak için `Yönetici` yetkisine sahip olmalısınız.");
       }
 
-      let guild = message.client.guilds.cache.get("1514569307886063666");
+      let guild = message.client.guilds.cache.get(TMT_GUILD_ID);
       if (!guild) {
-        guild = await message.client.guilds.fetch("1514569307886063666").catch(() => null);
+        guild = await message.client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
       }
 
       if (!guild) {
-        return message.reply("❌ Hedef sunucu (1514569307886063666) bulunamadı veya bot bu sunucuda değil.");
+        return message.reply(`❌ Hedef sunucu (${TMT_GUILD_ID}) bulunamadı veya bot bu sunucuda değil.`);
       }
 
       const statusMsg = await message.reply("🔄 Emojiler kontrol ediliyor ve güncelleniyor, lütfen bekleyin...");

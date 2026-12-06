@@ -32,7 +32,8 @@ async function resolveLogChannel(ticket) {
 
   let logChannelId;
   if (isTMT) {
-    logChannelId = "1514583177849606204";
+    const { mapChannelId } = require("../config/tmtIdMap");
+    logChannelId = mapChannelId("1514583177849606204");
   } else if (isGuild2) {
     try {
       const { getEkoLogChannelId } = require("./ekoLogger");

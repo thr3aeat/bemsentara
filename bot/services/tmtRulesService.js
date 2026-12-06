@@ -10,11 +10,7 @@ const {
   SeparatorSpacingSize,
   MessageFlags,
 } = require("discord.js");
-const {
-  TMT_GUILD_ID,
-  TMT_RULES_CHANNEL_ID,
-  TMT_AUTOMOD_RULES_CHANNEL_ID,
-} = require("../../config");
+const config = require("../../config");
 const { ensureTMTAutoMod } = require("./tmtAutomodService");
 
 // ─── Sabitler ────────────────────────────────────────────────────────────────
@@ -437,6 +433,7 @@ async function syncAutomodRulesInPlace(channel, botUserId) {
  */
 async function postTMTRules(client, { clear = false } = {}) {
   try {
+    const { TMT_GUILD_ID, TMT_RULES_CHANNEL_ID, TMT_AUTOMOD_RULES_CHANNEL_ID } = config;
     const guild = await client.guilds.fetch(TMT_GUILD_ID);
     const rulesChannel = await guild.channels.fetch(TMT_RULES_CHANNEL_ID);
     const automodChannel = await guild.channels.fetch(

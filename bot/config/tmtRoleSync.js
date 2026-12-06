@@ -6,7 +6,9 @@
  * TODO: Replace placeholder role IDs with actual Discord role IDs from your server
  */
 
-const TMT_GUILD_ID = "1514569307886063666";
+const { TMT_TARGET_GUILD_ID, mapRoleId, onUpdate } = require("./tmtIdMap");
+
+const TMT_GUILD_ID = TMT_TARGET_GUILD_ID;
 
 // ========== SEPARATOR ROLES (Visual dividers for each tier) ==========
 const SEPARATOR_ROLES = {
@@ -471,6 +473,33 @@ const ALL_TMT_ROLE_IDS = new Set([
   "1514582645051490415", // OF-10 Mareşal (old)
 ]);
 
+const RAW_SEPARATOR_ROLES = { ...SEPARATOR_ROLES };
+const RAW_CATEGORY_ROLES = { ...CATEGORY_ROLES };
+const RAW_STATUS_ROLES = { ...STATUS_ROLES };
+const RAW_RANK_ROLES = { ...RANK_ROLES };
+const RAW_TMT_ROLE_MAPPINGS = Object.fromEntries(
+  Object.entries(TMT_ROLE_MAPPINGS).map(([rank, entry]) => [
+    rank,
+    { ...entry, discordRoleIds: [...entry.discordRoleIds] },
+  ])
+);
+const RAW_ALL_TMT_ROLE_IDS = [...ALL_TMT_ROLE_IDS];
+
+function refreshMappedIds() {
+  for (const [k, v] of Object.entries(RAW_SEPARATOR_ROLES)) SEPARATOR_ROLES[k] = mapRoleId(v);
+  for (const [k, v] of Object.entries(RAW_CATEGORY_ROLES)) CATEGORY_ROLES[k] = mapRoleId(v);
+  for (const [k, v] of Object.entries(RAW_STATUS_ROLES)) STATUS_ROLES[k] = mapRoleId(v);
+  for (const [k, v] of Object.entries(RAW_RANK_ROLES)) RANK_ROLES[k] = mapRoleId(v);
+  for (const [rank, entry] of Object.entries(RAW_TMT_ROLE_MAPPINGS)) {
+    TMT_ROLE_MAPPINGS[rank].discordRoleIds = entry.discordRoleIds.map(mapRoleId);
+  }
+  ALL_TMT_ROLE_IDS.clear();
+  for (const id of RAW_ALL_TMT_ROLE_IDS) ALL_TMT_ROLE_IDS.add(mapRoleId(id));
+}
+
+refreshMappedIds();
+onUpdate(refreshMappedIds);
+
 module.exports = {
   TMT_GUILD_ID,
   SEPARATOR_ROLES,
@@ -479,4 +508,5 @@ module.exports = {
   RANK_ROLES,
   TMT_ROLE_MAPPINGS,
   ALL_TMT_ROLE_IDS,
+  refreshMappedIds,
 };

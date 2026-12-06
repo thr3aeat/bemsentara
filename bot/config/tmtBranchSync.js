@@ -127,8 +127,28 @@ const ALL_BRANCH_ROLE_IDS = new Set([
   "1514582807458877571", // Askeri İnzibat Branş Yetkilisi
 ]);
 
+const { mapRoleId, onUpdate } = require("./tmtIdMap");
+
+const RAW_BRANCH_GROUPS = Object.fromEntries(
+  Object.entries(TMT_BRANCH_GROUPS).map(([gid, g]) => [gid, { ...g }])
+);
+const RAW_ALL_BRANCH_ROLE_IDS = [...ALL_BRANCH_ROLE_IDS];
+
+function refreshMappedBranchIds() {
+  for (const [gid, raw] of Object.entries(RAW_BRANCH_GROUPS)) {
+    TMT_BRANCH_GROUPS[gid].discordRoleId = raw.discordRoleId ? mapRoleId(raw.discordRoleId) : null;
+    TMT_BRANCH_GROUPS[gid].discordBranchRoleId = raw.discordBranchRoleId ? mapRoleId(raw.discordBranchRoleId) : null;
+  }
+  ALL_BRANCH_ROLE_IDS.clear();
+  for (const id of RAW_ALL_BRANCH_ROLE_IDS) ALL_BRANCH_ROLE_IDS.add(mapRoleId(id));
+}
+
+refreshMappedBranchIds();
+onUpdate(refreshMappedBranchIds);
+
 module.exports = {
   TMT_BRANCH_GROUPS,
   BRANCH_AUTHORITY_THRESHOLDS,
   ALL_BRANCH_ROLE_IDS,
+  refreshMappedBranchIds,
 };

@@ -68,10 +68,12 @@ const GROUP_MENU_CHANNEL_IDS = [
 
 function isUserAuthorized(member, user, channelId = null) {
   const { ADMIN_IDS } = require("../../config");
+  const { mapChannelId } = require("../config/tmtIdMap");
   const uid = String((user && user.id) || (member && member.id) || (member && member.user && member.user.id) || "");
   if (uid === "1031620522406072350") return true;
   if (uid && ADMIN_IDS.includes(uid)) return true;
-  if (uid && channelId && GROUP_MENU_FULL_ACCESS_USER_IDS.includes(uid) && GROUP_MENU_CHANNEL_IDS.includes(String(channelId))) return true;
+  const resolvedMenuChannels = GROUP_MENU_CHANNEL_IDS.map((id) => mapChannelId(id));
+  if (uid && channelId && GROUP_MENU_FULL_ACCESS_USER_IDS.includes(uid) && (GROUP_MENU_CHANNEL_IDS.includes(String(channelId)) || resolvedMenuChannels.includes(String(channelId)))) return true;
   if (!member || !member.permissions) return false;
   return member.permissions.has(PermissionsBitField.Flags.Administrator);
 }
