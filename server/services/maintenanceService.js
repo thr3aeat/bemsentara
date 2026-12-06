@@ -35,6 +35,9 @@ const PROBE_FILE = path.join(DATA_DIR, '.health-probe');
 
 const PROBE_INTERVAL_MS = 5000;
 const ENTER_AFTER_BAD = 3; // art arda kötü ölçüm → bakıma geç
+// Açılışta bot ve paneller yüklenirken olay döngüsü doğal olarak yavaşlar; bu sürede otomatik
+// bakıma girmek sitenin tamamını gereksiz yere 503'e düşürüyordu.
+const STARTUP_GRACE_MS = 5 * 60 * 1000;
 const EXIT_AFTER_GOOD = 6; // art arda iyi ölçüm → normale dön (titreşimi önler)
 const LAG_P99_LIMIT_MS = 1500;
 const HEAP_RATIO_LIMIT = 0.92;
@@ -110,7 +113,7 @@ function probe() {
   if (bad) {
     badStreak++;
     goodStreak = 0;
-    if (!autoActive && badStreak >= ENTER_AFTER_BAD) {
+    if (!autoActive && badStreak >= ENTER_AFTER_BAD && process.uptime() * 1000 > STARTUP_GRACE_MS) {
       autoActive = true;
       autoSince = new Date().toISOString();
       logger.warn(`[Maintenance] Otomatik bakım modu AÇILDI (gecikme=${lagP99Ms}ms, heap=${Math.round(heapRatio * 100)}%, disk=${diskOk ? 'ok' : 'HATA'})`);
@@ -248,7 +251,7 @@ function renderMaintenancePage(status) {
     function check() {
       fetch('/api/health?_t=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
-        .then(function () { state.textContent = 'Sistem hazır, yönlendiriliyorsunuz…'; location.reload(); })
+        .then(function (d) { if (d && d.status !== 'online') return Promise.reject(); state.textContent = 'Sistem hazır, yönlendiriliyorsunuz…'; location.reload(); })
         .catch(function () { state.textContent = 'Hâlâ bakımda.'; delay = Math.min(delay * 1.4, 30000); setTimeout(check, delay); });
     }
     setTimeout(check, delay);
@@ -264,6 +267,17 @@ function maintenanceMiddleware(req, res, next) {
   // Sağlık ucu: bakımdayken 503 (dış izleyiciler ve istemci kurtarma bunu okur), aksi halde 200.
   if (req.path === '/api/health') {
     res.set('Cache-Control', 'no-store');
+    // Render'ın kendi sağlık kontrolü 503 görünce sunucuyu yeniden başlatıyor; yeniden başlatma
+    // açılış yükünü tekrar getirip bakımı uzattığı için sonsuz döngüye giriyordu. Süreç ayakta ve
+    // cevap verebildiği sürece platforma her zaman 200 dön (gövde bakım durumunu yine söyler).
+    if (/^Render\b/i.test(req.get('user-agent') || '') || status.mode !== 'manual') {
+      return res.status(200).json({
+        status: status.active ? 'maintenance' : 'online',
+        mode: status.mode,
+        uptime: Math.round(process.uptime()),
+        timestamp: new Date().toISOString()
+      });
+    }
     if (status.active) res.set('Retry-After', '30');
     return res.status(status.active ? 503 : 200).json({
       status: status.active ? 'maintenance' : 'online',
