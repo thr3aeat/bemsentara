@@ -212,6 +212,8 @@ function initializeDiscordHandlers(client) {
     ensureTMTSupportMessage(client).catch(err => console.error("[TMTSupport] panel:", err.message));
     // TMT transfer başvuru paneli (tek mesajı düzenler)
     require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
+    // 2027 Zaman Kapsülü bilgilendirme mesajı (yalnızca yoksa gönderir) + arşiv tamamlama
+    require("../services/timeCapsuleService").initTimeCapsule(client).catch(err => console.error("[TimeCapsule]", err.message));
     // TMT kuralları yalnızca boşsa veya V2 tasarımı henüz gönderilmediyse yeniden gönderilir
     ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
 
@@ -1129,6 +1131,7 @@ function initializeDiscordHandlers(client) {
   const editorTracker = new Map();
 
   client.on("messageUpdate", async (oldMessage, newMessage) => {
+    try { require('../services/timeCapsuleService').updateIfCapsule(newMessage); } catch (_) { }
     try {
       if (oldMessage.partial || newMessage.partial) return;
       if (oldMessage.content !== newMessage.content) {
@@ -1743,6 +1746,9 @@ function initializeDiscordHandlers(client) {
 
   client.on("messageCreate", async (message) => {
     if (message.author.bot) return;
+
+    // ── 2027 Zaman Kapsülü: kanala yazılan her mesaj kalıcı olarak arşivlenir ──
+    try { require('../services/timeCapsuleService').archiveIfCapsule(message); } catch (_) { }
 
     if (message.partial) {
       try {
