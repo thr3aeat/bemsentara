@@ -208,7 +208,12 @@ async function sendErrorReplyWithButton(interaction, error, context = '') {
       .setFooter({ text: "Eko Yıldız • Self-Healing V5.1" })
       .setTimestamp();
 
-    if (interaction.replied || interaction.deferred) {
+    // Buton/menü etkileşimi deferUpdate ile kabul edildiyse editReply, butonun bulunduğu ASIL mesajı
+    // (ör. transfer/destek paneli) düzenler ve içeriğini siler. Bu durumda ayrı, gizli bir mesaj gönderilir.
+    const editsOriginalMessage = Boolean(interaction.isMessageComponent?.()) && !interaction.ephemeral;
+    if ((interaction.replied || interaction.deferred) && editsOriginalMessage) {
+      await interaction.followUp({ embeds: [embed], components: result ? [result.row] : [], ephemeral: true }).catch(() => { });
+    } else if (interaction.replied || interaction.deferred) {
       await interaction.editReply({ embeds: [embed], components: result ? [result.row] : [] }).catch(() => { });
     } else {
       const payload = { embeds: [embed], ephemeral: true };
@@ -236,7 +241,7 @@ async function sendErrorReplyWithButton(interaction, error, context = '') {
           .setFooter({ text: "Eko Yıldız • Self-Healing V5.1" })
           .setTimestamp();
 
-        if (interaction.replied || interaction.deferred) {
+        if ((interaction.replied || interaction.deferred) && !editsOriginalMessage) {
           await interaction.editReply({ embeds: [recoveryEmbed], components: [] }).catch(() => { });
         }
       } catch (recoveryErr) {

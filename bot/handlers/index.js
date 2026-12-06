@@ -4268,6 +4268,12 @@ function initializeDiscordHandlers(client) {
 
     global.lastInteraction = interaction;
 
+    // ── TMT transfer formu: hemen aç (Discord form için 3 sn tanır; ara katmanlar beklenmez) ──
+    if (interaction.isButton() && interaction.customId === "tmt_transfer_open") {
+      return require("../services/tmtTransferService").showTransferModal(interaction)
+        .catch(err => console.error("[TMTTransfer] form açılamadı:", err.message));
+    }
+
     // Web destek talebi mod dönüştürme (DM'de gelir, sunucu ara katmanlarına uğramaz)
     if (interaction.isButton() && interaction.customId.startsWith("wtb_mode:")) {
       return require("../services/webTicketBridge").handleModeButton(interaction)
@@ -4308,7 +4314,9 @@ function initializeDiscordHandlers(client) {
                                customId === 'rename' || customId === 'user_limit' ||
                                customId === 'bitrate' || customId === 'region' ||
                                customId === 'ban_user' || customId === 'unban_user' ||
-                               customId === 'whitelist' || customId === 'kick_user' || customId === 'transfer';
+                               customId === 'whitelist' || customId === 'kick_user' || customId === 'transfer' ||
+                               customId === 'tmt_transfer_open' || customId === 'tmt_support_category' ||
+                               customId.startsWith('ticket_user_close_');
             
             if (!opensModal) {
               if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isUserSelectMenu() || interaction.isRoleSelectMenu() || interaction.isChannelSelectMenu()) {
