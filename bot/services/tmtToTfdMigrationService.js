@@ -196,6 +196,7 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
     .sort((a, b) => a.position - b.position);
 
   const createdRolePairs = [];
+  setProgress('Roller oluşturuluyor', 0, sourceRoles.length, true);
   await runPool(sourceRoles, 6, async (sRole) => {
     try {
       const payload = {
@@ -744,6 +745,17 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
       console.log(`[TMT→TFD] 🚀 Sunucu klonlama başlıyor: "${source.name}" (${source.id}) → "${target.name}" (${target.id})`);
 
       setProgress('Başladı', 0, 0, true);
+      // Discord bir işlemi bekletirse (hız sınırı) bunu durum ekranında göster
+      if (!client.__tmtRateLimitHooked) {
+        client.__tmtRateLimitHooked = true;
+        client.rest.on('rateLimited', (info) => {
+          if (!migrationInProgress) return;
+          const sec = Math.ceil((info.retryAfter ?? info.timeToReset ?? 0) / 1000);
+          const note = `Discord bekletiyor: ${sec} sn (${info.method || ''} ${info.route || info.url || ''}${info.global ? ', GLOBAL' : ''})`;
+          console.warn('[TMT→TFD] ' + note);
+          saveState({ rateLimitNote: `${new Date().toISOString()} ${note}` });
+        });
+      }
       // 1. Sunucu profili (ad/ikon) kopyalanmaz: yavaş ve Discord tarafından kısıtlanıyor.
 
       // 2. Roller
@@ -843,6 +855,7 @@ async function getMigrationReport(client) {
       ? `• Son aşama: **${st.progress.phase}**${st.progress.total ? ` ${st.progress.done}/${st.progress.total}` : ''} (${st.progress.at}, süreç ${st.progress.pid})`
       : '• Son aşama: henüz başlamadı',
     ...(st.lastError ? [`• ⚠️ Son hata: ${st.lastError}`] : []),
+    ...(st.rateLimitNote ? [`• ⏱️ ${st.rateLimitNote}`] : []),
     `• ${yn(st.serverCloned)} Sunucu/rol/kanal klonu (${st.clonedAt || '-'})`,
     `• ${yn(st.assetsCloned)} Emoji/sticker + davet linki (${st.assetsClonedAt || '-'})`,
     `• ${yn(st.panelsPosted)} Paneller/kurallar/honeypot (${st.panelsPostedAt || '-'})`,
