@@ -833,7 +833,9 @@ async function resumeClone(source, target) {
   saveState({ channelMap });
 
   // ── TÜM eşlenmiş kanalların izin ve ayarlarını eski TMT ile eşitle (önceden açılmışlar dahil) ──
-  // Daha önce izni eşitlenen kanallar tekrar düzenlenmez
+  // Daha önce izni eşitlenen kanallar tekrar düzenlenmez — yeni rol eşlendiyse hepsi bir kez yeniden eşitlenir
+  const mappedRoleCount = Object.keys(roleMap).length - 1;
+  if (mappedRoleCount > (getState().permRoleCount || 0)) saveState({ permSyncedIds: [] });
   const permDone = new Set(getState().permSyncedIds || []);
   const toSync = sAll.filter((c) => channelMap[c.id] && !permDone.has(channelMap[c.id]));
   let synced = 0;
@@ -864,7 +866,7 @@ async function resumeClone(source, target) {
     setProgress('Kanal izinleri/ayarları eşitleniyor', ++synced, toSync.length);
   });
 
-  saveState({ permSyncedIds: [...permDone] });
+  saveState({ permSyncedIds: [...permDone], ...(stats.permFailed === 0 ? { permRoleCount: mappedRoleCount } : {}) });
 
   // ── Sıralamayı eski TMT ile eşitle ──
   try {
@@ -894,8 +896,29 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false,
   if (force || panelsOnly) postPanels = true;
   // Açılışta (argümansız çağrı): klon bir kez bittiyse tekrar hiçbir şey yapma
   if (!force && !panelsOnly && !mapOnly && !postPanels && getState().cloneDoneV3) {
-    console.log('[TMT→TFD] ℹ️ Klon daha önce tamamlandı; açılışta tekrar yapılmıyor.');
-    return { skipped: true, state: getState() };
+    // Klon bitti: yalnızca yeni sunucuda sonradan oluşturulan roller var mı diye bak
+    try {
+      const src = await client.guilds.fetch(TMT_SOURCE_GUILD_ID).catch(() => null);
+      const tgt = await client.guilds.fetch(TMT_TARGET_GUILD_ID).catch(() => null);
+      if (src && tgt) {
+        const res = await mapByName(src, tgt);
+        const roleCount = Object.keys(res.roleMap).length - 1;
+        saveState({ roleMap: res.roleMap, channelMap: res.channelMap, mappedAt: new Date().toISOString() });
+        if (roleCount > (getState().permRoleCount || 0)) {
+          console.log(`[TMT→TFD] 🔁 Yeni roller eşlendi (${getState().permRoleCount || 0} → ${roleCount}); kanal izinleri bir kez yeniden eşitleniyor.`);
+          saveState({ permSyncedIds: [] });
+          // aşağıda devam: kanal izinleri yeniden eşitlenir (yeni kanal/rol oluşturulmaz, silinmez)
+        } else {
+          console.log('[TMT→TFD] ℹ️ Klon daha önce tamamlandı; açılışta tekrar yapılmıyor.');
+          return { skipped: true, state: getState() };
+        }
+      } else {
+        return { skipped: true, state: getState() };
+      }
+    } catch (err) {
+      console.warn('[TMT→TFD] Rol eşleme kontrolü başarısız:', err.message);
+      return { skipped: true, state: getState() };
+    }
   }
   if (migrationInProgress) return { busy: true };
 
