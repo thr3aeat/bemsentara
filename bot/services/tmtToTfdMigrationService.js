@@ -518,6 +518,124 @@ async function postOneTimeTmtPanels(client) {
   return results;
 }
 
+async function cloneEmojisAndStickers(source, target) {
+  const stats = { emojisCreated: 0, emojisSkipped: 0, stickersCreated: 0, stickersSkipped: 0 };
+
+  // 1) Özel Emojiler
+  try {
+    await source.emojis.fetch();
+    await target.emojis.fetch();
+    const existingNames = new Set(target.emojis.cache.map((e) => (e.name || '').toLowerCase()));
+
+    for (const emoji of source.emojis.cache.values()) {
+      if (!emoji.name || existingNames.has(emoji.name.toLowerCase())) {
+        stats.emojisSkipped++;
+        continue;
+      }
+      try {
+        const url = emoji.imageURL({ extension: emoji.animated ? 'gif' : 'png', size: 256 });
+        const buf = await fetchImageBuffer(url);
+        if (!buf) continue;
+        await target.emojis.create({
+          attachment: buf,
+          name: emoji.name,
+          reason: 'TMT → TFD emoji klonlama',
+        });
+        existingNames.add(emoji.name.toLowerCase());
+        stats.emojisCreated++;
+        await sleep(350);
+      } catch (err) {
+        stats.emojisSkipped++;
+        // Slot doluysa (30008 / 30018) döngüyü uzatma
+        if (err.code === 30008 || err.code === 30018) {
+          console.warn('[TMT→TFD] Hedef sunucu emoji slot limiti doldu, kalan emojiler atlandı.');
+          break;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[TMT→TFD] Emoji klonlama hatası:', err.message);
+  }
+
+  // 2) Özel Çıkartmalar (Stickers)
+  try {
+    await source.stickers.fetch();
+    await target.stickers.fetch();
+    const existingStickers = new Set(target.stickers.cache.map((s) => (s.name || '').toLowerCase()));
+
+    for (const sticker of source.stickers.cache.values()) {
+      if (!sticker.name || existingStickers.has(sticker.name.toLowerCase())) {
+        stats.stickersSkipped++;
+        continue;
+      }
+      try {
+        const buf = await fetchImageBuffer(sticker.url);
+        if (!buf) continue;
+        await target.stickers.create({
+          file: buf,
+          name: sticker.name,
+          tags: sticker.tags || 'tmt',
+          description: sticker.description || '',
+          reason: 'TMT → TFD çıkartma klonlama',
+        });
+        existingStickers.add(sticker.name.toLowerCase());
+        stats.stickersCreated++;
+        await sleep(400);
+      } catch (err) {
+        stats.stickersSkipped++;
+        if (err.code === 30039) {
+          console.warn('[TMT→TFD] Hedef sunucu çıkartma slot limiti doldu, kalan çıkartmalar atlandı.');
+          break;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[TMT→TFD] Çıkartma klonlama hatası:', err.message);
+  }
+
+  console.log(
+    `[TMT→TFD] ✅ Emojiler & Çıkartmalar: +${stats.emojisCreated} emoji, +${stats.stickersCreated} çıkartma`
+  );
+  return stats;
+}
+
+async function ensurePermanentInvite(target) {
+  try {
+    const config = require('../../config');
+    const preferredIds = [
+      config.TMT_RULES_CHANNEL_ID,
+      config.TMT_VERIFY_HELP_CHANNEL_ID,
+      target.rulesChannelId,
+      target.systemChannelId,
+    ].filter(Boolean);
+
+    let inviteChannel = null;
+    for (const cid of preferredIds) {
+      const ch = target.channels.cache.get(cid) || await target.channels.fetch(cid).catch(() => null);
+      if (ch && ch.type === ChannelType.GuildText) {
+        inviteChannel = ch;
+        break;
+      }
+    }
+    if (!inviteChannel) {
+      inviteChannel = target.channels.cache.find((c) => c.type === ChannelType.GuildText) || null;
+    }
+    if (!inviteChannel) return null;
+
+    const invite = await inviteChannel.createInvite({
+      maxAge: 0,
+      maxUses: 0,
+      unique: false,
+      reason: 'TMT → TFD kalıcı davet bağlantısı',
+    });
+    console.log(`[TMT→TFD] ✅ Kalıcı davet linki oluşturuldu: ${invite.url}`);
+    return invite.url;
+  } catch (err) {
+    console.warn('[TMT→TFD] Kalıcı davet linki oluşturulamadı:', err.message);
+    return null;
+  }
+}
+
 /**
  * Ana giriş noktası: Bot açılışında (veya !tmttfdgecir komutuyla) çalışır.
  * Tek seferliktir: tamamlandıktan sonra sonraki açılışlarda yalnızca kaydedilmiş ID eşlemelerini yükler.
@@ -526,7 +644,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
   loadFromStore();
   const current = getState();
 
-  if (!force && !panelsOnly && current.serverCloned && current.panelsPosted) {
+  if (!force && !panelsOnly && current.serverCloned && current.assetsCloned && current.panelsPosted) {
     console.log(
       `[TMT→TFD] ℹ️ Tek seferlik geçiş zaten tamamlanmış (${current.clonedAt || 'kayıtlı'}). ` +
       `Eşlenen rol: ${Object.keys(current.roleMap || {}).length}, kanal: ${Object.keys(current.channelMap || {}).length}`
@@ -591,6 +709,23 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
       await sleep(2000);
     }
 
+    let assetStats = null;
+    if (!panelsOnly && (force || !getState().assetsCloned)) {
+      if (source) {
+        assetStats = await cloneEmojisAndStickers(source, target);
+      }
+      const inviteUrl = await ensurePermanentInvite(target);
+      saveState({
+        assetsCloned: true,
+        assetsClonedAt: new Date().toISOString(),
+        ...(inviteUrl ? { inviteUrl } : {}),
+        lastSummary: {
+          ...(getState().lastSummary || {}),
+          assetStats,
+        },
+      });
+    }
+
     let panelResults = null;
     if (force || panelsOnly || !getState().panelsPosted) {
       panelResults = await postOneTimeTmtPanels(client);
@@ -608,6 +743,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
       ok: true,
       roleStats,
       channelStats,
+      assetStats,
       botMaxPos,
       panelResults,
       state: getState(),

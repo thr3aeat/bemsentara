@@ -42,6 +42,7 @@ const {
   TMT_TARGET_GUILD_ID,
   mapChannelId: mapTmtChannelId,
   mapRoleId: mapTmtRoleId,
+  getState: getTmtMigrationState,
 } = require("./bot/config/tmtIdMap");
 
 const TMT_GUILD_ID = TMT_TARGET_GUILD_ID; // TFD → Yeni TMT Ana Sunucusu (1546319697526390806)
@@ -115,7 +116,9 @@ const EKOYILDIZ_VIDEO_EKIBI_ROLE_ID = process.env.EKOYILDIZ_VIDEO_EKIBI_ROLE_ID 
 
 // ── Sunucu Davet Linkleri (Gece Ban Sistemi İçin) ──────────────────────────────
 const SERVER_INVITE_LINKS = {
-  "1546319697526390806": process.env.TMT_INVITE || "https://discord.gg/Pq7GNdQtde",
+  get "1546319697526390806"() {
+    return getTmtMigrationState().inviteUrl || process.env.TMT_INVITE || "https://discord.gg/Pq7GNdQtde";
+  },
   "1514569307886063666": process.env.TMT_INVITE || "https://discord.gg/Pq7GNdQtde",
   "1367646464804655104": process.env.EKOYILDIZ_INVITE || "https://discord.gg/XUTYbU5wgd",
   "1414639355456389344": process.env.BEM_INVITE || "https://discord.gg/9NzKxVrs8Z",

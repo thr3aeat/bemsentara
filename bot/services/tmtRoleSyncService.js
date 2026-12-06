@@ -7,7 +7,7 @@
 const axios = require("axios");
 const { TMT_GUILD_ID, TMT_ROLE_MAPPINGS, ALL_TMT_ROLE_IDS, STATUS_ROLES, SEPARATOR_ROLES, CATEGORY_ROLES, RANK_ROLES } = require("../config/tmtRoleSync");
 const { TMT_BRANCH_GROUPS, BRANCH_AUTHORITY_THRESHOLDS, ALL_BRANCH_ROLE_IDS } = require("../config/tmtBranchSync");
-const { TMT_UNVERIFIED_ROLE_ID, TMT_VERIFIED_ROLE_ID } = require("../../config");
+const config = require("../../config");
 
 const ROBLOX_GROUP_ID = 11517908;
 
@@ -823,6 +823,7 @@ async function syncTMTRoles(client, discordUserId, robloxUserId, discordMember =
     }
 
     // Doğrulama rollerini ayarla
+    const { TMT_VERIFIED_ROLE_ID, TMT_UNVERIFIED_ROLE_ID } = config;
     if (TMT_VERIFIED_ROLE_ID && !member.roles.cache.has(TMT_VERIFIED_ROLE_ID)) {
       toAdd.push(TMT_VERIFIED_ROLE_ID);
     }
