@@ -232,6 +232,12 @@ function initializeDiscordHandlers(client) {
       require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
       ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
     }
+    // TMT açık ticketlerini tek kategoride topla (zaten oradakilere dokunmaz)
+    setTimeout(() => {
+      require("../services/tmtTicketConfig").moveOpenTmtTicketsToParent(client)
+        .catch(err => console.error("[TMT Ticket] taşıma:", err.message));
+    }, 25000);
+
     // TMT doğrulama yardım mesajı: her açılışta kontrol (varsa düzenler, yoksa bir kez gönderir)
     setTimeout(() => {
       require("../services/tmtVerifyHelpMessage").ensureTMTVerifyHelpMessage(client)

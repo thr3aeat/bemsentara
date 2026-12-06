@@ -37,6 +37,8 @@ function buildTicketUserPanel(ticket) {
 }
 
 function buildTicketPanel(ticket) {
+  const tmt = require('./tmtTicketConfig');
+  if (tmt.isTmtTicket(ticket)) return tmt.buildTmtTicketPanel(ticket);
   const { buildTicketV2 } = require('../embeds');
   return buildTicketV2(ticket);
 }

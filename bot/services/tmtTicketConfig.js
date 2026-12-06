@@ -1,0 +1,191 @@
+'use strict';
+
+// TMT ticket sistemi: tamamen ayrı ve sade.
+// - Tüm TMT destek ve transfer ticketleri TMT_TICKET_PARENT_ID altında açılır (eski açık ticketler de oraya taşınır).
+// - Transfer ticketlerini yalnızca "Transfer Yetkilisi" rolü görür; destek ticketlerini moderasyon yetkili roller görür.
+// - AI / "ticketiniz uzun zamandır açık" gibi otomatik mesajlar TMT ticketlerinde çalışmaz.
+// - Yetkili paneli sade: Üstlen, Kapat, Transkript.
+
+const {
+  ChannelType,
+  PermissionFlagsBits,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+} = require('discord.js');
+const config = require('../../config');
+
+const TMT_TICKET_PARENT_ID = '1579259490061000805';
+const TRANSFER_ROLE_NAME = 'transfer yetkilisi';
+
+const norm = (s) => String(s || '').toLocaleLowerCase('tr').trim();
+
+function isTmtGuildId(guildId) {
+  return Boolean(guildId) && String(guildId) === String(config.TMT_GUILD_ID);
+}
+
+function isTmtTicket(ticket) {
+  return Boolean(ticket) && isTmtGuildId(ticket.guildId);
+}
+
+// Kategori 'transfer' veya (eski ayrıştırma yüzünden) 'tmt_transfer' olarak gelebilir
+function isTransferCategory(category) {
+  return norm(category).replace(/^tmt_/, '') === 'transfer';
+}
+
+function isTransferTicket(ticket) {
+  return isTransferCategory(ticket?.category);
+}
+
+/** Ticketlerin açılacağı kategori: verilen ID kategori ise o, metin kanalı ise onun kategorisi. */
+async function resolveTicketParent(guild) {
+  const ch = guild.channels.cache.get(TMT_TICKET_PARENT_ID) || await guild.channels.fetch(TMT_TICKET_PARENT_ID).catch(() => null);
+  if (!ch) return null;
+  if (ch.type === ChannelType.GuildCategory) return ch.id;
+  return ch.parentId || null;
+}
+
+function findTransferRole(guild) {
+  return guild.roles.cache.find((r) => norm(r.name) === TRANSFER_ROLE_NAME)
+    || guild.roles.cache.find((r) => norm(r.name).includes('transfer') && norm(r.name).includes('yetkili'))
+    || null;
+}
+
+/** Destek ticketlerini görecek moderasyon rolleri (bot/entegrasyon rolleri ve @everyone hariç). */
+function findModRoles(guild) {
+  const MOD = PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.KickMembers | PermissionFlagsBits.BanMembers | PermissionFlagsBits.ManageMessages;
+  return [...guild.roles.cache.values()].filter((r) =>
+    r.id !== guild.id && !r.managed && !r.permissions.has(PermissionFlagsBits.Administrator) && (r.permissions.bitfield & MOD) !== 0n
+  );
+}
+
+const STAFF_ALLOW = [
+  PermissionFlagsBits.ViewChannel,
+  PermissionFlagsBits.SendMessages,
+  PermissionFlagsBits.ReadMessageHistory,
+  PermissionFlagsBits.AttachFiles,
+  PermissionFlagsBits.EmbedLinks,
+];
+
+/** Ticket kanalı için yetkili izinleri: transfer → Transfer Yetkilisi, destek → moderasyon rolleri. */
+function buildStaffOverwrites(guild, category) {
+  const roles = isTransferCategory(category)
+    ? [findTransferRole(guild)].filter(Boolean)
+    : findModRoles(guild);
+  return roles.map((r) => ({ id: r.id, allow: STAFF_ALLOW }));
+}
+
+/** Sade TMT ticket paneli (Components V2). */
+function buildTmtTicketPanel(ticket, guild = null) {
+  const id = ticket?.ticketId || 'BILINMIYOR';
+  const transfer = isTransferTicket(ticket);
+  const created = Math.floor(new Date(ticket?.createdAt || Date.now()).getTime() / 1000);
+  const transferRole = transfer && guild ? findTransferRole(guild) : null;
+  const gap = () => new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true);
+
+  const lines = [
+    ...(transferRole ? [`<@&${transferRole.id}>`] : []),
+    `**Açan:** <@${ticket?.userId || '0'}>`,
+    `**Konu:** ${String(ticket?.subject || '-').slice(0, 200)}`,
+    `**Ticket:** \`${id}\` · <t:${created}:R>`,
+    `**Durum:** ${ticket?.claimedByName ? `🟢 ${ticket.claimedByName} ilgileniyor` : '🟡 Yetkili bekleniyor'}`,
+  ];
+
+  const container = new ContainerBuilder()
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      transfer ? '## 🔄 TMT Transfer Başvurusu' : '## 🎫 TMT Destek Talebi'
+    ))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')))
+    .addSeparatorComponents(gap())
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      String(ticket?.description || 'Açıklama yok.').slice(0, 3500)
+    ))
+    .addSeparatorComponents(gap())
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(ticket?.claimedByName ? `claimed_ticket_disabled_${id}` : `claim_ticket_${id}`)
+        .setLabel(ticket?.claimedByName ? `Üstlendi: ${ticket.claimedByName}`.slice(0, 80) : 'Üstlen')
+        .setEmoji('🙋')
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(Boolean(ticket?.claimedByName)),
+      new ButtonBuilder().setCustomId(`close_ticket_${id}`).setLabel('Kapat').setEmoji('🔒').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(`ticket_save_transcript_${id}`).setLabel('Transkript').setEmoji('📜').setStyle(ButtonStyle.Secondary)
+    ));
+
+  // Bildirim yalnızca talep sahibine ve (transferde) Transfer Yetkilisi rolüne gider
+  return {
+    components: [container],
+    flags: MessageFlags.IsComponentsV2,
+    allowedMentions: { roles: transferRole ? [transferRole.id] : [], users: [ticket?.userId].filter(Boolean) },
+  };
+}
+
+/**
+ * Yeni sunucudaki açık TMT ticketlerini TMT_TICKET_PARENT_ID kategorisine taşır.
+ * Zaten oradaysa dokunmaz. Eski TMT sunucusundaki kanallar sunucular arası taşınamaz.
+ */
+async function moveOpenTmtTicketsToParent(client) {
+  const guild = await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
+  if (!guild) return { moved: 0 };
+  const parentId = await resolveTicketParent(guild);
+  if (!parentId) {
+    console.warn(`[TMT Ticket] Ticket kategorisi bulunamadı (${TMT_TICKET_PARENT_ID}); taşıma atlandı.`);
+    return { moved: 0 };
+  }
+  await guild.channels.fetch().catch(() => {});
+  await guild.roles.fetch().catch(() => {});
+
+  let tickets = [];
+  try {
+    const Ticket = require('../../models/Ticket');
+    tickets = await Ticket.find({ status: 'open', guildId: String(guild.id) });
+  } catch (err) {
+    console.warn('[TMT Ticket] Açık ticketler okunamadı:', err.message);
+  }
+
+  const known = new Set(tickets.map((t) => t.channelId).filter(Boolean));
+  // Kayıtta olmasa da "ticket-" ile başlayan kanallar (ör. DESTEK TALEPLERİ altında kalanlar)
+  const strays = [...guild.channels.cache.values()].filter((c) =>
+    c && c.type === ChannelType.GuildText && /^ticket-/i.test(c.name) && !known.has(c.id)
+  );
+
+  let moved = 0;
+  const targets = [
+    ...tickets.map((t) => ({ channelId: t.channelId, ticket: t })),
+    ...strays.map((c) => ({ channelId: c.id, ticket: null })),
+  ];
+  for (const { channelId, ticket } of targets) {
+    const ch = guild.channels.cache.get(channelId);
+    if (!ch || ch.parentId === parentId) continue;
+    try {
+      await ch.setParent(parentId, { lockPermissions: false, reason: 'TMT ticketleri tek kategoride toplanıyor' });
+      if (ticket) {
+        for (const ow of buildStaffOverwrites(guild, ticket.category)) {
+          await ch.permissionOverwrites.edit(ow.id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AttachFiles: true, EmbedLinks: true }).catch(() => {});
+        }
+      }
+      moved++;
+    } catch (err) {
+      console.warn(`[TMT Ticket] Ticket taşınamadı (${ch.name}):`, err.message);
+    }
+  }
+  if (moved) console.log(`[TMT Ticket] ✅ ${moved} açık ticket ${parentId} kategorisine taşındı.`);
+  return { moved };
+}
+
+module.exports = {
+  TMT_TICKET_PARENT_ID,
+  isTmtGuildId,
+  isTmtTicket,
+  isTransferTicket,
+  resolveTicketParent,
+  findTransferRole,
+  buildStaffOverwrites,
+  buildTmtTicketPanel,
+  moveOpenTmtTicketsToParent,
+};

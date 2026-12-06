@@ -2701,8 +2701,16 @@ async function handleSupportModal(interaction) {
       }] : [])
     ];
 
+    // ── TMT: transfer → Transfer Yetkilisi, destek → moderasyon rolleri (EkoYıldız personeli eklenmez) ──
+    if (isTMT) {
+      try {
+        await targetGuild.roles.fetch().catch(() => {});
+        permissionOverwrites.push(...require("../services/tmtTicketConfig").buildStaffOverwrites(targetGuild, category));
+      } catch (_) { }
+    }
+
     // ── TÜM MODERAT/PERSONEL ROLLERINI EKLE (ticket görülebilsin) ──────────
-    try {
+    if (!isTMT) try {
       const { ROLES } = require("../services/staffSystem");
       const STAFF_ROLES = ROLES;
 
@@ -2749,8 +2757,9 @@ async function handleSupportModal(interaction) {
         permissionOverwrites: validOverwrites,
       });
     } else if (isTMT) {
-      // TMT: DESTEK TALEPLERİ kategorisine aç
-      let ticketCategory = targetGuild.channels.cache.find(
+      // TMT: tüm destek/transfer ticketleri belirlenen kategoriye (yoksa DESTEK TALEPLERİ)
+      const tmtParentId = await require("../services/tmtTicketConfig").resolveTicketParent(targetGuild);
+      let ticketCategory = tmtParentId ? { id: tmtParentId } : targetGuild.channels.cache.find(
         (c) => c.name.toLowerCase() === "destek talepleri" && c.type === ChannelType.GuildCategory
       );
       if (!ticketCategory) {
@@ -2821,7 +2830,9 @@ async function handleSupportModal(interaction) {
 
     const { sendTicketPanels, formatPanelError } = require("../services/ticketLifecycleService");
     try {
-      await sendTicketPanels(ticket, ticketChannel);
+      await sendTicketPanels(ticket, ticketChannel, isTMT
+        ? (t) => [require("../services/tmtTicketConfig").buildTmtTicketPanel(t, targetGuild)]
+        : undefined);
     } catch (panelError) {
       ticket.deliveryState = 'pending_retry';
       ticket.deliveryError = panelError.message;

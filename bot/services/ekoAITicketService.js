@@ -481,6 +481,8 @@ async function processOpenTickets(client) {
     for (const ticket of openTickets) {
       // Zaten bir yetkili üstlendiyse (claimedBy) EKOai araya girmez
       if (ticket.claimedBy) continue;
+      // TMT ticketleri sade: AI / "uzun zamandır açık" mesajları yok
+      if (require('./tmtTicketConfig').isTmtTicket(ticket)) continue;
 
       const ticketId = ticket.ticketId;
       const intervention = ticketInterventions.get(ticketId) || { ticketId, stage: 'none', attempts: 0 };
@@ -689,6 +691,7 @@ async function handleTicketChannelMessage(message, client) {
   const channelName = channel.name || '';
   if (!channelName.startsWith('ticket-') && !channelName.startsWith('eposta-')) return;
 
+  if (require('./tmtTicketConfig').isTmtGuildId(message.guild.id)) return;
   const ticket = await Ticket.findOne({ channelId: channel.id, status: 'open' });
   if (!ticket || ticket.claimedBy) return;
 
