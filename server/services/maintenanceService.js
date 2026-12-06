@@ -26,7 +26,7 @@ const v8 = require('v8');
 const express = require('express');
 const { monitorEventLoopDelay } = require('perf_hooks');
 const logger = require('../../utils/logger');
-const { getClientIp } = require('./ddosAndExploitGuardService');
+const { getClientIp, limiterKey, isLimitExempt } = require('./ddosAndExploitGuardService');
 const { isSiteAdmin } = require('../../utils/adminCheck');
 
 const DATA_DIR = path.join(__dirname, '../../data');
@@ -285,7 +285,7 @@ function maintenanceMiddleware(req, res, next) {
     // Yönetici/giriş uçları bakım limitinden muaf: ortak IP'den gelen bir saldırgan yöneticiyi
     // kilitleyemesin. Bunlar yine de yetki kontrolü, global ve giriş hız sınırının arkasında.
     const limited = !ADMIN_PREFIXES.some(p => req.path === p || req.path.startsWith(p));
-    if (limited && overMaintenanceLimit(getClientIp(req), isWrite)) {
+    if (limited && !isLimitExempt(req) && overMaintenanceLimit(limiterKey(req), isWrite)) {
       res.set('Retry-After', '60');
       return res.status(429).json({ error: 'Bakım sırasında istek sınırına ulaşıldı. Lütfen bir dakika bekleyin.' });
     }

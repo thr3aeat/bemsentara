@@ -199,6 +199,45 @@ function buildStaffIntroPayload(ticket, guildName) {
   return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
+function buildStaffIntroEmbed(ticket, guildName) {
+  const embed = new EmbedBuilder()
+    .setColor(isReklamTicket(ticket) ? 0xff9f0a : 0x0071e3)
+    .setTitle(`${isReklamTicket(ticket) ? '📢 Web Reklam Talebi' : ticket.category === 'transfer' ? '🔄 Web Transfer Başvurusu' : '🌐 Web Destek Talebi'} · #${ticket.ticketId}`)
+    .setDescription(
+      '🔒 **Bu kanalı kullanıcı görmez.** Buraya yazdığınız her mesaj kullanıcıya web sohbetinde iletilir; ' +
+      'kullanıcı sitede değilse DM ile bildirim alır.\n\n' +
+      `**Talep:**\n${String(ticket.description || '_(boş)_').slice(0, 3000)}`
+    )
+    .addFields(
+      { name: 'Kullanıcı', value: `<@${ticket.userId}> (\`${ticket.userId}\`)`, inline: true },
+      { name: 'Sunucu', value: String(guildName || '-'), inline: true },
+      { name: 'Kategori', value: String(ticket.category || '-'), inline: true },
+      { name: 'Konu', value: String(ticket.subject || '-').slice(0, 1000) }
+    )
+    .setTimestamp();
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setURL(ticketUrl(ticket.ticketId)).setLabel('Web Sohbetini Aç').setEmoji('🌐').setStyle(ButtonStyle.Link)
+  );
+  return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
+}
+
+// Components V2 bilgi kartı; gönderilemezse (eski API / izin / doğrulama hatası) düz embed'e düşer.
+async function sendStaffIntro(channel, ticket, guildName) {
+  try {
+    return await channel.send(buildStaffIntroPayload(ticket, guildName));
+  } catch (err) {
+    console.warn(`[webTicketBridge] #${ticket.ticketId} V2 bilgi kartı gönderilemedi (${err.code || ''} ${err.message}); embed deneniyor.`);
+  }
+  try {
+    return await channel.send(buildStaffIntroEmbed(ticket, guildName));
+  } catch (err) {
+    console.error(`[webTicketBridge] #${ticket.ticketId} bilgi mesajı hiç gönderilemedi:`, err.code || '', err.message);
+  }
+  try {
+    return await channel.send({ content: `🌐 Web talebi #${ticket.ticketId} — <@${ticket.userId}> — ${String(ticket.subject || '').slice(0, 150)}\n${ticketUrl(ticket.ticketId)}`, allowedMentions: { parse: [] } });
+  } catch (_) { return null; }
+}
+
 /**
  * Web bileti için yalnızca yetkililere görünen kanal açar ve ticket'a bağlar.
  * @returns {Promise<import('discord.js').TextChannel|null>}
@@ -242,9 +281,7 @@ async function provisionStaffChannel(client, ticket, guildKey) {
   ticket.guildKey = target.key;
   if (!MODES.includes(ticket.deliveryMode)) ticket.deliveryMode = 'web';
 
-  await channel.send(buildStaffIntroPayload(ticket, target.name)).catch((err) => {
-    console.warn('[webTicketBridge] Yetkili bilgi mesajı gönderilemedi:', err.message);
-  });
+  await sendStaffIntro(channel, ticket, target.name);
   return channel;
 }
 

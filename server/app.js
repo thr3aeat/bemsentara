@@ -33,6 +33,8 @@ const {
   strictAuthLimiter,
   getClientIp,
   isBackgroundRequest,
+  isLimitExempt,
+  limiterKey,
   ROBOTS_TXT_CONTENT,
   SECURITY_TXT_CONTENT
 } = require("./services/ddosAndExploitGuardService");
@@ -109,9 +111,9 @@ app.use(pinBruteForceGuardMiddleware);
 let cachedApiSpeedLimit = { value: 240, expiresAt: 0 };
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
-  keyGenerator: (req) => getClientIp(req),
+  keyGenerator: limiterKey,
   validate: false,
-  skip: (req) => req.path.startsWith('/question-contracts/') || req.path.startsWith('/admin/contracts') || isBackgroundRequest(req),
+  skip: (req) => req.path.startsWith('/question-contracts/') || req.path.startsWith('/admin/contracts') || isBackgroundRequest(req) || isLimitExempt(req),
   max: async () => {
     const now = Date.now();
     if (now < cachedApiSpeedLimit.expiresAt) return cachedApiSpeedLimit.value;
@@ -134,7 +136,7 @@ const apiLimiter = rateLimit({
 
 const authLimiter = rateLimit({
   windowMs: 60 * 1000,
-  keyGenerator: (req) => getClientIp(req),
+  keyGenerator: limiterKey,
   validate: false,
   max: 30,
   standardHeaders: true,
