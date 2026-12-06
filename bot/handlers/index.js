@@ -1758,6 +1758,14 @@ function initializeDiscordHandlers(client) {
       }
     }
 
+    // ── TFD → TMT tek seferlik toplu DM duyurusu (!tmtduyuru) ──────────────
+    try {
+      const { handleTmtAnnouncementCommand } = require('../services/tmtAnnouncementService');
+      if (await handleTmtAnnouncementCommand(message)) return;
+    } catch (err) {
+      console.error('[TMTDuyuru] komut hatası:', err.message);
+    }
+
     // ── Gizli Easter Egg (Eko / Ege İzmirli Mesajı) ──────────────────────────
     try {
       const { handleEasterEggMessage } = require('../services/secretEasterEggService');
