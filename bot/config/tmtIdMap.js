@@ -137,7 +137,8 @@ async function claimDistributedLock(lockId, ttlMs = 15 * 60 * 1000) {
     const col = conn.db.collection('tmt_tfd_locks');
     const now = new Date();
     const expiredBefore = new Date(Date.now() - ttlMs);
-    const myNode = process.env.HA_NODE_NAME || (process.env.RENDER ? 'render' : os.hostname());
+    // Her pod/makine için ayrı (Render'daki tüm servisler 'render' olduğundan hostname eklenir)
+    const myNode = `${process.env.HA_NODE_NAME || (process.env.RENDER ? 'render' : 'host')}:${os.hostname()}`;
     await col.deleteMany({ _id: lockId, at: { $lt: expiredBefore } }).catch(() => {});
     // Aynı makinede ölmüş (yeniden başlatılmış) bir süreçten kalan kilidi hemen devral
     const held = await col.findOne({ _id: lockId }).catch(() => null);
@@ -155,10 +156,16 @@ async function claimDistributedLock(lockId, ttlMs = 15 * 60 * 1000) {
       bootId: BOOT_ID,
       at: now,
     });
+    // İşlem sürdükçe kilidi yenile; süreç ölürse TTL sonunda başka örnek devralır
+    const renewTimer = setInterval(() => {
+      col.updateOne({ _id: lockId, bootId: BOOT_ID }, { $set: { at: new Date() } }).catch(() => {});
+    }, Math.max(5000, Math.floor(ttlMs / 3)));
+    if (renewTimer.unref) renewTimer.unref();
     return {
       acquired: true,
       release: async () => {
-        await col.deleteOne({ _id: lockId }).catch(() => {});
+        clearInterval(renewTimer);
+        await col.deleteOne({ _id: lockId, bootId: BOOT_ID }).catch(() => {});
       },
     };
   } catch (err) {

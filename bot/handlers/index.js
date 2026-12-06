@@ -3590,14 +3590,19 @@ function initializeDiscordHandlers(client) {
       const statusMsg = await message.reply(
         mapOnly
           ? "🔄 Yeni sunucudaki kanal ve roller isimden eşleniyor..."
-          : "🔄 Kanal/rol isimden eşleniyor, ardından kurallar, paneller, honeypot ve loglar yeni sunucuya kuruluyor..."
+          : "🔄 Klon kaldığı yerden devam ediyor: eksik rol/kanallar oluşturuluyor, tüm kanal izinleri eşitleniyor..."
       );
-      const res = await runTmtToTfdMigration(message.client, { postPanels: !mapOnly });
+      const res = await runTmtToTfdMigration(message.client, { mapOnly });
       if (res.busy) return statusMsg.edit("⏳ İşlem şu anda zaten devam ediyor.");
       if (!res.ok) return statusMsg.edit(`❌ Hata: \`${res.error || "Bilinmeyen hata"}\``);
       const m = res.mapStats;
       const list = (arr) => arr.slice(0, 20).map((x) => `\`${x}\``).join(", ") + (arr.length > 20 ? " …" : "");
-      let text = mapOnly ? "✅ **Eşleme tamamlandı.**" : "✅ **Sistemler yeni sunucuya kuruldu.**";
+      let text = mapOnly ? "✅ **Eşleme tamamlandı.**" : "✅ **Klon adımı tamamlandı.**";
+      const cs = res.cloneStats;
+      if (cs) {
+        text += `\n• Yeni: ${cs.categories} kategori, ${cs.channels} kanal, ${cs.rolesCreated} rol | İzni eşitlenen kanal: ${cs.permSynced}`;
+        if (cs.rolesRateLimited) text += "\n• ⏱️ Discord rol oluşturmayı kilitledi; kalan roller 30 dk'da bir otomatik denenecek";
+      }
       if (m) {
         text += `
 • Eşlenen kanal: **${m.channels}** | Eşlenen rol: **${m.roles}**`;

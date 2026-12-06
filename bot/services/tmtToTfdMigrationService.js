@@ -755,54 +755,261 @@ async function mapByName(source, target) {
 }
 
 /**
- * Bot açılışında: yalnızca isimden ID eşlemesi (zararsız, panel göndermez).
- * !tmttfdgecir komutunda (postPanels: true): eşleme + kurallar/paneller/honeypot/loglar kurulur.
+ * KALDIĞI YERDEN DEVAM EDEN, SİLMEYEN KLON.
+ * 1) Yeni sunucuda zaten olan kanal/rolleri isimden eşler.
+ * 2) Yalnızca eksik rolleri oluşturur (Discord kilitliyse atlar, kanallara geçer).
+ * 3) Eksik kategori ve kanalları açıklama/izin/ayarlarıyla oluşturur, sırayı eşitler.
+ * 4) Hiçbir kanal/rol SİLİNMEZ. Eksik kalmadıysa paneller bir kez kurulur.
  */
-async function runTmtToTfdMigration(client, { force = false, panelsOnly = false, postPanels = false } = {}) {
+async function resumeClone(source, target) {
+  const stats = { rolesCreated: 0, rolesFailed: 0, rolesRateLimited: false, categories: 0, channels: 0, failed: 0 };
+  setProgress('Mevcut kanal/rol isimden eşleniyor', 0, 0, true);
+  const mapped = await mapByName(source, target);
+  const roleMap = mapped.roleMap;
+  const channelMap = mapped.channelMap;
+  saveState({ roleMap, channelMap, mappedAt: new Date().toISOString() });
+
+  await withTimeout(target.members.fetch(), 30000, 'üye listesi').catch(() => {});
+
+  // ── @everyone izinleri (Discord rol kilidi varsa sonraki denemede yapılır) ──
+  if (!getState().everyoneSynced) {
+    try {
+      await withTimeout(target.roles.everyone.setPermissions(source.roles.everyone.permissions, 'TMT → TFD @everyone'), 15000, '@everyone');
+      saveState({ everyoneSynced: true });
+    } catch (err) {
+      console.warn('[TMT→TFD] @everyone izinleri şimdilik ayarlanamadı:', err.message);
+    }
+  }
+
+  // ── Eksik roller ──
+  const sRoles = [...source.roles.cache.values()]
+    .filter((r) => r.id !== source.id && !r.managed && !roleMap[r.id])
+    .sort((a, b) => a.position - b.position);
+  let fails = 0;
+  for (const r of sRoles) {
+    if (stats.rolesRateLimited) break;
+    try {
+      const nr = await withTimeout(target.roles.create({
+        name: r.name, color: r.color, hoist: r.hoist, mentionable: r.mentionable,
+        permissions: r.permissions, reason: 'TMT → TFD rol (devam)',
+      }), 15000, `rol oluştur (${r.name})`);
+      roleMap[r.id] = nr.id;
+      stats.rolesCreated++;
+      fails = 0;
+    } catch (err) {
+      stats.rolesFailed++;
+      if (++fails >= 3) {
+        stats.rolesRateLimited = true;
+        saveState({ lastError: `${new Date().toISOString()} Discord rol oluşturmayı kilitledi; ${sRoles.length - stats.rolesCreated} rol kaldı, kanallara geçildi. Kilit kalkınca !tmttfdgecir ile devam.` });
+      }
+    }
+    setProgress('Eksik roller oluşturuluyor', stats.rolesCreated + stats.rolesFailed, sRoles.length);
+  }
+  saveState({ roleMap });
+
+  // ── Eksik kategoriler ve kanallar ──
+  const targetFeatures = new Set(target.features || []);
+  const sanitize = (ows) => ows.filter((ow) => ow.type !== OverwriteType.Member || target.members.cache.has(ow.id));
+  const pos = (c) => c.rawPosition ?? c.position ?? 0;
+  const sAll = [...source.channels.cache.values()].filter((c) => c && !c.isThread?.());
+  const missingCats = sAll.filter((c) => c.type === ChannelType.GuildCategory && !channelMap[c.id]).sort((a, b) => pos(a) - pos(b));
+  const missingChs = sAll.filter((c) => c.type !== ChannelType.GuildCategory && !channelMap[c.id])
+    .sort((a, b) => (a.parent ? pos(a.parent) : -1) - (b.parent ? pos(b.parent) : -1) || pos(a) - pos(b));
+  const total = missingCats.length + missingChs.length;
+  let done = 0;
+  const maxBitrate = target.maximumBitrate || 96000;
+
+  for (const cat of missingCats) {
+    try {
+      const created = await target.channels.create({
+        name: cat.name, type: ChannelType.GuildCategory,
+        permissionOverwrites: sanitize(buildMappedOverwrites(cat, source.id, target.id, roleMap)),
+        reason: 'TMT → TFD kategori (devam)',
+      });
+      channelMap[cat.id] = created.id;
+      stats.categories++;
+    } catch (err) {
+      stats.failed++;
+      console.error(`[TMT→TFD] Kategori oluşturulamadı (${cat.name}):`, err.message);
+    }
+    setProgress('Eksik kategori/kanallar oluşturuluyor', ++done, total);
+  }
+  saveState({ channelMap });
+
+  for (const ch of missingChs) {
+    try {
+      const type = resolveTargetChannelType(ch.type, targetFeatures);
+      const opts = {
+        name: ch.name, type,
+        parent: ch.parentId ? channelMap[ch.parentId] || null : null,
+        permissionOverwrites: sanitize(buildMappedOverwrites(ch, source.id, target.id, roleMap)),
+        reason: 'TMT → TFD kanal (devam)',
+      };
+      if ([ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildMedia].includes(type)) {
+        if (ch.topic) opts.topic = ch.topic;
+        if (typeof ch.nsfw === 'boolean') opts.nsfw = ch.nsfw;
+        if (ch.rateLimitPerUser > 0) opts.rateLimitPerUser = ch.rateLimitPerUser;
+        if (ch.defaultAutoArchiveDuration) opts.defaultAutoArchiveDuration = ch.defaultAutoArchiveDuration;
+      }
+      if (type === ChannelType.GuildVoice || type === ChannelType.GuildStageVoice) {
+        if (typeof ch.bitrate === 'number') opts.bitrate = Math.min(Math.max(ch.bitrate, 8000), maxBitrate);
+        if (typeof ch.userLimit === 'number') opts.userLimit = ch.userLimit;
+        if (ch.rtcRegion) opts.rtcRegion = ch.rtcRegion;
+      }
+      const created = await target.channels.create(opts);
+      channelMap[ch.id] = created.id;
+      stats.channels++;
+    } catch (err) {
+      stats.failed++;
+      console.error(`[TMT→TFD] Kanal oluşturulamadı (${ch.name}):`, err.message);
+    }
+    setProgress('Eksik kategori/kanallar oluşturuluyor', ++done, total);
+    if (done % 10 === 0) saveState({ channelMap });
+  }
+  saveState({ channelMap });
+
+  // ── Rol sırası (tüm roller varsa) ──
+  if (!stats.rolesRateLimited && stats.rolesCreated > 0) {
+    try {
+      const me = await target.members.fetchMe();
+      const maxPos = Math.max(1, (me.roles.highest?.position || 1) - 1);
+      const ordered = [...source.roles.cache.values()]
+        .filter((r) => r.id !== source.id && !r.managed && roleMap[r.id])
+        .sort((a, b) => a.position - b.position);
+      const updates = ordered.map((r, i) => ({ role: roleMap[r.id], position: Math.min(i + 1, maxPos) }));
+      if (updates.length && maxPos >= 2) await withTimeout(target.roles.setPositions(updates), 20000, 'rol sırası');
+    } catch (err) {
+      console.warn('[TMT→TFD] Rol sırası şimdilik ayarlanamadı:', err.message);
+    }
+  }
+
+  // ── TÜM eşlenmiş kanalların izin ve ayarlarını eski TMT ile eşitle (önceden açılmışlar dahil) ──
+  const toSync = sAll.filter((c) => channelMap[c.id]);
+  let synced = 0;
+  stats.permSynced = 0;
+  stats.permFailed = 0;
+  await runPool(toSync, 4, async (c) => {
+    const tc = target.channels.cache.get(channelMap[c.id]) || await target.channels.fetch(channelMap[c.id]).catch(() => null);
+    if (tc) {
+      const edit = { permissionOverwrites: sanitize(buildMappedOverwrites(c, source.id, target.id, roleMap)), reason: 'TMT → TFD izin/ayar eşitleme' };
+      if (c.type !== ChannelType.GuildCategory) {
+        edit.parent = c.parentId ? channelMap[c.parentId] || null : null;
+        edit.lockPermissions = false;
+      }
+      if ('topic' in c && 'topic' in tc && c.topic !== tc.topic) edit.topic = c.topic || null;
+      if ('nsfw' in c && 'nsfw' in tc && typeof c.nsfw === 'boolean') edit.nsfw = c.nsfw;
+      if ('rateLimitPerUser' in c && 'rateLimitPerUser' in tc && typeof c.rateLimitPerUser === 'number') edit.rateLimitPerUser = c.rateLimitPerUser;
+      if ('userLimit' in c && 'userLimit' in tc && typeof c.userLimit === 'number') edit.userLimit = c.userLimit;
+      if ('bitrate' in c && 'bitrate' in tc && typeof c.bitrate === 'number') edit.bitrate = Math.min(Math.max(c.bitrate, 8000), maxBitrate);
+      try {
+        await withTimeout(tc.edit(edit), 30000, `kanal izinleri (${c.name})`);
+        stats.permSynced++;
+      } catch (err) {
+        stats.permFailed++;
+        console.warn(`[TMT→TFD] Kanal izinleri eşitlenemedi (${c.name}):`, err.message);
+      }
+    }
+    setProgress('Kanal izinleri/ayarları eşitleniyor', ++synced, toSync.length);
+  });
+
+  // ── Sıralamayı eski TMT ile eşitle ──
+  try {
+    setProgress('Kanal sırası eşitleniyor', 0, 0, true);
+    const updates = sAll.filter((c) => channelMap[c.id]).map((c) => ({
+      channel: channelMap[c.id],
+      position: pos(c),
+      ...(c.type !== ChannelType.GuildCategory ? { parent: c.parentId ? channelMap[c.parentId] || null : null } : {}),
+    }));
+    if (updates.length) await withTimeout(target.channels.setPositions(updates), 30000, 'kanal sırası');
+  } catch (err) {
+    console.warn('[TMT→TFD] Kanal sırası tam ayarlanamadı:', err.message);
+  }
+
+  const missingChannelsLeft = sAll.filter((c) => !channelMap[c.id]).length;
+  const missingRolesLeft = [...source.roles.cache.values()].filter((r) => r.id !== source.id && !r.managed && !roleMap[r.id]).length;
+  return { stats, roleMap, channelMap, missingChannelsLeft, missingRolesLeft };
+}
+
+let retryTimer = null;
+function scheduleRetry(client) {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    runTmtToTfdMigration(client).catch((err) => console.error('[TMT→TFD] Otomatik tekrar hatası:', err.message));
+  }, 30 * 60 * 1000);
+  if (retryTimer.unref) retryTimer.unref();
+}
+
+/**
+ * Açılışta ve !tmttfdgecir ile çalışır. Silmez; kaldığı yerden devam eder.
+ * postPanels: kurallar/paneller/honeypot/loglar kurulsun (kanallar tamamsa açılışta bir kez otomatik).
+ */
+async function runTmtToTfdMigration(client, { force = false, panelsOnly = false, postPanels = false, mapOnly = false } = {}) {
   loadFromStore();
   await loadFromMongo();
   if (force || panelsOnly) postPanels = true;
-
   if (migrationInProgress) return { busy: true };
+
+  const distLock = await claimDistributedLock('tmt_to_tfd_migration_run', 90 * 1000);
+  if (!distLock.acquired) return { busy: true };
+
   migrationInProgress = true;
   try {
+    await loadFromMongo();
     const source = await client.guilds.fetch(TMT_SOURCE_GUILD_ID).catch(() => null);
     const target = await client.guilds.fetch(TMT_TARGET_GUILD_ID).catch(() => null);
     if (!target) {
       saveState({ lastError: `${new Date().toISOString()} Yeni sunucu bulunamadı (bot sunucuda değil)` });
       return { ok: false, error: 'TARGET_GUILD_NOT_FOUND' };
     }
+    if (!source) {
+      saveState({ lastError: `${new Date().toISOString()} Eski TMT sunucusu bulunamadı (bot sunucuda değil)` });
+      return { ok: false, error: 'SOURCE_GUILD_NOT_FOUND' };
+    }
+    await Promise.all([source.roles.fetch(), target.roles.fetch(), source.channels.fetch(), target.channels.fetch()]);
 
     let mapStats = null;
-    if (source) {
-      setProgress('İsimden kanal/rol eşleniyor', 0, 0, true);
+    let cloneStats = null;
+    if (mapOnly || panelsOnly) {
       const res = await mapByName(source, target);
       saveState({ channelMap: res.channelMap, roleMap: res.roleMap, mappedAt: new Date().toISOString() });
-      mapStats = {
-        channels: Object.keys(res.channelMap).length,
-        roles: Object.keys(res.roleMap).length - 1,
-        missingChannels: res.missingChannels,
-        missingRoles: res.missingRoles,
-      };
-      console.log(`[TMT→TFD] 🔗 İsimden eşleme: ${mapStats.channels} kanal, ${mapStats.roles} rol (eksik: ${res.missingChannels.length} kanal, ${res.missingRoles.length} rol)`);
+      mapStats = { channels: Object.keys(res.channelMap).length, roles: Object.keys(res.roleMap).length - 1, missingChannels: res.missingChannels, missingRoles: res.missingRoles };
     } else {
-      console.warn('[TMT→TFD] Eski TMT sunucusu bulunamadı; mevcut eşleme kullanılıyor.');
+      const res = await resumeClone(source, target);
+      cloneStats = res.stats;
+      const fresh = await mapByName(source, target);
+      mapStats = { channels: Object.keys(res.channelMap).length, roles: Object.keys(res.roleMap).length - 1, missingChannels: fresh.missingChannels, missingRoles: fresh.missingRoles };
+      saveState({
+        serverCloned: res.missingChannelsLeft === 0,
+        ...(res.missingChannelsLeft === 0 ? { clonedAt: new Date().toISOString() } : {}),
+        lastSummary: { cloneStats, missingChannelsLeft: res.missingChannelsLeft, missingRolesLeft: res.missingRolesLeft },
+      });
+      // Kanallar tamamlandıysa sistemler bir kez otomatik kurulsun
+      if (res.missingChannelsLeft === 0 && !getState().panelsPosted) postPanels = true;
     }
 
     let panelResults = null;
-    if (postPanels) {
+    if (postPanels && !mapOnly) {
       setProgress('Sistemler/paneller kuruluyor', 0, 0, true);
       panelResults = await postOneTimeTmtPanels(client);
       saveState({ panelsPosted: true, panelsPostedAt: new Date().toISOString() });
     }
-    setProgress(postPanels ? 'Sistemler kuruldu' : 'Eşleme yapıldı', 1, 1, true);
-    return { ok: true, mapStats, panelResults, state: getState() };
+    const rolesLeft = getState().lastSummary?.missingRolesLeft || 0;
+    const everyoneOk = Boolean(getState().everyoneSynced);
+    if (!mapOnly && !panelsOnly && (rolesLeft > 0 || !everyoneOk)) {
+      setProgress(`Kanallar tamam; ${rolesLeft} rol Discord kilidi yüzünden bekliyor, 30 dk'da bir otomatik tekrar denenecek`, 0, 0, true);
+      scheduleRetry(client);
+    } else {
+      setProgress('Tamamlandı', 1, 1, true);
+    }
+    return { ok: true, mapStats, cloneStats, panelResults, state: getState() };
   } catch (err) {
     console.error('[TMT→TFD] ❌ Hata:', err);
     saveState({ lastError: `${new Date().toISOString()} ${err.message}` });
     return { ok: false, error: err.message };
   } finally {
     migrationInProgress = false;
+    await distLock.release().catch(() => {});
   }
 }
 
@@ -825,7 +1032,7 @@ async function getMigrationReport(client) {
     `• ${yn(st.serverCloned)} Sunucu/rol/kanal klonu (${st.clonedAt || '-'})`,
     `• ${yn(st.assetsCloned)} Emoji/sticker + davet linki (${st.assetsClonedAt || '-'})`,
     `• ${yn(st.panelsPosted)} Paneller/kurallar/honeypot (${st.panelsPostedAt || '-'})`,
-    `• Sunucu ELLE kopyalanıyor; bot kanal/rol silmez/oluşturmaz. Son isim eşlemesi: ${st.mappedAt || '-'}`,
+    `• Klon kaldığı yerden devam eder, hiçbir şey silinmez. Son eşleme: ${st.mappedAt || '-'}`,
     `• Eşlenen rol: \`${Object.keys(st.roleMap || {}).length}\` | Eşlenen kanal: \`${Object.keys(st.channelMap || {}).length}\``,
   ];
 
