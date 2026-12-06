@@ -232,6 +232,12 @@ function initializeDiscordHandlers(client) {
       require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
       ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
     }
+    // TMT doğrulama yardım mesajı: her açılışta kontrol (varsa düzenler, yoksa bir kez gönderir)
+    setTimeout(() => {
+      require("../services/tmtVerifyHelpMessage").ensureTMTVerifyHelpMessage(client)
+        .catch(err => console.error("[TMT VerifyHelp] ensure:", err.message));
+    }, 20000);
+
     // 2027 Zaman Kapsülü bilgilendirme mesajı (yalnızca yoksa gönderir) + arşiv tamamlama
     require("../services/timeCapsuleService").initTimeCapsule(client).catch(err => console.error("[TimeCapsule]", err.message));
 

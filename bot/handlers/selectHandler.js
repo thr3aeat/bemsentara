@@ -60,7 +60,8 @@ async function handleSelectInteraction(interaction) {
   // ── Destek Kategorisi Seçim Menüleri (EkoYıldız, TMT, Genel Destek) ──
   if (customId === "support_category" || customId === "tmt_support_category" || customId === "ekoyildiz_support_category") {
     // Önce web / manuel Discord tercihi sorulur; "Discord'da Aç" butonu bu akışa geri döner
-    if (!interaction.__supportManual) {
+    // TMT tamamen ayrı Discord: site seçeneği yok, doğrudan Discord ticket kanalı açılır
+    if (!interaction.__supportManual && customId !== "tmt_support_category") {
       const { buildChoiceReply } = require("../services/supportWebEntry");
       const value = interaction.values[0];
       const label = interaction.component?.options?.find(o => o.value === value)?.label;

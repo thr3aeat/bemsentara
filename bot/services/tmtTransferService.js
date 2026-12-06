@@ -37,9 +37,8 @@ function buildTransferPanel() {
   const container = new ContainerBuilder()
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🔄 Ordu Transfer Başvurusu'))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      '> Başka bir ordudan TMT\'ye geçmek istiyorsan buradan başvurabilirsin. **Sitede başvurmanı öneriyoruz:** ' +
-      'başvurun sana özel bir sohbette değerlendirilir, transfer ekibi yazdığında DM ile haber alırsın. ' +
-      'İstersen klasik Discord kanalında da başvurabilirsin.'
+      '> Başka bir ordudan TMT\'ye geçmek istiyorsan aşağıdaki butondan başvurabilirsin. ' +
+      'Formu doldurunca sana özel bir **ticket kanalı** açılır ve transfer ekibi başvurunu orada değerlendirir.'
     ))
     .addSeparatorComponents(gap())
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
@@ -52,8 +51,7 @@ function buildTransferPanel() {
     ))
     .addSeparatorComponents(gap())
     .addActionRowComponents(new ActionRowBuilder().addComponents(
-      require('./supportWebEntry').webEntryButton('tmt', 'transfer', "Sitede Başvur (Önerilen)"),
-      new ButtonBuilder().setCustomId(OPEN_BUTTON_ID).setLabel("Discord'da Başvur").setEmoji('🔄').setStyle(ButtonStyle.Secondary)
+      new ButtonBuilder().setCustomId(OPEN_BUTTON_ID).setLabel('Transfer Başvurusu Yap').setEmoji('🔄').setStyle(ButtonStyle.Primary)
     ));
   return { components: [container], flags: MessageFlags.IsComponentsV2 };
 }
