@@ -103,6 +103,11 @@ async function handleButtonInteraction(interaction) {
     return require("../services/tmtHoneypotService").handleHoneypotButton(interaction);
   }
 
+  // Destek paneli: web yerine Discord'da manuel talep aç
+  if (customId.startsWith("support_manual:")) {
+    return require("../services/supportWebEntry").handleManualButton(interaction);
+  }
+
   // TMT ordu transfer başvurusu
   if (customId === "tmt_transfer_open") {
     return require("../services/tmtTransferService").showTransferModal(interaction);

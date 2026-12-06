@@ -54,8 +54,9 @@ function buildSupportPanel(key) {
   const container = new ContainerBuilder()
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`## İletişim ve Destek · ${panel.name}`))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      '> Sorunların ve soruların için aşağıdan bir bölüm seç. Formu doldurduktan sonra yalnızca senin ve ' +
-      'yetkili ekibin görebileceği özel bir kanal açılır.'
+      '> Sorunların ve soruların için aşağıdan bir bölüm seç. Talebini **sitede** açmanı öneriyoruz: Discord ile bir kez ' +
+      'giriş yaparsın, konuşma sitede sana özel sohbet olarak görünür, yetkili yazınca sitede değilsen DM ile haber gelir. ' +
+      'İstersen talebini sonradan DM Ticket\'a ya da Discord kanalına dönüştürebilirsin. Klasik Discord ticket\'ı da açılabilir.'
     ))
     .addSeparatorComponents(gap())
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
@@ -74,6 +75,7 @@ function buildSupportPanel(key) {
         .addOptions(panel.options)
     ))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
+      require('./supportWebEntry').webEntryButton(key, null),
       new ButtonBuilder().setCustomId(`${ACCOUNT_STATUS_ID}:${key}`).setLabel('Hesap Durumum').setEmoji('👤').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setURL(`${BASE_URL}/tickets`).setLabel('Taleplerim & Dosyalar').setEmoji('📂').setStyle(ButtonStyle.Link),
       new ButtonBuilder().setURL(`${BASE_URL}/yardim`).setLabel('Yardım Merkezi').setEmoji('❓').setStyle(ButtonStyle.Link)

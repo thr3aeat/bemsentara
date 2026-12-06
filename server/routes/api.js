@@ -369,7 +369,9 @@ router.get("/api/tickets", async (req, res) => {
 router.post("/api/tickets", async (req, res) => {
   if (!requireLogin(req, res)) return;
 
-  const { category, subject, description, message, priority } = req.body;
+  const { category, subject, description, message, priority, guild } = req.body;
+  const bridge = require("../../bot/services/webTicketBridge");
+  const guildKey = bridge.resolveGuildKey(guild);
   const s = (subject || `Web destek talebi · ${category || 'Genel'}`).trim();
   const d = (description || message || "").trim();
   const c = (category || "").trim();
@@ -379,19 +381,22 @@ router.post("/api/tickets", async (req, res) => {
   if (!d) return res.status(400).json({ error: "Açıklama boş olamaz." });
   if (s.length > 100) return res.status(400).json({ error: "Konu en fazla 100 karakter olabilir." });
   if (d.length > 2000) return res.status(400).json({ error: "Açıklama en fazla 2000 karakter olabilir." });
+  if (c === "transfer" && guildKey !== "tmt") return res.status(400).json({ error: "Transfer başvurusu yalnızca TMT için açılabilir." });
 
   const validPriorities = ["low", "normal", "medium", "high"];
   // Kategori bazlı otomatik öncelik — gönderilmemişse kategoriye göre belirle
-  const autoPriority = { ban: 'high', report: 'high', billing: 'high', reklam: 'medium', technical: 'medium', account: 'medium', genel: 'low', other: 'low' };
+  const autoPriority = { ban: 'high', report: 'high', billing: 'high', reklam: 'medium', technical: 'medium', account: 'medium', transfer: 'medium', discord: 'medium', game: 'medium', genel: 'low', other: 'low' };
   const prio = validPriorities.includes(priority) ? priority : (autoPriority[c] || 'medium');
 
   try {
+    // Aynı kullanıcı aynı konuyla son 2 dakikada bilet açtıysa (yeniden deneme / çift tıklama) onu döndür
+    const recent = (await Ticket.find({ userId: req.user.discordId, status: "open" })) || [];
+    const dup = recent.find(t => t.subject === s && Date.now() - new Date(t.createdAt).getTime() < 120000);
+    if (dup) {
+      return res.json({ success: true, ticket: { ticketId: dup.ticketId, _id: dup._id }, ...buildTicketDeliveryResult(dup), duplicate: true });
+    }
+
     const { generateTicketId } = require("../../utils/ticketId");
-    const {
-      TARGET_GUILD_ID, TARGET_CHANNEL_ID,
-      GUILD2_ID, GUILD2_TICKET_CATEGORY_ID,
-    } = require("../../config");
-    const { ChannelType, PermissionFlagsBits } = require("discord.js");
     const { getDiscordClient } = require("../../bot/discordClient");
     const { sendTicketPanels, formatPanelError } = require("../../bot/services/ticketLifecycleService");
     const { buildInitialTicketGreeting } = require("../services/ticketStaffAIService");
@@ -406,6 +411,8 @@ router.post("/api/tickets", async (req, res) => {
       description: d,
       priority: prio,
       source: "web",
+      guildKey,
+      deliveryMode: "web",
       staffJoined: false,
       messages: [
         { id: `u-${Date.now()}`, sender: "user", senderName: req.user.discordUsername, content: d, createdAt: new Date() },
@@ -415,88 +422,19 @@ router.post("/api/tickets", async (req, res) => {
     });
     await ticket.save();
 
-    // ── Discord kanalı aç (en fazla 2.5s bekle, arka planda tamamla) ─────────
-    let channelId = null;
-    let guildId = null;
-    let discordChannelMention = null;
-
+    // ── Yalnızca yetkililerin gördüğü Discord kanalı (en fazla 1.5s bekle, arka planda tamamla) ──
     const provisionDiscordChannel = (async () => {
-      let discordTicketChannel = null;
       const client = getDiscordClient();
-      if (client?.isReady()) {
-        // Web ticketlar sadece GUILD2 (EkoYıldız) sunucusunda açılır
-        const targets = [
-          { id: GUILD2_ID, categoryId: GUILD2_TICKET_CATEGORY_ID },
-        ];
+      const channel = await bridge.provisionStaffChannel(client, ticket, guildKey);
 
-        for (const target of targets) {
-          try {
-            const guild = await client.guilds.fetch(target.id).catch(() => null);
-            if (!guild) continue;
-
-            const permissionOverwrites = [
-              { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
-              {
-                id: req.user.discordId,
-                allow: [
-                  PermissionFlagsBits.ViewChannel,
-                  PermissionFlagsBits.SendMessages,
-                  PermissionFlagsBits.ReadMessageHistory,
-                  PermissionFlagsBits.AttachFiles,
-                  PermissionFlagsBits.EmbedLinks,
-                ],
-              },
-            ];
-
-            let parentId = null;
-            if (target.categoryId) {
-              const ch = await guild.channels.fetch(target.categoryId).catch(() => null);
-              if (ch?.type === ChannelType.GuildCategory) parentId = ch.id;
-              else if (ch?.type === ChannelType.GuildText) parentId = ch.parentId;
-            }
-            if (!parentId) {
-              let cat = guild.channels.cache.find(
-                ch => ch.name.toLowerCase() === "destek talepleri" && ch.type === ChannelType.GuildCategory
-              );
-              if (!cat) {
-                cat = await guild.channels.create({ name: "DESTEK TALEPLERİ", type: ChannelType.GuildCategory });
-              }
-              parentId = cat.id;
-            }
-
-            const ticketChannel = await guild.channels.create({
-              name: `ticket-${ticketId.toLowerCase()}`,
-              type: ChannelType.GuildText,
-              parent: parentId,
-              permissionOverwrites,
-            });
-
-            if (!channelId) {
-              channelId = ticketChannel.id;
-              guildId = guild.id;
-              discordChannelMention = `<#${ticketChannel.id}>`;
-              discordTicketChannel = ticketChannel;
-            }
-          } catch (chErr) {
-            console.warn(`[webTicket] ${target.id} kanalı açılamadı:`, chErr.message);
-          }
-        }
-      }
-
-      ticket.channelId = channelId;
-      ticket.guildId = guildId;
-      await ticket.save();
-      saveStoreNow();
-
-      if (discordTicketChannel) {
+      if (channel) {
+        ticket.deliveryState = "delivered";
+        await ticket.save();
+        saveStoreNow();
         try {
-          await sendTicketPanels(ticket, discordTicketChannel);
-          await discordTicketChannel.send(`💬 **EkoYıldız Yetkili:** ${initialGreeting}`).catch(() => {});
+          await sendTicketPanels(ticket, channel);
+          await channel.send(`💬 **EkoYıldız Yetkili (otomatik karşılama):** ${initialGreeting}`).catch(() => {});
         } catch (panelError) {
-          ticket.deliveryState = "pending_retry";
-          ticket.deliveryError = panelError.message;
-          ticket.deliveryErrorAt = new Date();
-          await ticket.save();
           console.error(formatPanelError(ticket, panelError));
         }
       } else {
@@ -504,17 +442,15 @@ router.post("/api/tickets", async (req, res) => {
         ticket.deliveryError = "Discord ticket channel could not be created.";
         ticket.deliveryErrorAt = new Date();
         await ticket.save();
+        saveStoreNow();
       }
 
       try {
         const { logTicketCreated } = require("../../bot/services/ticketLog");
-        logTicketCreated(ticket, { source: "Web Panel", ticketChannelId: channelId, guildId });
+        logTicketCreated(ticket, { source: "Web Panel", ticketChannelId: ticket.channelId, guildId: ticket.guildId });
       } catch (_) { }
 
-      try {
-        const member = await client?.users.fetch(req.user.discordId).catch(() => null);
-        await member?.send(`📬 **Biletin alındı!**\n\n**#${ticketId}** numaralı destek talebin ekibe iletildi. Bir yetkili cevap verdiğinde seninle iletişime geçilecek.\n\nKonu: **${s}**`);
-      } catch (_) { }
+      try { await bridge.sendCreatedNotice(client, ticket); } catch (_) { }
     })().catch((bgErr) => {
       console.error("[webTicket] Background Discord provisioning error:", bgErr);
     });
@@ -530,7 +466,7 @@ router.post("/api/tickets", async (req, res) => {
       success: true,
       ticket: { ticketId: ticket.ticketId, _id: ticket._id },
       ...delivery,
-      discordChannel: channelId ? `Discord kanalı oluşturuldu: ${discordChannelMention}` : null,
+      discordChannel: ticket.channelId ? "Yetkili kanalı açıldı" : null,
     });
   } catch (err) {
     console.error("Web ticket create error:", err);
@@ -547,11 +483,15 @@ router.get("/api/tickets/:ticketId/messages", async (req, res) => {
     if (ticket.userId !== req.user.discordId && !req.user.isStaff && !isSiteAdmin(req.user)) {
       return res.status(403).json({ error: "Yetkiniz yok." });
     }
+    const bridge = require("../../bot/services/webTicketBridge");
+    // Sohbet sekmesi görünürken yapılan yoklamalar "kullanıcı sitede" sayılır; o sırada DM bildirimi gitmez
+    if (ticket.userId === req.user.discordId && req.query.visible === "1") bridge.markTicketViewed(ticket.ticketId);
     res.json({
       success: true,
       ticketId: ticket.ticketId,
       status: ticket.status,
       staffJoined: !!ticket.staffJoined,
+      deliveryMode: bridge.getMode(ticket) || "server",
       messages: Array.isArray(ticket.messages) ? ticket.messages : []
     });
   } catch (err) {
@@ -620,7 +560,36 @@ router.post("/api/tickets/:ticketId/messages", async (req, res) => {
     }
 
     await ticket.save();
+
+    // Sitedeki yetkili yanıtı: kullanıcı sitede değilse DM bildirimi / DM modundaysa doğrudan DM
+    if (isStaffReply) {
+      try {
+        require("../../bot/services/webTicketBridge")
+          .onStaffWebMessage(ticket, { senderName: msgObj.senderName, content }, client)
+          .catch(() => {});
+      } catch (_) { }
+    } else {
+      require("../../bot/services/webTicketBridge").markTicketViewed(ticket.ticketId);
+    }
+
     res.json({ success: true, messages: ticket.messages, staffJoined: !!ticket.staffJoined });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Sohbet modunu değiştir: web | dm | server ────────────────────────────────
+router.post("/api/tickets/:ticketId/mode", async (req, res) => {
+  if (!requireLogin(req, res)) return;
+  try {
+    const ticket = await Ticket.findOne({ ticketId: req.params.ticketId });
+    if (!ticket) return res.status(404).json({ error: "Ticket bulunamadı." });
+    if (ticket.userId !== req.user.discordId) return res.status(403).json({ error: "Bu talep size ait değil." });
+    const { getDiscordClient } = require("../../bot/discordClient");
+    const bridge = require("../../bot/services/webTicketBridge");
+    const result = await bridge.setDeliveryMode(getDiscordClient(), ticket, String(req.body?.mode || ""), { actorName: "Web" });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json({ success: true, deliveryMode: bridge.getMode(ticket), message: result.message, channelUrl: result.channelUrl || null });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -702,9 +671,12 @@ router.post("/api/tickets/:ticketId/reopen", async (req, res) => {
           const guild = await client.guilds.fetch(guildId);
           const channel = await guild.channels.fetch(ticket.channelId).catch(() => null);
           if (channel) {
-            await channel.permissionOverwrites.edit(ticket.userId, {
-              ViewChannel: true, SendMessages: true, ReadMessageHistory: true,
-            });
+            // Web / DM modundaki taleplerde kanal yalnızca yetkililere açık kalır
+            if (!["web", "dm"].includes(require("../../bot/services/webTicketBridge").getMode(ticket))) {
+              await channel.permissionOverwrites.edit(ticket.userId, {
+                ViewChannel: true, SendMessages: true, ReadMessageHistory: true,
+              });
+            }
             const closeBtn = buildCloseButton(ticket.ticketId);
             await channel.send({
               content: `<@${ticket.userId}> ticket'ın yeniden açıldı! 🌐 Web üzerinden açıldı.`,
@@ -713,6 +685,18 @@ router.post("/api/tickets/:ticketId/reopen", async (req, res) => {
             channelRestored = true;
           }
         } catch (_) { }
+      }
+
+      // Web / DM modundaki talep: yalnızca yetkililere görünen kanalı ilgili sunucuda yeniden aç
+      const reopenBridge = require("../../bot/services/webTicketBridge");
+      if (!channelRestored && ["web", "dm"].includes(reopenBridge.getMode(ticket))) {
+        ticket.channelId = null;
+        const ch = await reopenBridge.provisionStaffChannel(client, ticket, ticket.guildKey).catch(() => null);
+        if (ch) {
+          ticket.channelDeleted = false;
+          ticket.channelDeletedAt = null;
+          channelRestored = true;
+        }
       }
 
       // Kanal silinmişse sadece GUILD2'de yeniden oluştur

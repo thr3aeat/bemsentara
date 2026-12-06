@@ -8,9 +8,76 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
+const MODE_INFO = {
+  web: { label: '🌐 Web Sohbeti', desc: 'Konuşma burada. Yetkili yazdığında sitede değilsen Discord DM ile haber veririz.' },
+  dm: { label: '💬 DM Ticket', desc: 'Mesajlar Discord DM üzerinden akıyor; burada da görebilir ve yazabilirsin.' },
+  server: { label: '🖥️ Sunucu Ticket', desc: 'Discord sunucusundaki ticket kanalını görebiliyorsun.' }
+};
+
+const QUICK_CHIPS = {
+  reklam: ['İtemSatış linkini ne zaman alabilirim?', 'Robux (2x) ile ödeme nasıl işliyor?', 'Paket kapsamı ve yayın tarihi hakkında bilgi alabilir miyim?', 'Faturalı / kurumsal ödeme mümkün mü?'],
+  transfer: ['Başvurum ne zaman değerlendirilir?', 'Hangi kanıtları göndermeliyim?', 'Denk rütbe nasıl belirleniyor?'],
+  default: ['Talebimin durumu nedir?', 'Ek bilgi / kanıt göndermek istiyorum.', 'Bir yetkiliyle görüşmek istiyorum.']
+};
+
+function parseReklamDetails(description) {
+  const text = String(description || '');
+  const pick = (label) => {
+    const m = text.match(new RegExp(label + '\\s*:\\s*([^\\n]+)'));
+    return m ? m[1].trim() : '';
+  };
+  return {
+    pkg: pick('Seçilen Paket'),
+    pay: pick('Ödeme Yöntemi Tercihi'),
+    community: pick('Topluluk / Proje'),
+    link: pick('Tanıtım Bağlantısı'),
+    budget: pick('Bütçe Tercihi')
+  };
+}
+
+function renderReklamPanel(ticket) {
+  const d = parseReklamDetails(ticket.description);
+  const staff = !!ticket.staffJoined;
+  const closed = ticket.status === 'closed';
+  const steps = [
+    { t: 'Talep alındı', done: true },
+    { t: 'Teklif & kapsam onayı', done: staff || closed, active: !staff && !closed },
+    { t: 'Ödeme', done: closed, active: staff && !closed },
+    { t: 'Yayın & rapor', done: closed }
+  ];
+  const row = (k, v) => v ? `<div class="rk-row"><span>${k}</span><strong>${esc(v)}</strong></div>` : '';
+  return `
+    <section class="reklam-panel">
+      <div class="rk-head">
+        <div>
+          <div class="rk-title">📢 Reklam & Sponsorluk Masası</div>
+          <div class="rk-sub">Talebin sponsorluk ekibine özel olarak iletildi. Paketini, ödeme tercihini ve süreci buradan takip edebilirsin.</div>
+        </div>
+        <a class="btn-pill" href="/reklam/ekoyildiz-ortaklik" target="_blank" rel="noopener">Paketler & Fiyatlar ↗</a>
+      </div>
+      <div class="rk-grid">
+        <div class="rk-details">
+          ${row('Paket', d.pkg) || '<div class="rk-row"><span>Paket</span><strong>Sohbette belirlenecek</strong></div>'}
+          ${row('Ödeme tercihi', d.pay)}
+          ${row('Topluluk / Proje', d.community)}
+          ${row('Bağlantı', d.link)}
+          ${row('Bütçe', d.budget)}
+        </div>
+        <ol class="rk-steps">
+          ${steps.map(st => `<li class="${st.done ? 'done' : ''} ${st.active ? 'active' : ''}"><span class="rk-dot"></span>${st.t}</li>`).join('')}
+        </ol>
+      </div>
+    </section>`;
+}
+
 function renderTicketChatPage(user, ticket) {
   const isClosed = ticket.status === 'closed';
   const staffJoined = !!ticket.staffJoined;
+  const isOwner = !!user && user.discordId === ticket.userId;
+  const isReklam = /reklam/i.test(String(ticket.category || ''));
+  let mode = ticket.deliveryMode;
+  if (!MODE_INFO[mode]) mode = ticket.source === 'web' && !ticket.guildKey ? 'server' : (ticket.source === 'web' ? 'web' : 'server');
+  const chips = QUICK_CHIPS[isReklam ? 'reklam' : ticket.category] || QUICK_CHIPS.default;
 
   return `<!doctype html>
 <html lang="tr">
@@ -242,6 +309,45 @@ function renderTicketChatPage(user, ticket) {
       cursor: pointer;
     }
     .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .msg-row.system { align-self: center; max-width: 90%; align-items: center; }
+    .msg-row.system .msg-bubble {
+      background: transparent; border: 1px dashed rgba(255,255,255,0.16); color: var(--sub);
+      font-size: 0.8rem; padding: 6px 14px; border-radius: 980px;
+    }
+
+    .mode-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
+      padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .mode-card .mode-label { font-weight: 700; font-size: 0.92rem; }
+    .mode-card .mode-desc { font-size: 0.8rem; color: var(--sub); margin-top: 2px; }
+    .mode-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .mode-actions .btn-pill { font-size: 0.8rem; padding: 7px 13px; }
+    .mode-actions .btn-pill.warn { color: var(--sub); }
+    .mode-actions [hidden] { display: none !important; }
+    .mode-msg { font-size: 0.8rem; color: var(--green); width: 100%; display: none; }
+    .mode-msg.err { color: #ff6961; }
+
+    .reklam-panel {
+      background: linear-gradient(135deg, rgba(255,159,10,0.10), rgba(0,113,227,0.06)), var(--surface);
+      border: 1px solid rgba(255,159,10,0.28); border-radius: 24px; padding: 18px 22px;
+    }
+    .rk-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 14px; }
+    .rk-title { font-weight: 800; font-size: 1.02rem; }
+    .rk-sub { color: var(--sub); font-size: 0.82rem; margin-top: 3px; max-width: 560px; }
+    .rk-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; }
+    @media (max-width: 680px) { .rk-grid { grid-template-columns: 1fr; } }
+    .rk-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 0.85rem; }
+    .rk-row span { color: var(--muted); }
+    .rk-row strong { text-align: right; word-break: break-word; }
+    .rk-steps { list-style: none; display: flex; flex-direction: column; gap: 9px; font-size: 0.85rem; color: var(--muted); }
+    .rk-steps li { display: flex; align-items: center; gap: 9px; }
+    .rk-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.25); flex: none; }
+    .rk-steps li.done { color: var(--text); }
+    .rk-steps li.done .rk-dot { background: var(--green); border-color: var(--green); }
+    .rk-steps li.active { color: var(--orange); font-weight: 600; }
+    .rk-steps li.active .rk-dot { border-color: var(--orange); box-shadow: 0 0 0 4px rgba(255,159,10,0.18); }
   </style>
 </head>
 <body>
@@ -259,7 +365,7 @@ function renderTicketChatPage(user, ticket) {
         <div style="font-size:1.12rem;font-weight:700;margin-bottom:4px;">${esc(ticket.subject || 'Destek Talebi')}</div>
         <div style="font-size:0.84rem;color:var(--sub);">
           Kategori: <strong>${esc(ticket.category || 'Genel')}</strong>
-          ${ticket.channelId ? ' • <span style="color:var(--green);">Discord Kanalı Açık</span>' : ' • <span>Web & Discord Senkron</span>'}
+          • <span style="color:var(--green);" id="modeInline">${MODE_INFO[mode].label}</span>
         </div>
       </div>
       <div class="status-pill ${staffJoined ? 'joined' : ''}" id="staffStatusPill">
@@ -268,6 +374,22 @@ function renderTicketChatPage(user, ticket) {
       </div>
     </section>
 
+    ${isReklam ? renderReklamPanel(ticket) : ''}
+
+    ${isOwner && !isClosed ? `
+    <section class="mode-card">
+      <div>
+        <div class="mode-label" id="modeLabel">${MODE_INFO[mode].label}</div>
+        <div class="mode-desc" id="modeDesc">${MODE_INFO[mode].desc}</div>
+      </div>
+      <div class="mode-actions">
+        <button type="button" class="btn-pill" data-mode="web" onclick="switchMode('web')" ${mode === 'web' ? 'hidden' : ''}>🌐 Web'e Dön</button>
+        <button type="button" class="btn-pill" data-mode="dm" onclick="switchMode('dm')" ${mode === 'dm' ? 'hidden' : ''}>💬 DM Ticket'a Dönüştür</button>
+        <button type="button" class="btn-pill warn" data-mode="server" onclick="switchMode('server')" ${mode === 'server' ? 'hidden' : ''}>🖥️ Sunucu Ticket (önerilmez)</button>
+      </div>
+      <div class="mode-msg" id="modeMsg"></div>
+    </section>` : ''}
+
     <section class="chat-box">
       <div class="chat-messages" id="chatMessages">
         <div style="text-align:center;color:var(--muted);padding:32px 0;">Mesajlar yükleniyor...</div>
@@ -275,12 +397,10 @@ function renderTicketChatPage(user, ticket) {
 
       ${isClosed ? `<div style="padding:16px;text-align:center;color:var(--muted);border-top:1px solid var(--border);">Bu bilet kapatılmıştır.</div>` : `
       <div class="quick-chips">
-        <button type="button" class="chip-btn" onclick="sendQuick('İtemSatış linkini ne zaman alabilirim?')">İtemSatış linki ne zaman gelir?</button>
-        <button type="button" class="chip-btn" onclick="sendQuick('Robux (2x) ile ödeme nasıl işliyor?')">Robux (2x) ile ödeyebilir miyim?</button>
-        <button type="button" class="chip-btn" onclick="sendQuick('Paket kapsamı ve yayın tarihi hakkında bilgi alabilir miyim?')">Paket detaylarını konuşalım</button>
+        ${chips.map(c => `<button type="button" class="chip-btn" data-text="${esc(c)}" onclick="sendQuick(this.dataset.text)">${esc(c)}</button>`).join('')}
       </div>
       <form class="chat-input-bar" onsubmit="handleSend(event)">
-        <input type="text" id="msgInput" class="chat-input" placeholder="Mesajınızı yazın (Eko gelene kadar yetkili yanıtlayacaktır)..." autocomplete="off" maxlength="1500">
+        <input type="text" id="msgInput" class="chat-input" placeholder="Mesajınızı yazın..." autocomplete="off" maxlength="1500">
         <button type="submit" id="sendBtn" class="send-btn">Gönder</button>
       </form>
       `}
@@ -311,7 +431,10 @@ function renderTicketChatPage(user, ticket) {
 
       const wasAtBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
       box.innerHTML = messages.map((m) => {
-        const cls = m.sender === 'user' ? 'user' : (m.sender === 'staff' ? 'staff' : 'ekoai');
+        const cls = m.sender === 'user' ? 'user' : (m.sender === 'staff' ? 'staff' : (m.sender === 'system' ? 'system' : 'ekoai'));
+        if (cls === 'system') {
+          return '<div class="msg-row system"><div class="msg-bubble">' + escHtml(m.content) + '</div></div>';
+        }
         const badge = m.sender === 'staff'
           ? '<span class="sender-tag real">Eko / Yetkili</span>'
           : (m.sender === 'ekoai' ? '<span class="sender-tag">Yetkili Masası</span>' : '');
@@ -328,10 +451,15 @@ function renderTicketChatPage(user, ticket) {
 
     async function loadMessages() {
       try {
-        const res = await fetch('/api/tickets/' + encodeURIComponent(TICKET_ID) + '/messages');
+        // Sekme görünürken yapılan yoklama "sitede" sayılır; o sırada DM bildirimi gönderilmez
+        const visible = document.visibilityState === 'visible' ? '1' : '0';
+        const res = await fetch('/api/tickets/' + encodeURIComponent(TICKET_ID) + '/messages?visible=' + visible, { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
-        if (data.success) renderMessages(data.messages, data.staffJoined);
+        if (data.success) {
+          renderMessages(data.messages, data.staffJoined);
+          if (data.deliveryMode) applyMode(data.deliveryMode);
+        }
       } catch (_) {}
     }
 
@@ -387,6 +515,56 @@ function renderTicketChatPage(user, ticket) {
       }
     }
 
+    const MODE_INFO = ${JSON.stringify(MODE_INFO)};
+    let currentMode = ${JSON.stringify(mode)};
+
+    function applyMode(mode) {
+      if (!MODE_INFO[mode] || mode === currentMode) return;
+      currentMode = mode;
+      const l = document.getElementById('modeLabel');
+      const d = document.getElementById('modeDesc');
+      const inl = document.getElementById('modeInline');
+      if (l) l.textContent = MODE_INFO[mode].label;
+      if (d) d.textContent = MODE_INFO[mode].desc;
+      if (inl) inl.textContent = MODE_INFO[mode].label;
+      document.querySelectorAll('.mode-actions [data-mode]').forEach(b => { b.hidden = b.dataset.mode === mode; });
+    }
+
+    async function switchMode(mode) {
+      if (mode === 'server' && !confirm('Sunucu ticket\\'ı önerilmez: Discord kanalına erişim açılır ve yazışmalar bildirimler arasında kaybolabilir. Devam edilsin mi?')) return;
+      const msg = document.getElementById('modeMsg');
+      const buttons = document.querySelectorAll('.mode-actions button');
+      buttons.forEach(b => b.disabled = true);
+      try {
+        const res = await fetch('/api/tickets/' + encodeURIComponent(TICKET_ID) + '/mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (msg) {
+          msg.style.display = 'block';
+          msg.classList.toggle('err', !res.ok);
+          msg.textContent = res.ok ? (data.message || 'Mod değiştirildi.') : (data.error || 'Mod değiştirilemedi, lütfen tekrar deneyin.');
+          if (res.ok && data.channelUrl) {
+            msg.innerHTML = '';
+            const a = document.createElement('a');
+            a.href = data.channelUrl; a.target = '_blank'; a.rel = 'noopener';
+            a.textContent = '🖥️ Discord kanalını aç ↗';
+            a.style.textDecoration = 'underline';
+            msg.appendChild(a);
+          }
+        }
+        if (res.ok && data.deliveryMode) applyMode(data.deliveryMode);
+        loadMessages();
+      } catch (_) {
+        if (msg) { msg.style.display = 'block'; msg.classList.add('err'); msg.textContent = 'Bağlantı hatası, lütfen tekrar deneyin.'; }
+      } finally {
+        buttons.forEach(b => b.disabled = false);
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadMessages(); });
     loadMessages();
     setInterval(loadMessages, 3000);
   </script>

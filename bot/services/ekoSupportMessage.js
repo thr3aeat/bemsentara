@@ -9,6 +9,8 @@ const {
   MediaGalleryItemBuilder,
   ActionRowBuilder,
   StringSelectMenuBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   MessageFlags
 } = require('discord.js');
 const { GUILD2_ID } = require('../../config');
@@ -113,9 +115,9 @@ function buildSupportContainer() {
   // 5️⃣ Form açıklaması
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      `Destek talep seçeneğinizi seçtikten sonra ekranınıza bir form gelecek. Bu formda seçtiğiniz seçeneğe göre içerik hazırlanır, ` +
-      `böylece size daha hızlı yardımcı olabiliriz. Formu gönderdikten sonra yalnızca sizin ve yetkili ekibimizin erişebileceği ` +
-      `özel bir kanal oluşturulacaktır. Sorununuzla ilgili detayları bu kanal üzerinden paylaşabilirsiniz.`
+      `Bir seçenek seçtiğinizde talebinizi **sitede** (önerilen) veya klasik **Discord ticket'ı** olarak açabilirsiniz. ` +
+      `Sitede açılan talepler size özel bir sohbet olarak görünür; yetkili yazdığında sitede değilseniz DM ile haber verilir ` +
+      `ve isterseniz talebinizi sonradan DM Ticket'a ya da sunucu kanalına dönüştürebilirsiniz.`
     )
   );
 
@@ -125,6 +127,11 @@ function buildSupportContainer() {
 
   // 6️⃣ Select menu artık container'ın içinde
   container.addActionRowComponents(buildSelectMenu());
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
+    require('./supportWebEntry').webEntryButton('eko', null),
+    require('./supportWebEntry').webEntryButton('eko', 'reklam', 'Reklam & Sponsorluk'),
+    new ButtonBuilder().setURL(`${require('../../config').PUBLIC_SITE_URL}/tickets`).setLabel('Taleplerim').setEmoji('📂').setStyle(ButtonStyle.Link)
+  ));
 
   return container;
 }

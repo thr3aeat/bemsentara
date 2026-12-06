@@ -59,6 +59,14 @@ async function handleSelectInteraction(interaction) {
 
   // ── Destek Kategorisi Seçim Menüleri (EkoYıldız, TMT, Genel Destek) ──
   if (customId === "support_category" || customId === "tmt_support_category" || customId === "ekoyildiz_support_category") {
+    // Önce web / manuel Discord tercihi sorulur; "Discord'da Aç" butonu bu akışa geri döner
+    if (!interaction.__supportManual) {
+      const { buildChoiceReply } = require("../services/supportWebEntry");
+      const value = interaction.values[0];
+      const label = interaction.component?.options?.find(o => o.value === value)?.label;
+      return interaction.reply(buildChoiceReply(customId, value, label));
+    }
+
     // ── MAKSİMUM 1 TİCKET KONTROLÜ ──
     const { canUserOpenTicket, getActiveTicketWarningMessage } = require("../services/ticketLimiter");
     const limitCheck = await canUserOpenTicket(interaction.user, interaction.guild);

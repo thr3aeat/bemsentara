@@ -74,18 +74,23 @@ function TicketConstructor(data) {
   const merged = { ...defaults, ...data };
   merged.save = function () {
     const isNew = !merged._id;
+    // save fonksiyonunu kayda kopyalamadan yalnızca veri alanlarını yaz. Önceden create sonrası
+    // merged.save, kaydın kendi save'i ile eziliyordu ve sonraki save() çağrıları (ör. channelId)
+    // eski kopyayı yazıp değişiklikleri kaybediyordu.
+    const { save: _ownSave, ...plain } = merged;
     // Check if already in store (update) or new (create)
     if (merged._id) {
       const stored = tickets.findOne({ _id: merged._id });
       if (stored) {
         // Update existing
-        Object.assign(stored, merged);
+        Object.assign(stored, plain);
         stored.save();
         return Promise.resolve(merged);
       }
     }
-    const created = tickets.create(merged);
-    Object.assign(merged, created);
+    const created = tickets.create(plain);
+    const { save: _createdSave, ...createdPlain } = created;
+    Object.assign(merged, createdPlain);
 
     if (isNew && (merged.status === "open" || merged.status === "pending_confirmation")) {
       try {

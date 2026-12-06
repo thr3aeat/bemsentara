@@ -2983,6 +2983,13 @@ function initializeDiscordHandlers(client) {
         const handled = await handleUnitChatReply(message, client);
         if (handled) return;
       } catch (_) { }
+      // Web talebi DM Ticket moduna alındıysa DM → yetkili kanalı
+      try {
+        const { handleUserDM } = require('../services/webTicketBridge');
+        if (await handleUserDM(message, client)) return;
+      } catch (err) {
+        console.error('[messageCreate] Web DM ticket hata:', err.message);
+      }
       // Reklam DM ticket
       try {
         const Ticket = require('../../models/Ticket');
@@ -3366,7 +3373,11 @@ function initializeDiscordHandlers(client) {
         const Ticket = require('../../models/Ticket');
         const { cancelInactivityWarning } = require('../services/ticketCleanup');
         const ticket = await Ticket.findOne({ channelId: message.channel.id, status: 'open' });
-        if (ticket && !message.author.bot && message.content?.trim()) {
+        const attachmentText = message.attachments?.size
+          ? [...message.attachments.values()].slice(0, 8).map(a => `📎 ${a.url}`).join('\n')
+          : '';
+        const syncedText = [message.content?.trim() || '', attachmentText].filter(Boolean).join('\n');
+        if (ticket && !message.author.bot && syncedText) {
           cancelInactivityWarning(ticket.ticketId);
           if (!Array.isArray(ticket.messages)) ticket.messages = [];
           const isTicketOwner = message.author.id === ticket.userId;
@@ -3374,13 +3385,18 @@ function initializeDiscordHandlers(client) {
             id: `dc-${message.id}`,
             sender: isTicketOwner ? 'user' : 'staff',
             senderName: message.member?.displayName || message.author.username,
-            content: message.content.trim().slice(0, 1500),
+            content: syncedText.slice(0, 1500),
             createdAt: new Date()
           });
           if (!isTicketOwner) {
             ticket.staffJoined = true;
             ticket.staffJoinedBy = message.author.username;
-          } else if (!ticket.staffJoined) {
+            // Web/DM talebi: kullanıcı sitede değilse DM bildirimi, DM modundaysa doğrudan DM
+            try {
+              const { onStaffChannelMessage } = require('../services/webTicketBridge');
+              onStaffChannelMessage(ticket, message, client).catch(err => console.warn('[webTicketBridge] bildirim:', err.message));
+            } catch (_) { }
+          } else if (!ticket.staffJoined && message.content?.trim()) {
             const { answerAsTicketStaff } = require('../../server/services/ticketStaffAIService');
             const aiReply = await answerAsTicketStaff({ ticket, userMessage: message.content.trim() });
             ticket.messages.push({
@@ -4110,6 +4126,12 @@ function initializeDiscordHandlers(client) {
     if (!(await claimInteraction(interaction))) return;
 
     global.lastInteraction = interaction;
+
+    // Web destek talebi mod dönüştürme (DM'de gelir, sunucu ara katmanlarına uğramaz)
+    if (interaction.isButton() && interaction.customId.startsWith("wtb_mode:")) {
+      return require("../services/webTicketBridge").handleModeButton(interaction)
+        .catch(err => console.error("[webTicketBridge] mod butonu:", err.message));
+    }
 
     if (interaction.isButton() && interaction.customId.startsWith("ekoforum_")) {
       const { handleInteraction } = require("../services/ekoForumAdService");

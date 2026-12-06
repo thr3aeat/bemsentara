@@ -21,11 +21,39 @@ const CATEGORY_LIST = [
   { key: 'technical', label: '🔧 Teknik / Bot Sorunları', desc: 'EkoYıldız bot veya panel hataları.' },
   { key: 'account', label: '👤 Hesap & Roblox Eşleştirme', desc: 'Hesap doğrulama ve rol eşitleme işlemleri.' },
   { key: 'genel', label: '💬 Genel Destek', desc: 'Diğer tüm soru ve bilgi talepleriniz.' },
+  { key: 'kullanici', label: '🫂 Kullanıcı Destek (Rahatsız ediliyorum / yardım)', desc: 'Birisi sizi rahatsız ediyorsa veya kendinizi iyi hissetmiyorsanız.' },
+  { key: 'yonetim', label: '👑 Yönetim Ekibi ile Görüşme', desc: 'Sunucu yönetimiyle doğrudan iletişim.' },
   { key: 'other', label: '📝 Diğer Konular', desc: 'Özel veya sınıflandırılmamış destek talepleri.' }
 ];
 
+// Sunucuya göre web destek kategorileri. Her talep seçilen sunucuda yalnızca yetkililerin gördüğü
+// bir kanala bağlanır; konuşma sitede sohbet olarak akar.
+const GUILD_OPTIONS = [
+  { key: 'eko', label: '⭐ EkoYıldız', categories: CATEGORY_LIST.map(c => ({ key: c.key, label: c.label })) },
+  { key: 'tmt', label: '💂 TMT | Turkish Armed Forces', categories: [
+    { key: 'transfer', label: '🔄 Ordu Transfer Başvurusu' },
+    { key: 'discord', label: '📚 Discord Destek' },
+    { key: 'game', label: '💂 Oyun Destek' },
+    { key: 'account', label: '👤 Hesap / Rol / Rütbe Sorunu' },
+    { key: 'report', label: '❗ Şikayet' },
+    { key: 'other', label: '❓ Diğer' }
+  ] },
+  { key: 'bem', label: '🚓 BEM | Bursa Emniyet Müdürlüğü', categories: [
+    { key: 'genel', label: '💬 Genel Destek' },
+    { key: 'account', label: '👤 Hesap / Rol Sorunu' },
+    { key: 'ban', label: '🔨 Ban / Şikayet' },
+    { key: 'report', label: '🚨 Kullanıcı Şikayet' },
+    { key: 'technical', label: '🔧 Teknik Sorun' },
+    { key: 'other', label: '📝 Diğer' }
+  ] }
+];
+
 function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
-  const queryCat = (initialQuery.category || '').toLowerCase();
+  const queryGuild = GUILD_OPTIONS.some(g => g.key === String(initialQuery.guild || '').toLowerCase())
+    ? String(initialQuery.guild).toLowerCase() : 'eko';
+  const guildCats = GUILD_OPTIONS.find(g => g.key === queryGuild).categories;
+  const rawCat = (initialQuery.category || '').toLowerCase();
+  const queryCat = guildCats.some(c => c.key === rawCat) ? rawCat : (queryGuild === 'eko' ? '' : guildCats[0].key);
   const queryPkg = (initialQuery.package || '').toLowerCase();
 
   const userAvatar = user?.discordAvatar
@@ -33,7 +61,10 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
     : 'https://cdn.discordapp.com/embed/avatars/0.png';
   const userName = user?.discordUsername || user?.username || 'Kullanıcı';
 
-  const categoryOptionsHtml = CATEGORY_LIST.map(c => {
+  const guildOptionsHtml = GUILD_OPTIONS.map(g =>
+    `<option value="${g.key}" ${g.key === queryGuild ? 'selected' : ''}>${g.label}</option>`).join('');
+
+  const categoryOptionsHtml = guildCats.map(c => {
     const isSelected = queryCat === c.key || (queryCat === '' && c.key === 'reklam');
     return `<option value="${c.key}" ${isSelected ? 'selected' : ''}>${c.label}</option>`;
   }).join('');
@@ -536,7 +567,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
     <div class="ticket-container">
       <div class="ticket-hero">
         <h1 id="hero-title">🎫 Yeni Destek & Reklam Talebi</h1>
-        <p id="hero-sub">EkoYıldız destek ve sponsorluk ekibi tüm biletleri doğrudan Discord üzerindeki özel kanalınızda yanıtlar.</p>
+        <p id="hero-sub">Talebiniz burada size özel bir sohbet olarak açılır. Yetkili yazdığında sitede değilseniz Discord DM ile haber verilir; isterseniz talebinizi sonradan DM Ticket'a veya sunucu kanalına dönüştürebilirsiniz.</p>
       </div>
 
       <div class="ticket-box">
@@ -556,6 +587,17 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
 
         <!-- Form fields -->
         <form id="create-ticket-form" onsubmit="handleTicketFormSubmit(event)">
+          <!-- Sunucu -->
+          <div class="form-group">
+            <label class="form-label" for="ticket-guild">
+              <span>Sunucu <span class="req">*</span></span>
+              <small style="color:var(--muted);font-weight:400;">Talebiniz bu sunucunun yetkili ekibine iletilir</small>
+            </label>
+            <select id="ticket-guild" class="form-select" onchange="onGuildChanged()">
+              ${guildOptionsHtml}
+            </select>
+          </div>
+
           <!-- Kategori -->
           <div class="form-group">
             <label class="form-label" for="ticket-category">
@@ -645,6 +687,29 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             </div>
           </div>
 
+          <!-- TMT TRANSFER SECTION -->
+          <div id="transfer-fields" class="pkg-section" style="display:none;">
+            <div class="form-row" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div class="form-group">
+                <label class="form-label" for="tr-roblox"><span>Roblox kullanıcı adın <span class="req">*</span></span></label>
+                <input type="text" id="tr-roblox" class="form-control" placeholder="Örn: EkoAsker123" maxlength="50">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="tr-army"><span>Geldiğin ordu (isim / grup linki) <span class="req">*</span></span></label>
+                <input type="text" id="tr-army" class="form-control" placeholder="Örn: XYZ Ordusu · roblox.com/groups/..." maxlength="200">
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tr-rank"><span>O ordudaki rütben ve süren <span class="req">*</span></span></label>
+              <input type="text" id="tr-rank" class="form-control" placeholder="Örn: Yüzbaşı · 8 ay" maxlength="150">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tr-proof"><span>Kanıt (rütbe ekran görüntüsü linki vb.)</span></label>
+              <input type="text" id="tr-proof" class="form-control" placeholder="https://..." maxlength="500">
+            </div>
+            <p style="color:var(--muted);font-size:0.8rem;margin:0;">Rütben, görevin ve süren değerlendirilerek denk rütbe verilir. Sahte bilgi veren başvurular reddedilir.</p>
+          </div>
+
           <!-- Konu Başlığı -->
           <div class="form-group">
             <label class="form-label" for="ticket-subject">
@@ -690,7 +755,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             <a href="/tickets" class="btn-ghost-cancel">Vazgeç</a>
             <button type="submit" id="btn-submit-ticket" class="btn-submit">
               <span id="submit-icon">📨</span>
-              <span id="submit-text">Talebi Gönder & Kanal Aç</span>
+              <span id="submit-text">Talebi Gönder & Sohbeti Aç</span>
             </button>
           </div>
         </form>
@@ -703,6 +768,22 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
       let selectedPackagePrice = '100 TL';
       let selectedTicketPayment = 'papara';
       let isSubmittingTicket = false;
+      const GUILD_OPTIONS = ${JSON.stringify(GUILD_OPTIONS)};
+
+      function onGuildChanged() {
+        const guild = document.getElementById('ticket-guild').value;
+        const catSelect = document.getElementById('ticket-category');
+        const prev = catSelect.value;
+        const g = GUILD_OPTIONS.find(x => x.key === guild) || GUILD_OPTIONS[0];
+        catSelect.innerHTML = '';
+        g.categories.forEach(c => {
+          const o = document.createElement('option');
+          o.value = c.key; o.textContent = c.label;
+          catSelect.appendChild(o);
+        });
+        if (g.categories.some(c => c.key === prev)) catSelect.value = prev;
+        onCategoryChanged();
+      }
       let lastAIGeneratedText = '';
 
       function selectTicketPayment(method) {
@@ -812,6 +893,8 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
 
       function onCategoryChanged() {
         const cat = document.getElementById('ticket-category').value;
+        const transferFields = document.getElementById('transfer-fields');
+        if (transferFields) transferFields.style.display = cat === 'transfer' ? 'block' : 'none';
         const reklamFields = document.getElementById('reklam-fields');
         const subjectEl = document.getElementById('ticket-subject');
         const descLabel = document.getElementById('desc-label-text');
@@ -826,12 +909,18 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
           if (!subjectEl.value || subjectEl.value.startsWith('Reklam Başvurusu') || subjectEl.value.startsWith('Web destek talebi')) {
             subjectEl.value = 'Reklam Başvurusu · ' + selectedPackageName + ' (' + selectedPackagePrice + ')';
           }
+        } else if (cat === 'transfer') {
+          reklamFields.style.display = 'none';
+          heroTitle.textContent = '🔄 TMT Ordu Transfer Başvurusu';
+          descLabel.innerHTML = 'Neden TMT\\'ye transfer olmak istiyorsun? <span class="req">*</span>';
+          descEl.placeholder = 'Transfer sebebini, eski ordudaki görevlerini ve TMT için planlarını yaz...';
+          if (!subjectEl.value || subjectEl.value.startsWith('Reklam Başvurusu')) subjectEl.value = 'Transfer Başvurusu';
         } else {
           reklamFields.style.display = 'none';
           heroTitle.textContent = '🎫 Yeni Destek Bileti Oluştur';
           descLabel.innerHTML = 'Talebiniz / Mesajınız <span class="req">*</span>';
           descEl.placeholder = 'Lütfen yaşadığınız durumu veya talebinizi detaylı olarak açıklayın...';
-          if (subjectEl.value.startsWith('Reklam Başvurusu')) {
+          if (subjectEl.value.startsWith('Reklam Başvurusu') || subjectEl.value.startsWith('Transfer Başvurusu')) {
             subjectEl.value = '';
           }
         }
@@ -851,7 +940,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
         const catParam = params.get('category');
         if (catParam) {
           const catSelect = document.getElementById('ticket-category');
-          if (catSelect) {
+          if (catSelect && [...catSelect.options].some(o => o.value === catParam.toLowerCase())) {
             catSelect.value = catParam.toLowerCase();
           }
         }
@@ -925,6 +1014,26 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
         }
 
         let fullDescription = baseDescription;
+        const guildKey = document.getElementById('ticket-guild').value;
+
+        if (category === 'transfer') {
+          const v = (id) => (document.getElementById(id).value || '').trim();
+          if (!v('tr-roblox') || !v('tr-army') || !v('tr-rank')) {
+            showAlert('Lütfen Roblox kullanıcı adı, geldiğin ordu ve rütbe alanlarını doldur.', 'error');
+            return;
+          }
+          if (!baseDescription) {
+            showAlert("Lütfen neden TMT'ye transfer olmak istediğini yaz.", 'error');
+            return;
+          }
+          fullDescription =
+            '🔄 TRANSFER BAŞVURUSU\\n' +
+            '• Roblox: ' + v('tr-roblox') + '\\n' +
+            '• Geldiği ordu: ' + v('tr-army') + '\\n' +
+            '• Rütbe / süre: ' + v('tr-rank') + '\\n' +
+            '• Kanıt: ' + (v('tr-proof') || 'Belirtilmedi') + '\\n\\n' +
+            '📝 SEBEP:\\n' + baseDescription;
+        }
 
         // If reklam category, format structured description
         if (category === 'reklam') {
@@ -949,7 +1058,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             (goal ? ('• Kampanya Hedefi: ' + goal + '\\n') : '') +
             '\\n📝 KAMPANYA NOTLARI / AÇIKLAMA:\\n' +
             finalNote;
-        } else {
+        } else if (category !== 'transfer') {
           if (!baseDescription) {
             showAlert('Lütfen açıklama kısmını doldurun.', 'error');
             return;
@@ -959,10 +1068,11 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
         isSubmittingTicket = true;
         submitBtn.disabled = true;
         submitIcon.textContent = '⏳';
-        submitText.textContent = 'Bilet oluşturuluyor & kanal açılıyor...';
+        submitText.textContent = 'Talep oluşturuluyor & sohbet açılıyor...';
 
         try {
           const payload = JSON.stringify({
+            guild: guildKey,
             category,
             subject,
             description: fullDescription,
@@ -1035,8 +1145,8 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             const ticketId = data.ticket?.ticketId || data.ticketId || '';
             const isQueued = data.deliveryStatus === 'queued';
             const msg = isQueued
-              ? 'Talebiniz kaydedildi! #' + ticketId + ' (Discord kanalı sıraya alındı, ekibimiz birazdan kanalı açacaktır).'
-              : 'Harika! Biletiniz başarıyla oluşturuldu #' + ticketId + '. Discord sunucumuzda size özel kanalınız açıldı.';
+              ? 'Talebiniz kaydedildi! #' + ticketId + ' Yetkili ekibine iletiliyor, sohbetiniz açılıyor...'
+              : 'Harika! Talebiniz oluşturuldu #' + ticketId + '. Size özel sohbet açılıyor; yetkili yazınca sitede değilseniz Discord DM ile haber vereceğiz.';
 
             showAlert(msg, 'success');
             submitIcon.textContent = '✅';
@@ -1050,7 +1160,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             showAlert(data.error || 'Talebiniz şu an oluşturulamadı. Lütfen birkaç saniye sonra tekrar deneyin; yazdıklarınız formda duruyor.', 'error');
             submitBtn.disabled = false;
             submitIcon.textContent = '📨';
-            submitText.textContent = 'Talebi Gönder & Kanal Aç';
+            submitText.textContent = 'Talebi Gönder & Sohbeti Aç';
           }
         } catch (err) {
           const isTimeout = err && err.name === 'AbortError';
@@ -1079,7 +1189,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
           );
           submitBtn.disabled = false;
           submitIcon.textContent = '📨';
-          submitText.textContent = 'Talebi Gönder & Kanal Aç';
+          submitText.textContent = 'Talebi Gönder & Sohbeti Aç';
         }
       }
 
@@ -1099,5 +1209,6 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
 module.exports = {
   renderCreateTicketPage,
   REKLAM_PRESET_PACKAGES,
-  CATEGORY_LIST
+  CATEGORY_LIST,
+  GUILD_OPTIONS
 };
