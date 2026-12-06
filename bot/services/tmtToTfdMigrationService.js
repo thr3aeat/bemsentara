@@ -21,6 +21,8 @@ const {
   TMT_TARGET_GUILD_ID,
   getState,
   loadFromStore,
+  loadFromMongo,
+  claimDistributedLock,
   saveState,
 } = require('../config/tmtIdMap');
 
@@ -642,6 +644,7 @@ async function ensurePermanentInvite(target) {
  */
 async function runTmtToTfdMigration(client, { force = false, panelsOnly = false } = {}) {
   loadFromStore();
+  await loadFromMongo();
   const current = getState();
 
   if (!force && !panelsOnly && current.serverCloned && current.assetsCloned && current.panelsPosted) {
@@ -657,8 +660,20 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
     return { busy: true };
   }
 
+  const distLock = await claimDistributedLock('tmt_to_tfd_migration_run', 20 * 60 * 1000);
+  if (!distLock.acquired) {
+    console.log('[TMT→TFD] ⏳ Başka bir bot örneği şu an geçişi yürütüyor, bu örnek atladı.');
+    return { busy: true };
+  }
+
   migrationInProgress = true;
   try {
+    // Kilidi aldıktan sonra son durumu MongoDB'den tekrar oku
+    await loadFromMongo();
+    const latest = getState();
+    if (!force && !panelsOnly && latest.serverCloned && latest.assetsCloned && latest.panelsPosted) {
+      return { skipped: true, state: latest };
+    }
     const source = await client.guilds.fetch(TMT_SOURCE_GUILD_ID).catch(() => null);
     const target = await client.guilds.fetch(TMT_TARGET_GUILD_ID).catch(() => null);
 
@@ -753,6 +768,7 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
     return { ok: false, error: err.message };
   } finally {
     migrationInProgress = false;
+    await distLock.release().catch(() => {});
   }
 }
 

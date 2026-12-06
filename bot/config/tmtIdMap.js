@@ -2,12 +2,16 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const mongoose = require('mongoose');
 
 // Kaynak TMT ana sunucusu (klonlanacak) ve hedef TFD sunucusu (yeni TMT ana sunucusu)
 const TMT_SOURCE_GUILD_ID = '1514569307886063666';
 const TMT_TARGET_GUILD_ID = '1546319697526390806';
 
 const META_KEY = 'tmt_to_tfd_migration_v1';
+const MONGO_COL = 'tmt_tfd_migration_state';
+const MONGO_DOC_ID = 'tmt_to_tfd_v1';
 
 function getMigrationFilePath() {
   const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data');
@@ -88,6 +92,64 @@ function notifyListeners() {
   }
 }
 
+async function loadFromMongo() {
+  try {
+    const conn = mongoose.connection;
+    if (!conn || conn.readyState !== 1 || !conn.db) return false;
+    const doc = await conn.db.collection(MONGO_COL).findOne({ _id: MONGO_DOC_ID });
+    if (doc && typeof doc === 'object') {
+      state = {
+        ...state,
+        serverCloned: Boolean(doc.serverCloned || state.serverCloned),
+        assetsCloned: Boolean(doc.assetsCloned || state.assetsCloned),
+        panelsPosted: Boolean(doc.panelsPosted || state.panelsPosted),
+        roleMap: { ...(doc.roleMap || {}), ...(state.roleMap || {}) },
+        channelMap: { ...(doc.channelMap || {}), ...(state.channelMap || {}) },
+        inviteUrl: doc.inviteUrl || state.inviteUrl,
+        clonedAt: doc.clonedAt || state.clonedAt,
+        assetsClonedAt: doc.assetsClonedAt || state.assetsClonedAt,
+        panelsPostedAt: doc.panelsPostedAt || state.panelsPostedAt,
+        lastSummary: doc.lastSummary || state.lastSummary,
+      };
+      notifyListeners();
+      return true;
+    }
+  } catch (err) {
+    console.warn('[tmtIdMap] MongoDB okuma hatası:', err.message);
+  }
+  return false;
+}
+
+async function claimDistributedLock(lockId, ttlMs = 15 * 60 * 1000) {
+  try {
+    const conn = mongoose.connection;
+    if (!conn || conn.readyState !== 1 || !conn.db) {
+      return { acquired: true, release: async () => {} };
+    }
+    const col = conn.db.collection('tmt_tfd_locks');
+    const now = new Date();
+    const expiredBefore = new Date(Date.now() - ttlMs);
+    await col.deleteMany({ _id: lockId, at: { $lt: expiredBefore } }).catch(() => {});
+    await col.insertOne({
+      _id: lockId,
+      node: process.env.HA_NODE_NAME || (process.env.RENDER ? 'render' : os.hostname()),
+      pid: process.pid,
+      at: now,
+    });
+    return {
+      acquired: true,
+      release: async () => {
+        await col.deleteOne({ _id: lockId }).catch(() => {});
+      },
+    };
+  } catch (err) {
+    if (err && err.code === 11000) {
+      return { acquired: false, release: async () => {} };
+    }
+    return { acquired: true, release: async () => {} };
+  }
+}
+
 function saveState(patch = {}) {
   state = {
     ...state,
@@ -134,6 +196,17 @@ function saveState(patch = {}) {
     console.warn('[tmtIdMap] Store yazma hatası:', err.message);
   }
 
+  try {
+    const conn = mongoose.connection;
+    if (conn && conn.readyState === 1 && conn.db) {
+      conn.db.collection(MONGO_COL).updateOne(
+        { _id: MONGO_DOC_ID },
+        { $set: { ...state, updatedAt: new Date() } },
+        { upsert: true }
+      ).catch((err) => console.warn('[tmtIdMap] MongoDB yazma hatası:', err.message));
+    }
+  } catch (_) {}
+
   notifyListeners();
   return state;
 }
@@ -169,6 +242,8 @@ module.exports = {
   getState,
   loadFromDisk,
   loadFromStore,
+  loadFromMongo,
+  claimDistributedLock,
   saveState,
   mapChannelId,
   mapRoleId,

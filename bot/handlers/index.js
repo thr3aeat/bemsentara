@@ -3559,23 +3559,25 @@ function initializeDiscordHandlers(client) {
         return message.reply("❌ Bu komutu kullanmak için yönetici yetkisine sahip olmalısınız.");
       }
 
+      const { getState, loadFromMongo, claimDistributedLock } = require("../config/tmtIdMap");
+      const cmdLock = await claimDistributedLock(`cmd_tmttfdgecir_${message.id}`, 60 * 1000);
+      if (!cmdLock.acquired) return;
+
       const arg = message.content.slice("!tmttfdgecir".length).trim().toLowerCase();
-      const { getState } = require("../config/tmtIdMap");
       const { runTmtToTfdMigration } = require("../services/tmtToTfdMigrationService");
 
       if (arg === "status" || arg === "durum") {
-        try {
-          const { getMigrationReport } = require("../services/tmtToTfdMigrationService");
-          return message.reply({ content: await getMigrationReport(message.client), allowedMentions: { parse: [] } });
-        } catch (err) {
-          const st = getState();
-          return message.reply(
+        await loadFromMongo();
+        const st = getState();
+        return message.reply({
+          content:
             `📊 **TMT → TFD Geçiş Durumu**\n` +
             `• Sunucu klonlandı: **${st.serverCloned ? "Evet" : "Hayır"}** (${st.clonedAt || "-"})\n` +
-            `• Paneller gönderildi: **${st.panelsPosted ? "Evet" : "Hayır"}** (${st.panelsPostedAt || "-"})\n` +
-            `⚠️ Canlı karşılaştırma alınamadı: ${err.message}`
-          );
-        }
+            `• Emoji/Çıkartma/Davet: **${st.assetsCloned ? "Evet" : "Hayır"}** (${st.assetsClonedAt || "-"})\n` +
+            `• Paneller/Kurallar/Honeypot gönderildi: **${st.panelsPosted ? "Evet" : "Hayır"}** (${st.panelsPostedAt || "-"})\n` +
+            `• Eşlenen rol: \`${Object.keys(st.roleMap || {}).length}\` | Eşlenen kanal: \`${Object.keys(st.channelMap || {}).length}\``,
+          allowedMentions: { parse: [] }
+        });
       }
 
       const force = arg === "force" || arg === "zorla";
