@@ -232,6 +232,28 @@ function initializeDiscordHandlers(client) {
       require("../services/tmtTransferService").ensureTransferPanel(client).catch(err => console.error("[TMTTransfer] panel:", err.message));
       ensureTMTRules(client).catch(err => console.error("[TMT Rules] ensure:", err.message));
     }
+    // TMT Branş & Departman Sunucu Rehberi (Components V2 → 1579259701181284383)
+    // ve tüm TMT branş/birim/departman alt sunucularında doğrulama-yardım panelleri
+    setTimeout(() => {
+      require("../services/tmtServerGuideService").ensureTmtServerGuide(client)
+        .catch(err => console.error("[TMT ServerGuide] hata:", err.message));
+      require("../services/tmtSubServerSyncService").ensureTmtSubServerVerifyPanels(client)
+        .catch(err => console.error("[TMT SubVerify] hata:", err.message));
+    }, 12000);
+
+    // Yeni bir TMT alt sunucusuna katıldığında doğrulama-yardım panelini otomatik kur
+    client.on("guildCreate", (guild) => {
+      try {
+        const { getTmtSubServer } = require("../config/tmtSubServers");
+        const sub = getTmtSubServer(guild.id);
+        if (sub) {
+          require("../services/tmtSubServerSyncService")
+            .ensureVerifyPanelForSubServer(client, sub)
+            .catch(err => console.warn("[TMT SubVerify] guildCreate hatası:", err.message));
+        }
+      } catch (_) {}
+    });
+
     // Paneli gelmemiş açık ticketlere sade panel gönder (paneli olanlara dokunmaz)
     setTimeout(() => {
       require("../services/ticketLifecycleService").retryMissingTicketPanels(client)

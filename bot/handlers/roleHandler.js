@@ -146,6 +146,17 @@ async function syncMemberInGuild(client, guild, member, dbUser) {
     return result;
   }
 
+  // TMT Alt Sunucuları (Branşlar, Birimler, Akademiler, Departmanlar)
+  const { getTmtSubServer } = require("../config/tmtSubServers");
+  if (getTmtSubServer(guildId)) {
+    const { syncTmtSubServerRoles } = require("../services/tmtSubServerSyncService");
+    const result = await syncTmtSubServerRoles(client, member.id, dbUser.robloxId, member);
+    if (result && !result.success && !result.message) {
+      result.message = "Roller senkronize edilirken bir hata oluştu. Lütfen daha sonra tekrar deneyin.";
+    }
+    return result;
+  }
+
   // Allied veya EKOYILDIZ Sunucusu
   if (guildId === String(ALLIED_GUILD_ID).trim() || guildId === String(GUILD2_ID).trim()) {
     const { syncAlliedRoles } = require("../services/alliedRoleSyncService");
@@ -181,7 +192,9 @@ function addResultFields(embed, result) {
 
 function linkUrlForGuild(guild) {
   const { TMT_GUILD_ID } = require("../../config");
-  return `${BASE_URL}/baglan/${String(guild.id) === String(TMT_GUILD_ID) ? "tmt" : "bem"}`;
+  const { getTmtSubServer } = require("../config/tmtSubServers");
+  const isTmt = String(guild.id) === String(TMT_GUILD_ID) || Boolean(getTmtSubServer(guild.id));
+  return `${BASE_URL}/baglan/${isTmt ? "tmt" : "bem"}`;
 }
 
 function canManageOthers(interaction) {

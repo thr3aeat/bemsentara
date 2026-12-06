@@ -1,0 +1,296 @@
+'use strict';
+
+/**
+ * TMT Branş, Birim, Akademi ve Departman Alt Sunucuları Kayıt Defteri.
+ * Kendi Roblox grubu olan branşlar kendi grubuna, grubu olmayan birim/akademi/departmanlar
+ * ana TMT Roblox grubuna (11517908) bağlıdır.
+ */
+
+const MAIN_TMT_ROBLOX_GROUP_ID = 11517908;
+const TMT_SERVER_GUIDE_CHANNEL_ID = '1579259701181284383';
+
+const TMT_SUB_SERVERS = [
+  // ── 1) Ana Branş Komutanlıkları (Kendi Roblox Grupları) ──
+  {
+    guildId: '1565406317416284212',
+    name: 'Kara Kuvvetleri',
+    category: 'brans',
+    robloxGroupId: 33714381,
+    verifyChannelId: '1565406318259478690',
+    inviteUrl: 'https://discord.gg/ESp2eNH9C',
+    description: 'Kara harekatı ve piyade komutanlığı.',
+  },
+  {
+    guildId: '1565406572019056802',
+    name: 'Hava Kuvvetleri',
+    category: 'brans',
+    robloxGroupId: 33709391,
+    verifyChannelId: '1565406574225260556',
+    inviteUrl: 'https://discord.gg/UbBM6QYrx',
+    description: 'Hava sahası savunması ve filo komutanlığı.',
+  },
+  {
+    guildId: '1529114144538628347',
+    name: 'Jandarma Genel Komutanlığı',
+    category: 'brans',
+    robloxGroupId: 12008462,
+    verifyChannelId: '1529114145365164174',
+    inviteUrl: 'https://discord.gg/6NrSAmu7z',
+    description: 'İç güvenlik, asayiş ve jandarma operasyonları.',
+  },
+  {
+    guildId: '1529113119530553364',
+    name: 'Hudut Müfettişleri',
+    category: 'brans',
+    robloxGroupId: 35432150,
+    verifyChannelId: '1529113120759615490',
+    inviteUrl: 'https://discord.gg/9zapNcN7m',
+    description: 'Sınır güvenliği ve hudut geçiş denetimi.',
+  },
+  {
+    guildId: '1577374495914598526',
+    name: 'Askeri İnzibat',
+    category: 'brans',
+    robloxGroupId: 33709461,
+    verifyChannelId: '1577374497789583382',
+    inviteUrl: 'https://discord.gg/y8AHYkGEE',
+    description: 'Ordu içi disiplin, düzen ve askeri kolluk.',
+  },
+  {
+    guildId: '1567986510815428882',
+    name: 'Foreign Affairs (Dışişleri Bakanlığı)',
+    category: 'brans',
+    robloxGroupId: 35528574,
+    verifyChannelId: '1567986511603835012',
+    inviteUrl: 'https://discord.gg/UxFkqVDHR',
+    description: 'Müttefiklik, diplomasi ve dış ilişkiler.',
+  },
+
+  // ── 2) Özel Birimler, Timler & Filolar (Ana TMT Grubu: 11517908) ──
+  {
+    guildId: '1577371841209831632',
+    name: 'Zırhlı Birlikler',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577371843457712131',
+    inviteUrl: 'https://discord.gg/p3Ge77dTQ',
+  },
+  {
+    guildId: '1577372619982766141',
+    name: 'Zırhlı Harekat Taburu',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577372621551575163',
+    inviteUrl: 'https://discord.gg/6WrqaUGCz',
+  },
+  {
+    guildId: '1577372245930545152',
+    name: 'Börü Timi',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577372247423848520',
+    inviteUrl: 'https://discord.gg/VgvZjGyeE',
+  },
+  {
+    guildId: '1577374133090648166',
+    name: 'Kartal Timi',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577374135011770460',
+    inviteUrl: 'https://discord.gg/rbt6SnMnC',
+  },
+  {
+    guildId: '1577373718630371389',
+    name: 'Özel Koruma Birliği',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577373720391983126',
+    inviteUrl: 'https://discord.gg/sved9EJTp',
+  },
+  {
+    guildId: '1577376684892618754',
+    name: 'Yıldırım Orduları',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577376686578864211',
+    inviteUrl: 'https://discord.gg/NrrB2A7rs',
+  },
+  {
+    guildId: '1577377013377925261',
+    name: 'Gardiyan & Muhafızlar',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577377015156179019',
+    inviteUrl: 'https://discord.gg/bVPr3wwHc',
+  },
+  {
+    guildId: '1577373372432777479',
+    name: 'Sualtı Taarruz Komutanlığı (SAT)',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: null,
+    inviteUrl: 'https://discord.gg/cjDSdQZWV',
+  },
+  {
+    guildId: '1577373012628344853',
+    name: 'Sualtı Savunma Grup Komutanlığı (SAS)',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577373016969580679',
+    inviteUrl: 'https://discord.gg/99M367CCz',
+  },
+  {
+    guildId: '1577370746655875092',
+    name: 'Hançerler Filosu',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577370748497043509',
+    inviteUrl: 'https://discord.gg/QW4EGSrJq',
+  },
+  {
+    guildId: '1577371122520035398',
+    name: 'Türk Yıldızları',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577371126173007904',
+    inviteUrl: 'https://discord.gg/Mv7NshxhA',
+  },
+  {
+    guildId: '1577369093605040138',
+    name: 'Muharebe Arama Kurtarma (MAK)',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: null,
+    inviteUrl: 'https://discord.gg/8EgEEK6xJ',
+  },
+  {
+    guildId: '1577377683493486792',
+    name: 'Jandarma Özel Harekat (JÖH)',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577377685435584635',
+    inviteUrl: 'https://discord.gg/Ww2NPVJJh',
+  },
+  {
+    guildId: '1577367485676650497',
+    name: 'Jandarma Özel Asayiş Komutanlığı (JÖAK)',
+    category: 'birim',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: null,
+    inviteUrl: 'https://discord.gg/ws4NsYSMD',
+  },
+
+  // ── 3) Akademiler & Eğitim Okulları (Ana TMT Grubu: 11517908) ──
+  {
+    guildId: '1577377323961811056',
+    name: 'Komando Harp Okulu',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577377325849382924',
+    inviteUrl: 'https://discord.gg/CWvnY86cn',
+  },
+  {
+    guildId: '1577369464368799836',
+    name: 'Hava Kuvvetleri Subay Akademisi',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577369465983737946',
+    inviteUrl: 'https://discord.gg/hN9PWhpGQ',
+  },
+  {
+    guildId: '1577371496479854613',
+    name: 'Jandarma Subay Akademisi',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: null,
+    inviteUrl: 'https://discord.gg/aWWF8kSmm',
+  },
+  {
+    guildId: '1577374890145874110',
+    name: 'Askeri İnzibat Akademisi',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577374891391320190',
+    inviteUrl: 'https://discord.gg/3Xud35BeH',
+  },
+  {
+    guildId: '1577368224499241100',
+    name: 'Baş Müfettiş Akademisi',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577368227124875428',
+    inviteUrl: 'https://discord.gg/HChGRpvPR',
+  },
+  {
+    guildId: '1577368618625409154',
+    name: 'Trafik Daire Başkanlığı Komiser Akademisi',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577368621238194219',
+    inviteUrl: 'https://discord.gg/BW5g6CTM2',
+  },
+  {
+    guildId: '1566454679930675260',
+    name: 'Moderatör Okulu',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: null,
+    inviteUrl: 'https://discord.gg/E4TVncuCY',
+  },
+
+  // ── 4) Departmanlar, Disiplin & Yönetim Kurulları (Ana TMT Grubu: 11517908) ──
+  {
+    guildId: '1566560183835173096',
+    name: 'Güvenlik İstihbaratı Başkanlığı',
+    category: 'departman',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1566560184526970932',
+    inviteUrl: 'https://discord.gg/aP5CD7AZU',
+  },
+  {
+    guildId: '1577366937724522698',
+    name: 'Denetim Birimi',
+    category: 'departman',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577366957492015176',
+    inviteUrl: 'https://discord.gg/3bexxaVJg',
+  },
+  {
+    guildId: '1565439268208377966',
+    name: 'İdari Kurul',
+    category: 'departman',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1565439269168742583',
+    inviteUrl: 'https://discord.gg/9gc2cdBEe',
+  },
+  {
+    guildId: '1577370456795775076',
+    name: 'Hava Kuvvetleri Disiplin Ofisi',
+    category: 'departman',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1577370458968424584',
+    inviteUrl: 'https://discord.gg/w5MpwG7wf',
+  },
+  {
+    guildId: '1567974420981752031',
+    name: 'Ban Affı Sunucusu',
+    category: 'departman',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1567974421749301338',
+    inviteUrl: 'https://discord.gg/nxh8tqvh6',
+  },
+];
+
+const TMT_SUB_SERVER_MAP = new Map(TMT_SUB_SERVERS.map((s) => [s.guildId, s]));
+
+function getTmtSubServer(guildId) {
+  return TMT_SUB_SERVER_MAP.get(String(guildId || '').trim()) || null;
+}
+
+module.exports = {
+  MAIN_TMT_ROBLOX_GROUP_ID,
+  TMT_SERVER_GUIDE_CHANNEL_ID,
+  TMT_SUB_SERVERS,
+  TMT_SUB_SERVER_MAP,
+  getTmtSubServer,
+};
