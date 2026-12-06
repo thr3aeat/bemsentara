@@ -733,17 +733,8 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
 
       console.log(`[TMT→TFD] 🚀 Sunucu klonlama başlıyor: "${source.name}" (${source.id}) → "${target.name}" (${target.id})`);
 
-      setProgress('Başladı: sunucu profili', 0, 0, true);
-      // 1. Sunucu profili — Discord sunucu düzenlemeyi uzun süre kısıtlayabildiği için klonu BEKLETMEZ:
-      //    arka planda dener, en fazla 10 sn beklenir, sonra rollere geçilir.
-      if (target.name === source.name && getState().profileClonedAt) {
-        console.log('[TMT→TFD] Sunucu profili zaten aynı, atlandı.');
-      } else {
-        const profileTask = cloneServerProfile(source, target)
-          .then(() => saveState({ profileClonedAt: new Date().toISOString() }))
-          .catch((e) => console.warn('[TMT→TFD] Sunucu profili kopyalanamadı:', e.message));
-        await Promise.race([profileTask, sleep(10000)]);
-      }
+      setProgress('Başladı', 0, 0, true);
+      // 1. Sunucu profili (ad/ikon) kopyalanmaz: yavaş ve Discord tarafından kısıtlanıyor.
 
       // 2. Roller
       const roleResult = await cloneRoles(source, target, force ? {} : current.roleMap);
