@@ -155,18 +155,24 @@ async function cloneServerProfile(source, target) {
 
 async function cloneRoles(source, target, existingRoleMap = {}) {
   const roleMap = { ...existingRoleMap, [source.id]: target.id };
-  const stats = { deleted: 0, skippedDelete: 0, created: 0, failedCreate: 0, reordered: false };
+  const stats = { deleted: 0, skippedDelete: 0, created: 0, failedCreate: 0, reordered: false, rateLimited: false };
 
+  setProgress('Roller çekiliyor', 0, 0, true);
   await source.roles.fetch();
   await target.roles.fetch();
   const me = await target.members.fetchMe();
   const botMaxPos = me.roles.highest?.position || 1;
 
   // @everyone izinlerini birebir kopyala
+  setProgress('@everyone izinleri kopyalanıyor', 0, 0, true);
   try {
-    await target.roles.everyone.setPermissions(
-      source.roles.everyone.permissions,
-      'TMT → TFD @everyone izinleri'
+    await withTimeout(
+      target.roles.everyone.setPermissions(
+        source.roles.everyone.permissions,
+        'TMT → TFD @everyone izinleri'
+      ),
+      15000,
+      '@everyone izinleri'
     );
   } catch (err) {
     console.warn('[TMT→TFD] @everyone izinleri kopyalanamadı:', err.message);
@@ -179,9 +185,12 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
   const deletable = targetRoles.filter((r) => r.editable && r.position < botMaxPos);
   stats.skippedDelete += targetRoles.length - deletable.length;
   let rolesDone = 0;
+  if (deletable.length > 0) {
+    setProgress('Eski roller siliniyor', 0, deletable.length, true);
+  }
   await runPool(deletable, 5, async (role) => {
     try {
-      await role.delete('TMT → TFD klonlama öncesi eski rol temizliği');
+      await withTimeout(role.delete('TMT → TFD klonlama öncesi eski rol temizliği'), 15000, `rol sil (${role.name})`);
       stats.deleted++;
     } catch (err) {
       stats.skippedDelete++;
@@ -196,8 +205,11 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
     .sort((a, b) => a.position - b.position);
 
   const createdRolePairs = [];
+  let consecutiveTimeouts = 0;
+  let abortRoles = false;
   setProgress('Roller oluşturuluyor', 0, sourceRoles.length, true);
-  await runPool(sourceRoles, 6, async (sRole) => {
+  await runPool(sourceRoles, 5, async (sRole) => {
+    if (abortRoles) return;
     try {
       const payload = {
         name: sRole.name,
@@ -207,13 +219,22 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
         permissions: sRole.permissions,
         reason: 'TMT → TFD rol klonlama',
       };
-      const newRole = await target.roles.create(payload);
+      const newRole = await withTimeout(target.roles.create(payload), 20000, `rol oluştur (${sRole.name})`);
+      consecutiveTimeouts = 0;
       roleMap[sRole.id] = newRole.id;
       createdRolePairs.push({ sourcePos: sRole.position, newRole });
       stats.created++;
     } catch (err) {
       stats.failedCreate++;
       console.error(`[TMT→TFD] Rol oluşturulamadı (${sRole.name}):`, err.message);
+      if (err.message?.includes('zaman aşımı') || err.status === 429) {
+        consecutiveTimeouts++;
+        if (consecutiveTimeouts >= 5) {
+          abortRoles = true;
+          stats.rateLimited = true;
+          saveState({ lastError: `${new Date().toISOString()} Discord rol oluşturma hız sınırı (429/zaman aşımı) — ${stats.created}/${sourceRoles.length} rol oluşturuldu, kanallara geçildi.` });
+        }
+      }
     }
     setProgress('Roller oluşturuluyor', stats.created + stats.failedCreate, sourceRoles.length);
   });
@@ -704,7 +725,8 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
     return { busy: true };
   }
 
-  const distLock = await claimDistributedLock('tmt_to_tfd_migration_run', 20 * 60 * 1000);
+  // 90 sn TTL: süreç deploy sırasında kapanırsa yeni süreç hemen devralabilsin
+  const distLock = await claimDistributedLock('tmt_to_tfd_migration_run', 90 * 1000);
   if (!distLock.acquired) {
     console.log('[TMT→TFD] ⏳ Başka bir bot örneği şu an geçişi yürütüyor, bu örnek atladı.');
     return { busy: true };
