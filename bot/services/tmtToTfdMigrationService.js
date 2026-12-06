@@ -30,6 +30,14 @@ let migrationInProgress = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function withTimeout(promise, ms, label = 'islem') {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} zaman aşımı (${ms}ms)`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 // Paralel ama sınırlı eşzamanlılıkla çalıştır (discord.js 429'ları kendisi bekler)
 async function runPool(items, limit, fn) {
   let idx = 0;
@@ -110,6 +118,12 @@ function resolveTargetChannelType(sourceType, targetFeatures) {
 }
 
 async function cloneServerProfile(source, target) {
+  // İsim ve ikon zaten TMT ile aynıysa PATCH /guilds/{id} 10 dakikalık rate limitine takılmamak için atla!
+  if (target.name === source.name && (!source.icon || target.icon)) {
+    console.log(`[TMT→TFD] ⏩ Sunucu profili zaten güncel (${target.name}), PATCH /guilds atlandı.`);
+    return;
+  }
+
   const iconBuf = await fetchImageBuffer(source.iconURL({ extension: 'png', size: 1024 }));
   const bannerBuf = source.bannerURL
     ? await fetchImageBuffer(source.bannerURL({ extension: 'png', size: 1024 }))
@@ -125,20 +139,17 @@ async function cloneServerProfile(source, target) {
   if (source.afkTimeout) baseEdit.afkTimeout = source.afkTimeout;
 
   try {
-    await target.edit(baseEdit, 'TMT → TFD sunucu profili klonlandı');
+    await withTimeout(target.edit(baseEdit, 'TMT → TFD sunucu profili klonlandı'), 12000, 'sunucu profili');
     console.log(`[TMT→TFD] ✅ Sunucu profili güncellendi: ${source.name}`);
   } catch (err) {
-    console.warn('[TMT→TFD] Toplu profil düzenleme başarısız, tek tek deneniyor:', err.message);
-    await target.setName(source.name).catch((e) => console.warn('[TMT→TFD] İsim ayarlanamadı:', e.message));
-    if (iconBuf) await target.setIcon(iconBuf).catch((e) => console.warn('[TMT→TFD] İkon ayarlanamadı:', e.message));
+    console.warn('[TMT→TFD] Sunucu profili düzenleme atlandı/zaman aşımı:', err.message);
   }
 
-  // Banner ve açıklama (boost / community özelliğine bağlı olabilir)
   if (bannerBuf && target.features?.includes('BANNER')) {
-    await target.setBanner(bannerBuf).catch((e) => console.warn('[TMT→TFD] Banner ayarlanamadı:', e.message));
+    await withTimeout(target.setBanner(bannerBuf), 10000, 'banner').catch((e) => console.warn('[TMT→TFD] Banner ayarlanamadı:', e.message));
   }
   if (source.description && target.features?.includes('COMMUNITY')) {
-    await target.edit({ description: source.description }).catch(() => {});
+    await withTimeout(target.edit({ description: source.description }), 10000, 'açıklama').catch(() => {});
   }
 }
 
@@ -179,13 +190,13 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
     setProgress('Eski roller siliniyor', ++rolesDone, deletable.length);
   });
 
-  // Kaynak TMT rollerini en alttan en üste doğru oluştur
+  // Kaynak TMT rollerini paralel oluştur (ardından tek istekte hiyerarşiye dizilir)
   const sourceRoles = [...source.roles.cache.values()]
     .filter((r) => r.id !== source.id && !r.managed)
     .sort((a, b) => a.position - b.position);
 
   const createdRolePairs = [];
-  for (const sRole of sourceRoles) {
+  await runPool(sourceRoles, 6, async (sRole) => {
     try {
       const payload = {
         name: sRole.name,
@@ -199,12 +210,12 @@ async function cloneRoles(source, target, existingRoleMap = {}) {
       roleMap[sRole.id] = newRole.id;
       createdRolePairs.push({ sourcePos: sRole.position, newRole });
       stats.created++;
-      setProgress('Roller oluşturuluyor', stats.created + stats.failedCreate, sourceRoles.length);
     } catch (err) {
       stats.failedCreate++;
       console.error(`[TMT→TFD] Rol oluşturulamadı (${sRole.name}):`, err.message);
     }
-  }
+    setProgress('Roller oluşturuluyor', stats.created + stats.failedCreate, sourceRoles.length);
+  });
 
   // Rol hiyerarşisini TMT ile aynı sıraya getir (botun en yüksek rolünün altında kalacak şekilde)
   try {
@@ -241,7 +252,6 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
 
   await source.channels.fetch();
   await target.channels.fetch();
-  await target.members.fetch().catch(() => {});
 
   const targetFeatures = new Set(target.features || []);
   const protectedIds = new Set(
@@ -271,12 +281,12 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
   const sanitizeOverwrites = (overwrites) =>
     overwrites.filter((ow) => ow.type !== OverwriteType.Member || target.members.cache.has(ow.id));
 
-  // 2) Kategorileri sırayla klonla
+  // 2) Kategorileri paralel klonla
   const sourceCategories = [...source.channels.cache.values()]
     .filter((c) => c.type === ChannelType.GuildCategory)
     .sort((a, b) => (a.rawPosition ?? a.position ?? 0) - (b.rawPosition ?? b.position ?? 0));
 
-  for (const cat of sourceCategories) {
+  await runPool(sourceCategories, 6, async (cat) => {
     try {
       const permissionOverwrites = sanitizeOverwrites(
         buildMappedOverwrites(cat, source.id, target.id, roleMap)
@@ -290,14 +300,14 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
       });
       channelMap[cat.id] = created.id;
       stats.categories++;
-      setProgress('Kategoriler oluşturuluyor', stats.categories, sourceCategories.length);
     } catch (err) {
       stats.failed++;
       console.error(`[TMT→TFD] Kategori oluşturulamadı (${cat.name}):`, err.message);
     }
-  }
+    setProgress('Kategoriler oluşturuluyor', stats.categories, sourceCategories.length);
+  });
 
-  // 3) Alt kanalları (metin, duyuru, ses, sahne, forum) sırayla klonla
+  // 3) Alt kanalları (metin, duyuru, ses, sahne, forum) paralel klonla
   const sourceNonCategories = [...source.channels.cache.values()]
     .filter((c) => c.type !== ChannelType.GuildCategory && !c.isThread?.())
     .sort((a, b) => {
@@ -309,7 +319,7 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
 
   const maxBitrate = target.maximumBitrate || 96000;
 
-  for (const ch of sourceNonCategories) {
+  await runPool(sourceNonCategories, 8, async (ch) => {
     try {
       const targetType = resolveTargetChannelType(ch.type, targetFeatures);
       const permissionOverwrites = sanitizeOverwrites(
@@ -356,12 +366,12 @@ async function cloneChannels(source, target, roleMap, existingChannelMap = {}) {
       const created = await target.channels.create(createOptions);
       channelMap[ch.id] = created.id;
       stats.channels++;
-      setProgress('Kanallar oluşturuluyor', stats.channels, sourceNonCategories.length);
     } catch (err) {
       stats.failed++;
       console.error(`[TMT→TFD] Kanal oluşturulamadı (${ch.name}):`, err.message);
     }
-  }
+    setProgress('Kanallar oluşturuluyor', stats.channels, sourceNonCategories.length);
+  });
 
   // 4) Sunucunun sistem / kurallar / topluluk güncelleme / AFK kanallarını yeni kanallara yönlendir
   const guildChannelPatch = {};
