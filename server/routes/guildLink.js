@@ -16,6 +16,10 @@ const GUILD_META = {
     subtitle: 'TMT | Turkish Armed Forces sunucusu için Discord ve Roblox hesabını bağla, rollerini saniyeler içinde al!',
     accent: '#dc143c',
     syncBody: { guild: 'tmt' },
+    // TMT tamamen ayrı: Sentara paneline bağlantı yok, varsayılan en hızlı yöntem (tek tık Roblox girişi)
+    standalone: true,
+    badge: '⚡ HIZLI DOĞRULA • TMT',
+    defaultTab: 'oauth',
   },
   bem: {
     key: 'bem',
@@ -247,6 +251,11 @@ router.get('/baglan/:guild', (req, res) => {
   const discordLoginUrl = `/auth/discord?returnTo=${encodeURIComponent(returnPath)}`;
   const robloxOAuthUrl = `/auth/roblox?returnTo=${encodeURIComponent(returnPath)}`;
   const dashUrl = `${BASE_URL}/dashboard`;
+  const standalone = Boolean(meta.standalone) && g === 'tmt';
+  const defaultTab = (standalone && meta.defaultTab) || 'friend';
+  const tabCls = (t) => (t === defaultTab ? ' active' : '');
+  const backUrl = standalone ? `https://discord.com/channels/${TMT_GUILD_ID}` : dashUrl;
+  const backLabel = standalone ? "💬 Discord'a Dön" : 'Panele Git';
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(`<!DOCTYPE html>
@@ -308,7 +317,7 @@ router.get('/baglan/:guild', (req, res) => {
 <body>
   <canvas id="confetti-canvas"></canvas>
   <div class="wrap">
-    <div class="badge">⚡ HIZLI DOĞRULA • SENTARA</div>
+    <div class="badge">${escapeHtml((standalone && meta.badge) || '⚡ HIZLI DOĞRULA • SENTARA')}</div>
     <h1>${escapeHtml(meta.title)}</h1>
     <p class="sub">${escapeHtml(meta.subtitle)}</p>
 
@@ -323,7 +332,7 @@ router.get('/baglan/:guild', (req, res) => {
       <p id="ready-sub">Discord ve Roblox hesabın başarıyla doğrulandı, sunucu rollerin senkronize edildi!</p>
       <div class="row" style="justify-content:center;margin-top:14px;">
         <button type="button" class="btn success" onclick="launchConfetti()">🎊 Tekrar Kutla</button>
-        <a class="btn secondary" href="${dashUrl}">Panele Git</a>
+        <a class="btn secondary" href="${backUrl}">${backLabel}</a>
       </div>
     </div>
 
@@ -345,11 +354,12 @@ router.get('/baglan/:guild', (req, res) => {
       </div>
       <p id="tx-roblox" class="hint">Sana en uygun yöntemle Roblox hesabını doğrula:</p>
       <div class="tabs">
-        <button type="button" class="tab active" data-tab="friend">🤝 Arkadaşlık İsteği (yildiznqt)</button>
-        <button type="button" class="tab" data-tab="oauth">🌐 Roblox OAuth2</button>
-        <button type="button" class="tab" data-tab="bio">📝 Profil Açıklaması</button>
+        ${standalone ? `<button type="button" class="tab${tabCls('oauth')}" data-tab="oauth">⚡ Tek Tık Roblox Girişi (Önerilen)</button>` : ''}
+        <button type="button" class="tab${tabCls('friend')}" data-tab="friend">🤝 Arkadaşlık İsteği (yildiznqt)</button>
+        ${standalone ? '' : `<button type="button" class="tab${tabCls('oauth')}" data-tab="oauth">🌐 Roblox OAuth2</button>`}
+        <button type="button" class="tab${tabCls('bio')}" data-tab="bio">📝 Profil Açıklaması</button>
       </div>
-      <div id="panel-friend" class="panel active">
+      <div id="panel-friend" class="panel${tabCls('friend')}">
         <p class="hint">Roblox kullanıcı adını yaz ➔ <strong>yildiznqt</strong> bot profiline arkadaşlık isteği gönder ➔ <strong>Arkadaşlığı Doğrula</strong> butonuna bas.</p>
         <input type="text" id="inp-rbx-user" placeholder="Roblox kullanıcı adın (örn. Builderman)" autocomplete="username"/>
         <div class="row">
@@ -359,13 +369,13 @@ router.get('/baglan/:guild', (req, res) => {
         </div>
         <div id="msg-friend" class="msg"></div>
       </div>
-      <div id="panel-oauth" class="panel">
+      <div id="panel-oauth" class="panel${tabCls('oauth')}">
         <p class="hint">Resmi Roblox giriş sayfası üzerinden tek tıkla güvenli bağlan.</p>
         <div class="row">
           <a id="btn-roblox-oauth" class="btn roblox" href="${robloxOAuthUrl}">🌐 Roblox ile Doğrula (OAuth2)</a>
         </div>
       </div>
-      <div id="panel-bio" class="panel">
+      <div id="panel-bio" class="panel${tabCls('bio')}">
         <p class="hint">Roblox kullanıcı adını gir, verilen kodu Roblox profil <strong>About / Açıklama</strong> kısmına yapıştır ve doğrula.</p>
         <input type="text" id="inp-bio-user" placeholder="Roblox kullanıcı adın"/>
         <div class="row">
@@ -389,7 +399,7 @@ router.get('/baglan/:guild', (req, res) => {
       <div id="msg-sync" class="msg"></div>
     </div>
 
-    <p class="foot">Tam kontrol paneli: <a href="${dashUrl}">Dashboard</a></p>
+    ${standalone ? `<p class="foot">Doğrulama bitince <a href="${backUrl}">TMT Discord sunucusuna dön</a>.</p>` : `<p class="foot">Tam kontrol paneli: <a href="${dashUrl}">Dashboard</a></p>`}
   </div>
 
   <script>
