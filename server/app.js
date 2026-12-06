@@ -31,6 +31,8 @@ const {
   ddosAndExploitGuardMiddleware,
   globalSiteLimiter,
   strictAuthLimiter,
+  getClientIp,
+  isBackgroundRequest,
   ROBOTS_TXT_CONTENT,
   SECURITY_TXT_CONTENT
 } = require("./services/ddosAndExploitGuardService");
@@ -104,20 +106,22 @@ app.use(responseDataRedactorMiddleware);
 app.use(csrfOriginGuardMiddleware);
 app.use(pinBruteForceGuardMiddleware);
 
-let cachedApiSpeedLimit = { value: 120, expiresAt: 0 };
+let cachedApiSpeedLimit = { value: 240, expiresAt: 0 };
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
-  skip: (req) => req.path.startsWith('/question-contracts/') || req.path.startsWith('/admin/contracts'),
+  keyGenerator: (req) => getClientIp(req),
+  validate: false,
+  skip: (req) => req.path.startsWith('/question-contracts/') || req.path.startsWith('/admin/contracts') || isBackgroundRequest(req),
   max: async () => {
     const now = Date.now();
     if (now < cachedApiSpeedLimit.expiresAt) return cachedApiSpeedLimit.value;
-    let limit = 120;
+    let limit = 240;
     try {
       const mongoose = require("mongoose");
       if (mongoose.connection && mongoose.connection.readyState === 1) {
         const ServerConfig = require("../models/ServerConfig");
         const sConf = await ServerConfig.findOne({}).select("apiSpeedLimitActive").lean().maxTimeMS(400);
-        if (sConf && sConf.apiSpeedLimitActive) limit = 60;
+        if (sConf && sConf.apiSpeedLimitActive) limit = 120;
       }
     } catch (_) {}
     cachedApiSpeedLimit = { value: limit, expiresAt: now + 30000 };
@@ -130,6 +134,8 @@ const apiLimiter = rateLimit({
 
 const authLimiter = rateLimit({
   windowMs: 60 * 1000,
+  keyGenerator: (req) => getClientIp(req),
+  validate: false,
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,

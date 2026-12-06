@@ -984,7 +984,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             } catch (_) { return null; }
           };
 
-          const TRANSIENT = [502, 503, 504, 520, 521, 522, 523, 524];
+          const TRANSIENT = [429, 502, 503, 504, 520, 521, 522, 523, 524];
           const MAX_TRIES = 8;
           let res = null;
           let data = {};
@@ -1019,9 +1019,15 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             }
             if (attempt < MAX_TRIES - 1) {
               submitText.textContent = 'Sunucu yeniden bağlanıyor, talebiniz tekrar gönderiliyor... (' + (attempt + 2) + '/' + MAX_TRIES + ')';
-              await new Promise(r => setTimeout(r, Math.min(3000 + attempt * 2000, 10000)));
+              // 429'da sunucunun bildirdiği bekleme süresine uy
+              const retryAfter = res && res.status === 429 ? Number(res.headers.get('retry-after')) : 0;
+              const waitMs = retryAfter > 0 ? Math.min(retryAfter * 1000, 15000) : Math.min(3000 + attempt * 2000, 10000);
+              if (res && res.status === 429) submitText.textContent = 'Yoğunluk var, talebiniz birkaç saniye içinde tekrar gönderiliyor... (' + (attempt + 2) + '/' + MAX_TRIES + ')';
+              await new Promise(r => setTimeout(r, waitMs));
             } else {
-              data = { error: 'Sunucu şu an yeniden başlatılıyor ve yanıt veremedi (HTTP ' + res.status + '). Lütfen 1-2 dakika sonra tekrar deneyin; yazdıklarınız formda duruyor.' };
+              data = { error: res.status === 429
+                ? 'Şu an çok yoğunuz, talebiniz gönderilemedi. Lütfen bir dakika sonra tekrar deneyin; yazdıklarınız formda duruyor.'
+                : 'Sunucu şu an yeniden başlatılıyor ve yanıt veremedi. Lütfen 1-2 dakika sonra tekrar deneyin; yazdıklarınız formda duruyor.' };
             }
           }
 
@@ -1041,7 +1047,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             }, 1200);
           } else {
             isSubmittingTicket = false;
-            showAlert(data.error || ('Bilet oluşturulamadı (HTTP ' + res.status + ').'), 'error');
+            showAlert(data.error || 'Talebiniz şu an oluşturulamadı. Lütfen birkaç saniye sonra tekrar deneyin; yazdıklarınız formda duruyor.', 'error');
             submitBtn.disabled = false;
             submitIcon.textContent = '📨';
             submitText.textContent = 'Talebi Gönder & Kanal Aç';
