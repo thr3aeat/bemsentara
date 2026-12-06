@@ -756,7 +756,74 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
   }
 }
 
+/**
+ * Durum raporu: kayıtlı geçiş adımları + kaynak/hedef sunucuların canlı karşılaştırması.
+ */
+async function getMigrationReport(client) {
+  loadFromStore();
+  const st = getState();
+  const yn = (v) => (v ? '✅' : '❌');
+  const lines = [
+    '📊 **TMT → TFD Geçiş Durumu**',
+    `• Şu an çalışıyor mu: **${migrationInProgress ? 'Evet ⏳' : 'Hayır'}**`,
+    `• ${yn(st.serverCloned)} Sunucu/rol/kanal klonu (${st.clonedAt || '-'})`,
+    `• ${yn(st.assetsCloned)} Emoji/sticker + davet linki (${st.assetsClonedAt || '-'})`,
+    `• ${yn(st.panelsPosted)} Paneller/kurallar/honeypot (${st.panelsPostedAt || '-'})`,
+    `• Eşlenen rol: \`${Object.keys(st.roleMap || {}).length}\` | Eşlenen kanal: \`${Object.keys(st.channelMap || {}).length}\``,
+  ];
+
+  const fetchGuild = (id) => client.guilds.fetch(id).catch(() => null);
+  const [source, target] = await Promise.all([fetchGuild(TMT_SOURCE_GUILD_ID), fetchGuild(TMT_TARGET_GUILD_ID)]);
+
+  const count = async (g) => {
+    if (!g) return null;
+    const [channels, roles, emojis, stickers] = await Promise.all([
+      g.channels.fetch().catch(() => g.channels.cache),
+      g.roles.fetch().catch(() => g.roles.cache),
+      g.emojis.fetch().catch(() => g.emojis.cache),
+      g.stickers.fetch().catch(() => g.stickers.cache),
+    ]);
+    const list = [...channels.values()].filter(Boolean);
+    return {
+      name: g.name,
+      categories: list.filter((c) => c.type === ChannelType.GuildCategory).length,
+      channels: list.filter((c) => c.type !== ChannelType.GuildCategory).length,
+      roles: roles.filter((r) => !r.managed).size,
+      emojis: emojis.size,
+      stickers: stickers.size,
+      members: g.memberCount,
+      channelNames: new Set(list.map((c) => c.name)),
+    };
+  };
+
+  const [s, t] = await Promise.all([count(source), count(target)]);
+  lines.push('');
+  lines.push('**Canlı karşılaştırma** (eski TMT → yeni sunucu)');
+  if (!s) lines.push(`• ⚠️ Eski sunucu (${TMT_SOURCE_GUILD_ID}) bulunamadı / bot içinde değil`);
+  if (!t) lines.push(`• ❌ Yeni sunucu (${TMT_TARGET_GUILD_ID}) bulunamadı / bot içinde değil`);
+  if (s && t) {
+    const row = (label, a, b) => `• ${b >= a ? '✅' : '⚠️'} ${label}: ${a} → ${b}`;
+    lines.push(`• "${s.name}" → "${t.name}"`);
+    lines.push(row('Kategori', s.categories, t.categories));
+    lines.push(row('Kanal', s.channels, t.channels));
+    lines.push(row('Rol', s.roles, t.roles));
+    lines.push(row('Emoji', s.emojis, t.emojis));
+    lines.push(row('Sticker', s.stickers, t.stickers));
+    lines.push(`• Üye: ${s.members} → ${t.members}`);
+    const missing = [...s.channelNames].filter((k) => !t.channelNames.has(k));
+    if (missing.length) {
+      const names = missing.slice(0, 15).map((k) => `\`${k}\``).join(', ');
+      lines.push(`• ⚠️ Yeni sunucuda olmayan ${missing.length} kanal/kategori: ${names}${missing.length > 15 ? ' …' : ''}`);
+    } else {
+      lines.push('• ✅ Eski sunucudaki tüm kanal/kategori isimleri yeni sunucuda var');
+    }
+  }
+  if (st.inviteUrl) lines.push(`• Davet: ${st.inviteUrl}`);
+  return lines.join('\n').slice(0, 1990);
+}
+
 module.exports = {
+  getMigrationReport,
   runTmtToTfdMigration,
   postOneTimeTmtPanels,
 };

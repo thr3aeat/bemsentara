@@ -3564,13 +3564,18 @@ function initializeDiscordHandlers(client) {
       const { runTmtToTfdMigration } = require("../services/tmtToTfdMigrationService");
 
       if (arg === "status" || arg === "durum") {
-        const st = getState();
-        return message.reply(
-          `📊 **TMT → TFD Geçiş Durumu**\n` +
-          `• Sunucu klonlandı: **${st.serverCloned ? "Evet" : "Hayır"}** (${st.clonedAt || "-"})\n` +
-          `• Paneller/Kurallar/Honeypot gönderildi: **${st.panelsPosted ? "Evet" : "Hayır"}** (${st.panelsPostedAt || "-"})\n` +
-          `• Eşlenen rol: \`${Object.keys(st.roleMap || {}).length}\` | Eşlenen kanal: \`${Object.keys(st.channelMap || {}).length}\``
-        );
+        try {
+          const { getMigrationReport } = require("../services/tmtToTfdMigrationService");
+          return message.reply({ content: await getMigrationReport(message.client), allowedMentions: { parse: [] } });
+        } catch (err) {
+          const st = getState();
+          return message.reply(
+            `📊 **TMT → TFD Geçiş Durumu**\n` +
+            `• Sunucu klonlandı: **${st.serverCloned ? "Evet" : "Hayır"}** (${st.clonedAt || "-"})\n` +
+            `• Paneller gönderildi: **${st.panelsPosted ? "Evet" : "Hayır"}** (${st.panelsPostedAt || "-"})\n` +
+            `⚠️ Canlı karşılaştırma alınamadı: ${err.message}`
+          );
+        }
       }
 
       const force = arg === "force" || arg === "zorla";
