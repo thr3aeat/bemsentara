@@ -962,22 +962,68 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
         submitText.textContent = 'Bilet oluşturuluyor & kanal açılıyor...';
 
         try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 60000);
-          const res = await fetch('/api/tickets', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              category,
-              subject,
-              description: fullDescription,
-              priority: category === 'reklam' ? 'medium' : 'normal'
-            })
+          const payload = JSON.stringify({
+            category,
+            subject,
+            description: fullDescription,
+            priority: category === 'reklam' ? 'medium' : 'normal'
           });
-          clearTimeout(timer);
+          const submitStartedAt = Date.now();
 
-          const data = await res.json().catch(() => ({}));
+          // Sunucu yeniden başlarken (Render/Cloudflare 502/503/504 ya da bağlantı kopması) talep
+          // kaybolmasın: kısa aralıklarla tekrar dene. Her denemeden önce talebin aslında kaydedilip
+          // kaydedilmediğine bak, böylece aynı bilet iki kez açılmaz.
+          const findJustCreated = async () => {
+            try {
+              const r = await fetch('/api/tickets', { cache: 'no-store' });
+              if (!r.ok) return null;
+              const j = await r.json().catch(() => ({}));
+              const list = Array.isArray(j.tickets) ? j.tickets : [];
+              return list.find(t => t && t.subject === subject &&
+                new Date(t.createdAt).getTime() >= submitStartedAt - 5000) || null;
+            } catch (_) { return null; }
+          };
+
+          const TRANSIENT = [502, 503, 504, 520, 521, 522, 523, 524];
+          const MAX_TRIES = 8;
+          let res = null;
+          let data = {};
+          for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+            if (attempt > 0) {
+              const existing = await findJustCreated();
+              if (existing) {
+                res = { ok: true, status: 200 };
+                data = { ticket: { ticketId: existing.ticketId }, deliveryStatus: existing.channelId ? 'delivered' : 'queued' };
+                break;
+              }
+            }
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 60000);
+            try {
+              res = await fetch('/api/tickets', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: payload
+              });
+            } catch (netErr) {
+              clearTimeout(timer);
+              if (netErr && netErr.name === 'AbortError') throw netErr;
+              if (attempt === MAX_TRIES - 1) throw netErr;
+              res = null;
+            }
+            clearTimeout(timer);
+            if (res && !TRANSIENT.includes(res.status)) {
+              data = await res.json().catch(() => ({}));
+              break;
+            }
+            if (attempt < MAX_TRIES - 1) {
+              submitText.textContent = 'Sunucu yeniden bağlanıyor, talebiniz tekrar gönderiliyor... (' + (attempt + 2) + '/' + MAX_TRIES + ')';
+              await new Promise(r => setTimeout(r, Math.min(3000 + attempt * 2000, 10000)));
+            } else {
+              data = { error: 'Sunucu şu an yeniden başlatılıyor ve yanıt veremedi (HTTP ' + res.status + '). Lütfen 1-2 dakika sonra tekrar deneyin; yazdıklarınız formda duruyor.' };
+            }
+          }
 
           if (res.ok) {
             const ticketId = data.ticket?.ticketId || data.ticketId || '';
