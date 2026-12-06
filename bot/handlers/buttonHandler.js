@@ -63,7 +63,10 @@ async function safeErrorReply(interaction, message) {
     await sendErrorReplyWithButton(interaction, err, "buttonHandler safeErrorReply");
   } catch (_) {
     try {
-      if (interaction.replied || interaction.deferred) {
+      // deferUpdate'li buton etkileşiminde editReply asıl paneli bozar; ayrı gizli mesaj gönder
+      if ((interaction.replied || interaction.deferred) && interaction.isMessageComponent?.() && !interaction.ephemeral) {
+        await interaction.followUp({ content: message, ephemeral: true });
+      } else if (interaction.replied || interaction.deferred) {
         await interaction.editReply({ content: message });
       } else {
         await interaction.reply({ content: message, ephemeral: true });

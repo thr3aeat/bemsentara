@@ -4262,17 +4262,21 @@ function initializeDiscordHandlers(client) {
   });
 
   client.on("interactionCreate", async (interaction) => {
+    // ── TMT transfer formu: HER ŞEYDEN ÖNCE aç (Discord form için 3 sn tanır; veritabanı beklenmez).
+    // İki bot örneği aynı anda denerse ikincisinin hatası (zaten yanıtlandı) sessizce yok sayılır.
+    if (interaction.isButton() && interaction.customId === "tmt_transfer_open") {
+      return require("../services/tmtTransferService").showTransferModal(interaction)
+        .catch(err => {
+          if (err?.code === 40060 || err?.code === 10062) return; // başka örnek açtı / süre doldu
+          console.error("[TMTTransfer] form açılamadı:", err?.code, err?.message);
+        });
+    }
+
     // Aynı token'la ikinci bir süreç (VDS + Render) açıksa etkileşimi yalnızca biri işlesin
     const { claimInteraction } = require("../services/interactionClaimService");
     if (!(await claimInteraction(interaction))) return;
 
     global.lastInteraction = interaction;
-
-    // ── TMT transfer formu: hemen aç (Discord form için 3 sn tanır; ara katmanlar beklenmez) ──
-    if (interaction.isButton() && interaction.customId === "tmt_transfer_open") {
-      return require("../services/tmtTransferService").showTransferModal(interaction)
-        .catch(err => console.error("[TMTTransfer] form açılamadı:", err.message));
-    }
 
     // Web destek talebi mod dönüştürme (DM'de gelir, sunucu ara katmanlarına uğramaz)
     if (interaction.isButton() && interaction.customId.startsWith("wtb_mode:")) {
