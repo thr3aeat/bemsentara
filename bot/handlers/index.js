@@ -1788,6 +1788,17 @@ function initializeDiscordHandlers(client) {
       }
     }
 
+    // ── TMT Honeypot: EN BAŞTA çalışır; diğer işleyiciler mesajı yutmadan yakalanır ──
+    try {
+      const cfg = require("../../config");
+      if (message.guild && message.guild.id === cfg.TMT_GUILD_ID && message.channel?.id === cfg.TMT_HONEYPOT_CHANNEL_ID) {
+        await require("../services/tmtHoneypotService").handleHoneypotMessage(message, client);
+        return;
+      }
+    } catch (hpErr) {
+      console.error("[Honeypot] Erken kontrol hatası:", hpErr.message);
+    }
+
     // ── TFD → TMT tek seferlik toplu DM duyurusu (!tmtduyuru) ──────────────
     try {
       const { handleTmtAnnouncementCommand } = require('../services/tmtAnnouncementService');
