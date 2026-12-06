@@ -5,7 +5,7 @@ const { buildDailyPayload, TMT_DAILY_FOOTER } = require("./historyV2Messages");
 const { hasPostedDate, recordPostedDate, claimDateShared, removeDuplicateDailyPosts } = require("./historyTracker");
 
 const { mapChannelId } = require("../config/tmtIdMap");
-const RAW_TARGET_CHANNEL_IDS = [process.env.TMT_HISTORY_CHANNEL_ID || "1514583020680777760"];
+const RAW_TARGET_CHANNEL_IDS = [process.env.TMT_HISTORY_CHANNEL_ID || "1579259609921888433"];
 const getTargetChannelIds = () => RAW_TARGET_CHANNEL_IDS.map((id) => mapChannelId(id));
 
 let lastPostedDateTR = null;

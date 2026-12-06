@@ -3,7 +3,7 @@ const User = require("../../models/User");
 const { saveStoreNow } = require("../../models/Store");
 
 const { mapChannelId } = require("../config/tmtIdMap");
-const RAW_TMT_WARN_LOG_CHANNEL_ID = "1514583180173381682";
+const RAW_TMT_WARN_LOG_CHANNEL_ID = "1579261166260330536";
 
 // Yalnızca bu kurallar uyarı sayar. 1.0 (telefon), 1.2 (siyaset) ve 1.4 (etiket) sadece mesajı engeller.
 const COUNTED_RULES = ["1.1", "1.3"];

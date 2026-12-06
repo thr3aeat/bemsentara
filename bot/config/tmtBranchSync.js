@@ -7,48 +7,48 @@
 const TMT_BRANCH_GROUPS = {
   35432150: {  // TMT Hudut Müfettişleri (Border Inspectors)
     name: "Hudut Müfettişleri",
-    discordRoleId: "1514582843433685103", // Sınır Müfettişleri
-    discordBranchRoleId: "1514582844373205053", // Sınır Müfettişleri Branş Yetkilisi
+    discordRoleId: "1579262282112835665", // Sınır Müfettişleri
+    discordBranchRoleId: "1579262282029076561", // Sınır Müfettişleri Branş Yetkilisi
     discordRoleName: "Sınır Müfettişleri",
     discordBranchRoleName: "Sınır Müfettişleri Branş Yetkilisi",
     color: "#2ECC71",
   },
   33709391: {  // TMT Hava Kuvvetleri (Air Force)
     name: "Hava Kuvvetleri",
-    discordRoleId: "1514582818511130655", // Hava Kuvvetleri Komutanlığı
-    discordBranchRoleId: "1514582819458777117", // Hava Kuvvetleri Branş Yetkilisi
+    discordRoleId: "1579262343957713028", // Hava Kuvvetleri Komutanlığı
+    discordBranchRoleId: "1579262343500537946", // Hava Kuvvetleri Branş Yetkilisi
     discordRoleName: "Hava Kuvvetleri Komutanlığı",
     discordBranchRoleName: "Hava Kuvvetleri Branş Yetkilisi",
     color: "#3498DB",
   },
   12008462: {  // TMT Jandarma (Gendarmerie)
     name: "Jandarma",
-    discordRoleId: "1514582837263859782", // Jandarma
-    discordBranchRoleId: "1514582838404714676", // Jandarma Branş Yetkilisi
+    discordRoleId: "1579262337087447100", // Jandarma
+    discordBranchRoleId: "1579262337074991244", // Jandarma Branş Yetkilisi
     discordRoleName: "Jandarma",
     discordBranchRoleName: "Jandarma Branş Yetkilisi",
     color: "#1ABC9C",
   },
   33708598: {  // TMT Özel Kuvvetler Komutanlığı (Special Forces)
     name: "Özel Kuvvetler",
-    discordRoleId: "1514582810680229989", // Özel Kuvvetler Komutanlığı
-    discordBranchRoleId: "1514582811850444870", // Özel Kuvvetler Branş Yetkilisi
+    discordRoleId: "1579262347476861029", // Özel Kuvvetler Komutanlığı
+    discordBranchRoleId: "1579262346482811031", // Özel Kuvvetler Branş Yetkilisi
     discordRoleName: "Özel Kuvvetler Komutanlığı",
     discordBranchRoleName: "Özel Kuvvetler Branş Yetkilisi",
     color: "#9B59B6",
   },
   33714381: {  // TMT Kara Kuvvetleri Komutanlığı (Land Forces)
     name: "Kara Kuvvetleri",
-    discordRoleId: "1514582826723446906", // Kara Kuvvetleri Komutanlığı
-    discordBranchRoleId: "1514582827751178311", // Kara Kuvvetleri Branş Yetkilisi
+    discordRoleId: "1579262341080424458", // Kara Kuvvetleri Komutanlığı
+    discordBranchRoleId: "1579262340501733566", // Kara Kuvvetleri Branş Yetkilisi
     discordRoleName: "Kara Kuvvetleri Komutanlığı",
     discordBranchRoleName: "Kara Kuvvetleri Branş Yetkilisi",
     color: "#27AE60",
   },
   33709461: {  // TMT Askeri İnzibat (Military Police)
     name: "Askeri İnzibat",
-    discordRoleId: "1514582806053781624", // Askeri İnzibat
-    discordBranchRoleId: "1514582807458877571", // Askeri İnzibat Branş Yetkilisi
+    discordRoleId: "1579262350069071913", // Askeri İnzibat
+    discordBranchRoleId: "1579262349418823860", // Askeri İnzibat Branş Yetkilisi
     discordRoleName: "Askeri İnzibat",
     discordBranchRoleName: "Askeri İnzibat Branş Yetkilisi",
     color: "#95A5A6",
@@ -113,18 +113,18 @@ const BRANCH_AUTHORITY_THRESHOLDS = {
 
 // All branch role IDs for cleanup
 const ALL_BRANCH_ROLE_IDS = new Set([
-  "1514582843433685103", // Sınır Müfettişleri
-  "1514582844373205053", // Sınır Müfettişleri Branş Yetkilisi
-  "1514582818511130655", // Hava Kuvvetleri Komutanlığı
-  "1514582819458777117", // Hava Kuvvetleri Branş Yetkilisi
-  "1514582837263859782", // Jandarma
-  "1514582838404714676", // Jandarma Branş Yetkilisi
-  "1514582810680229989", // Özel Kuvvetler Komutanlığı
-  "1514582811850444870", // Özel Kuvvetler Branş Yetkilisi
-  "1514582826723446906", // Kara Kuvvetleri Komutanlığı
-  "1514582827751178311", // Kara Kuvvetleri Branş Yetkilisi
-  "1514582806053781624", // Askeri İnzibat
-  "1514582807458877571", // Askeri İnzibat Branş Yetkilisi
+  "1579262282112835665", // Sınır Müfettişleri
+  "1579262282029076561", // Sınır Müfettişleri Branş Yetkilisi
+  "1579262343957713028", // Hava Kuvvetleri Komutanlığı
+  "1579262343500537946", // Hava Kuvvetleri Branş Yetkilisi
+  "1579262337087447100", // Jandarma
+  "1579262337074991244", // Jandarma Branş Yetkilisi
+  "1579262347476861029", // Özel Kuvvetler Komutanlığı
+  "1579262346482811031", // Özel Kuvvetler Branş Yetkilisi
+  "1579262341080424458", // Kara Kuvvetleri Komutanlığı
+  "1579262340501733566", // Kara Kuvvetleri Branş Yetkilisi
+  "1579262350069071913", // Askeri İnzibat
+  "1579262349418823860", // Askeri İnzibat Branş Yetkilisi
 ]);
 
 const { mapRoleId, onUpdate } = require("./tmtIdMap");

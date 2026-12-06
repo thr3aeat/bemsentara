@@ -46,25 +46,25 @@ const {
 } = require("./bot/config/tmtIdMap");
 
 const TMT_GUILD_ID = TMT_TARGET_GUILD_ID; // TFD → Yeni TMT Ana Sunucusu (1546319697526390806)
-/** Kaynak TMT kanalları (tmtIdMap ile yeni TFD kanal ID'lerine dinamik eşlenir) */
-const RAW_TMT_RULES_CHANNEL_ID = "1514583014208700519";
-const RAW_TMT_AUTOMOD_RULES_CHANNEL_ID = "1514583015412600832";
-const RAW_TMT_VERIFY_HELP_CHANNEL_ID = "1514583038598713404";
-const RAW_TMT_SUPPORT_CHANNEL_ID = "1514583035327156254";
-const RAW_TMT_VOICE_PANEL_CHANNEL_ID = "1514583184275279992";
-const RAW_TMT_VOICE_JOIN_CHANNEL_ID = "1514583245260329001";
-const RAW_TMT_ROBLOX_RANK_LOG_CHANNEL_ID = "1514583232111317054";
+/** Yeni TFD (TMT) kanalları */
+const RAW_TMT_RULES_CHANNEL_ID = "1579259685939187713"; // sunucu-kuralları
+const RAW_TMT_AUTOMOD_RULES_CHANNEL_ID = "1579259687902248983"; // otomod-kuralları
+const RAW_TMT_VERIFY_HELP_CHANNEL_ID = "1579259752674889852"; // doğrulama-yardım
+const RAW_TMT_SUPPORT_CHANNEL_ID = "1579259677475348603"; // destek-sistemi
+const RAW_TMT_VOICE_PANEL_CHANNEL_ID = "1579261223315308574"; // özel-oda-paneli
+const RAW_TMT_VOICE_JOIN_CHANNEL_ID = "1579261215941722304"; // 🔊 Sesli Kanal Oluştur
+const RAW_TMT_ROBLOX_RANK_LOG_CHANNEL_ID = "1579261202025156651"; // rütbe-bot-log
 
-// ── TMT Rolleri ──────────────────────────────────────────────────────────────
-const RAW_TMT_UNVERIFIED_ROLE_ID = "1514642404932718724";
-const RAW_TMT_VERIFIED_ROLE_ID = "1514582790639980635";
+// ── TMT Rolleri (Yeni TFD ID'leri) ───────────────────────────────────────────
+const RAW_TMT_UNVERIFIED_ROLE_ID = "1579262351431962696"; // Askeri Misafir
+const RAW_TMT_VERIFIED_ROLE_ID = "1579262351838937139"; // Askeri Personel
 
-// ── TMT Oyun ve Özel Kanallar ────────────────────────────────────────────────
-const RAW_TMT_HONEYPOT_CHANNEL_ID = "1514583028331184229"; // Mesaj atanların atılacağı kanal
-const RAW_TMT_OWO_CHANNEL_ID = "1514583077308072036";
-const RAW_TMT_TUTTU_CHANNEL_ID = "1514583081304985640";
-const RAW_TMT_BOM_CHANNEL_ID = "1514583084190924871";
-const RAW_TMT_WORDGAME_CHANNEL_ID = "1514583088129376316";
+// ── TMT Oyun ve Özel Kanallar (Yeni TFD ID'leri) ─────────────────────────────
+const RAW_TMT_HONEYPOT_CHANNEL_ID = "1579259684781559920"; // uzun-ağaçlar (honeypot)
+const RAW_TMT_OWO_CHANNEL_ID = "1579259764825923705"; // bot-komut
+const RAW_TMT_TUTTU_CHANNEL_ID = "1579259793913413703"; // tuttu-tutmadı
+const RAW_TMT_BOM_CHANNEL_ID = "1579259792919109663"; // boom-oyunu
+const RAW_TMT_WORDGAME_CHANNEL_ID = "1579259782705979514"; // kelime-oyunu
 
 const SUPPORT_CATEGORIES = {
   ban: { name: "🔨 Ban/Şikayet Talebi", color: 0xff4444 },

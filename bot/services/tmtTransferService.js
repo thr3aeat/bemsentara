@@ -20,7 +20,7 @@ const { TMT_GUILD_ID } = require('../../config');
 const { mapChannelId } = require('../config/tmtIdMap');
 const { appMeta, saveStoreNow } = require('../../models/Store');
 
-const TRANSFER_CHANNEL_ID = '1563518341048565800';
+const TRANSFER_CHANNEL_ID = '1579259683057832093';
 const OPEN_BUTTON_ID = 'tmt_transfer_open';
 const MODAL_ID = 'tmt_transfer_modal';
 
