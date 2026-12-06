@@ -161,7 +161,12 @@ async function ensureHoneypotPanel(client) {
 
   const meta = getMeta();
   const payload = buildPanel();
-  const existing = meta?.messageId && await channel.messages.fetch(meta.messageId).catch(() => null);
+  let existing = meta?.messageId && await channel.messages.fetch(meta.messageId).catch(() => null);
+  if (!existing) {
+    // Kayıt kaybolduysa kanalda duran Components V2 bot panelini kullan (yeniden gönderme)
+    existing = await require('./panelReuse').findExistingBotPanel(channel, { match: (m) => m.flags?.has?.(32768) });
+    if (existing && meta) { meta.messageId = existing.id; persist(meta); }
+  }
   if (existing) {
     await existing.edit({ ...payload, attachments: [] }).catch(err => console.error('[Honeypot] Panel güncellenemedi:', err.message));
     return;

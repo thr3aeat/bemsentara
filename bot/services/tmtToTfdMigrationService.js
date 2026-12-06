@@ -642,10 +642,18 @@ async function ensurePermanentInvite(target) {
  * Ana giriş noktası: Bot açılışında (veya !tmttfdgecir komutuyla) çalışır.
  * Tek seferliktir: tamamlandıktan sonra sonraki açılışlarda yalnızca kaydedilmiş ID eşlemelerini yükler.
  */
+// Bu değer değiştirilince bir sonraki açılışta TAM klon (force) bir kez daha çalışır.
+const FULL_RESYNC_VERSION = 2;
+
 async function runTmtToTfdMigration(client, { force = false, panelsOnly = false } = {}) {
   loadFromStore();
   await loadFromMongo();
   const current = getState();
+
+  if (!panelsOnly && (current.fullResyncVersion || 0) < FULL_RESYNC_VERSION) {
+    console.log(`[TMT→TFD] 🔁 Tek seferlik TAM yeniden klon (v${FULL_RESYNC_VERSION}) başlatılıyor: her şey eski TMT ile birebir yapılacak.`);
+    force = true;
+  }
 
   if (!force && !panelsOnly && current.serverCloned && current.assetsCloned && current.panelsPosted) {
     console.log(
@@ -671,6 +679,10 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
     // Kilidi aldıktan sonra son durumu MongoDB'den tekrar oku
     await loadFromMongo();
     const latest = getState();
+    if ((latest.fullResyncVersion || 0) >= FULL_RESYNC_VERSION && force && !panelsOnly && current.fullResyncVersion !== latest.fullResyncVersion) {
+      // Başka bir bot örneği tam klonu bu arada bitirdi
+      return { skipped: true, state: latest };
+    }
     if (!force && !panelsOnly && latest.serverCloned && latest.assetsCloned && latest.panelsPosted) {
       return { skipped: true, state: latest };
     }
@@ -754,6 +766,11 @@ async function runTmtToTfdMigration(client, { force = false, panelsOnly = false 
       });
     }
 
+    if (force && !panelsOnly) {
+      saveState({ fullResyncVersion: FULL_RESYNC_VERSION, fullResyncAt: new Date().toISOString() });
+      console.log(`[TMT→TFD] ✅ Tam yeniden klon v${FULL_RESYNC_VERSION} tamamlandı; bir daha otomatik çalışmayacak.`);
+    }
+
     return {
       ok: true,
       roleStats,
@@ -785,6 +802,7 @@ async function getMigrationReport(client) {
     `• ${yn(st.serverCloned)} Sunucu/rol/kanal klonu (${st.clonedAt || '-'})`,
     `• ${yn(st.assetsCloned)} Emoji/sticker + davet linki (${st.assetsClonedAt || '-'})`,
     `• ${yn(st.panelsPosted)} Paneller/kurallar/honeypot (${st.panelsPostedAt || '-'})`,
+    `• ${yn((st.fullResyncVersion || 0) >= FULL_RESYNC_VERSION)} Tek seferlik TAM yeniden klon v${FULL_RESYNC_VERSION} (${st.fullResyncAt || 'açılışta yapılacak'})`,
     `• Eşlenen rol: \`${Object.keys(st.roleMap || {}).length}\` | Eşlenen kanal: \`${Object.keys(st.channelMap || {}).length}\``,
   ];
 

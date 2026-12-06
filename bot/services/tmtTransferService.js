@@ -66,10 +66,12 @@ async function ensureTransferPanel(client) {
 
   const payload = buildTransferPanel();
   const meta = appMeta ? appMeta.findOne({ key: 'tmtTransferPanel' }) : null;
-  const existing = meta?.messageId && await channel.messages.fetch(meta.messageId).catch(() => null);
-  if (existing) return existing.edit(payload);
-
-  const sent = await channel.send(payload);
+  let existing = meta?.messageId && await channel.messages.fetch(meta.messageId).catch(() => null);
+  if (!existing) existing = await require('./panelReuse').findExistingBotPanel(channel, { limit: 20, match: (m) => m.flags?.has?.(32768) });
+  const edited = existing && await existing.edit(payload).catch(() => null);
+  if (existing && !edited) await existing.delete().catch(() => {});
+  const sent = edited || await channel.send(payload);
+  if (edited && meta?.messageId === edited.id) return sent;
   if (appMeta) {
     if (meta) { meta.messageId = sent.id; meta.save(); }
     else appMeta.create({ key: 'tmtTransferPanel', messageId: sent.id, channelId: channel.id });
