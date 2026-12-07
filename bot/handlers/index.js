@@ -268,6 +268,12 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMTGoc] otomatik başlatma:", err.message));
     }, 60000);
 
+    // TMT ticket arşivi: kanalı duran ve henüz arşivlenmemiş ticketleri bir kez arşive al
+    setTimeout(() => {
+      require("../services/tmtTicketArchive").backfill(client)
+        .catch(err => console.error("[TMT Arşiv] açılış taraması:", err.message));
+    }, 120000);
+
     // TMT açık ticketlerini tek kategoride topla (zaten oradakilere dokunmaz)
     setTimeout(() => {
       require("../services/tmtTicketConfig").moveOpenTmtTicketsToParent(client)
@@ -1370,6 +1376,7 @@ function initializeDiscordHandlers(client) {
     try {
       const { TMT_GUILD_ID, GUILD2_ID } = require("../../config");
       if (channel.guild && channel.guild.id === TMT_GUILD_ID) {
+        require("../services/tmtTicketArchive").onChannelDelete(channel).catch(() => { });
         const { logTMTChannelDelete } = require("../services/tmtLogger");
         logTMTChannelDelete(channel);
       } else if (channel.guild && channel.guild.id === GUILD2_ID) {
@@ -1820,6 +1827,10 @@ function initializeDiscordHandlers(client) {
   });
 
   client.on("messageCreate", async (message) => {
+    // ── TMT ticket arşivi: ticket kanalındaki her mesaj (bot mesajları dahil) kaydedilir ──
+    if (message.guild && message.guild.id === require("../../config").TMT_GUILD_ID) {
+      require('../services/tmtTicketArchive').recordMessage(message).catch(() => { });
+    }
     if (message.author.bot) return;
 
     // ── 2027 Zaman Kapsülü: kanala yazılan her mesaj kalıcı olarak arşivlenir ──

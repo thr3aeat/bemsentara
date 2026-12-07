@@ -332,30 +332,75 @@ function verifySso(token) {
   }
 }
 
-// Ana alan adında (BASE_URL): Discord girişinden sonra TMT sitesine geri gönderir.
-router.get('/tmt-sso/devam', guard.limit('sso', 20, 60 * 1000), (req, res) => {
-  if (!req.user) return res.redirect('/auth/discord?next=/tmt-sso/devam');
-  res.redirect(`https://${PRIMARY_HOST}/giris/tamam?t=${encodeURIComponent(signSso(req.user._id))}`);
-});
-
-// Ana alan adında: tmt.my.to'dan gelen kullanıcıyı Roblox bağlamaya gönderir, bitince tmt.my.to'ya döner.
-router.get('/tmt-sso/roblox', guard.limit('sso', 20, 60 * 1000), wrap(async (req, res) => {
-  const back = `https://${PRIMARY_HOST}/hesap`;
-  const data = verifySso(req.query.t);
-  if (!data) return res.redirect(`${back}?hata=roblox`);
-  try {
-    await col('tmt_sso_nonces').insertOne({ _id: data.n, at: new Date() });
-  } catch (_) {
-    return res.redirect(`${back}?hata=roblox`);
-  }
+// ── Giriş köprüsü ────────────────────────────────────────────────────────────
+// Discord girişi ve Roblox bağlama ekoyildiz.duckdns.org'da (OAuth adresleri orada kayıtlı) yapılır.
+// Bilgiler, iki Render servisinin ortak kullandığı MongoDB'deki tek kullanımlık jetonla (5 dk)
+// tmt.my.to'ya taşınır; servislerin gizli anahtarlarının aynı olması gerekmez.
+const LOGIN_ORIGIN = String(process.env.TMT_LOGIN_ORIGIN || 'https://ekoyildiz.duckdns.org').replace(/\/+$/, '');
+let ssoIndexReady = false;
+async function putSsoToken(data) {
+  const c = col('tmt_sso_tokens');
+  if (!ssoIndexReady) { ssoIndexReady = true; c.createIndex({ at: 1 }, { expireAfterSeconds: 300 }).catch(() => { ssoIndexReady = false; }); }
+  const _id = crypto.randomBytes(24).toString('hex');
+  await c.insertOne({ _id, ...data, at: new Date() });
+  return _id;
+}
+async function takeSsoToken(k, kind) {
+  if (!/^[0-9a-f]{48}$/.test(String(k || ''))) return null;
+  const res = await col('tmt_sso_tokens').findOneAndDelete({ _id: String(k), kind });
+  const doc = res && Object.prototype.hasOwnProperty.call(res, 'value') && !res._id ? res.value : res;
+  if (!doc || Date.now() - new Date(doc.at).getTime() > 5 * 60 * 1000) return null;
+  return doc;
+}
+/** Bu serviste kullanıcıyı bul; yoksa jetondaki Discord bilgileriyle oluştur. */
+async function localUser(discordId, info = {}) {
   const User = require('../../models/User');
-  const user = await User.findById(data.u);
-  if (!user) return res.redirect(`${back}?hata=roblox`);
+  let user = await User.findOne({ discordId: String(discordId) });
+  if (!user) {
+    user = new User({ discordId: String(discordId), discordUsername: info.discordUsername || null, discordAvatar: info.discordAvatar || null });
+    await user.save();
+    try { require('../../models/Store').saveStoreNow(); } catch (_) {}
+  } else if (info.discordUsername || info.discordAvatar) {
+    if (info.discordUsername) user.discordUsername = info.discordUsername;
+    if (info.discordAvatar) user.discordAvatar = info.discordAvatar;
+    await user.save();
+  }
+  return user;
+}
+const ssoLimit = guard.limit('sso', 20, 60 * 1000);
+
+// duckdns: Discord girişinden sonra tmt.my.to'ya giriş jetonu ile dön
+router.get('/tmt-sso/devam', ssoLimit, wrap(async (req, res) => {
+  if (!req.user) return res.redirect('/auth/discord?next=/tmt-sso/devam');
+  const k = await putSsoToken({
+    kind: 'login', discordId: String(req.user.discordId),
+    discordUsername: req.user.discordUsername || null, discordAvatar: req.user.discordAvatar || null,
+  });
+  res.redirect(`https://${PRIMARY_HOST}/giris/tamam?k=${k}`);
+}));
+
+// duckdns: tmt.my.to'dan gelen kullanıcıyla Roblox bağlamayı başlat
+router.get('/tmt-sso/roblox', ssoLimit, wrap(async (req, res) => {
+  const back = `https://${PRIMARY_HOST}/hesap`;
+  const tok = await takeSsoToken(req.query.k, 'roblox-start');
+  if (!tok) return res.redirect(`${back}?hata=roblox`);
+  const user = await localUser(tok.discordId, tok);
   req.login(user, (err) => {
     if (err) return res.redirect(`${back}?hata=roblox`);
-    req.session.returnTo = `${back}?roblox=1`;
+    req.session.returnTo = '/tmt-sso/roblox-bitti';
     req.session.save(() => res.redirect('/auth/roblox'));
   });
+}));
+
+// duckdns: Roblox bağlandı → bilgiyi jetonla tmt.my.to'ya taşı
+router.get('/tmt-sso/roblox-bitti', ssoLimit, wrap(async (req, res) => {
+  const back = `https://${PRIMARY_HOST}/hesap`;
+  if (!req.user || !req.user.robloxId) return res.redirect(`${back}?hata=roblox`);
+  const k = await putSsoToken({
+    kind: 'roblox-done', discordId: String(req.user.discordId),
+    robloxId: String(req.user.robloxId), robloxUsername: req.user.robloxUsername || null,
+  });
+  res.redirect(`https://${PRIMARY_HOST}/giris/roblox-tamam?k=${k}`);
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -379,66 +424,51 @@ router.use((req, res, next) => {
 site.use(guard.guardAll);
 site.use(guard.securityHeaders);
 
-// Discord girişi tmt.my.to üzerinde doğrudan yapılır (ana alan adına gidilmez).
-// Discord uygulamasında kayıtlı yönlendirme adresi: https://tmt.my.to/auth/discord/callback
-// Roblox bağlama ise ana alan adında (ekoyildiz.duckdns.org) yapılıp tmt.my.to'ya geri dönülür.
-// Eski yönteme (ana alan adı üzerinden giriş) dönmek için: TMT_SSO_FALLBACK=1
-const passport = require('passport');
-const SSO_FALLBACK = process.env.TMT_SSO_FALLBACK === '1';
+// Giriş: Discord OAuth ekoyildiz.duckdns.org'da yapılır, jetonla tmt.my.to'ya dönülür.
 const loginLimit = guard.limit('login', 15, 60 * 1000);
-const tmtDiscordCallback = (req) => `https://${req.get('host')}/auth/discord/callback`;
-// Roblox bağlama ana alan adında yapılır (Roblox uygulamasında yalnızca o adres kayıtlı).
-const ROBLOX_LINK_ORIGIN = String(process.env.TMT_ROBLOX_LINK_ORIGIN || 'https://ekoyildiz.duckdns.org').replace(/\/+$/, '');
 
-site.get('/giris/discord', loginLimit, (req, res, next) => {
+site.get('/giris/discord', loginLimit, (req, res) => {
   if (req.tmtBase) return res.redirect(`/auth/discord?next=${encodeURIComponent(`${req.tmtBase}/hesap`)}`);
-  if (SSO_FALLBACK) {
-    if (!BASE_URL) return res.status(500).send('BASE_URL ayarlı değil.');
-    return res.redirect(`${BASE_URL}/auth/discord?next=${encodeURIComponent('/tmt-sso/devam')}`);
-  }
-  passport.authenticate('discord', { callbackURL: tmtDiscordCallback(req) })(req, res, next);
+  res.redirect(`${LOGIN_ORIGIN}/auth/discord?next=${encodeURIComponent('/tmt-sso/devam')}`);
 });
+// Eski geri dönüş adresleri: girişe yönlendir
+site.get(['/auth/discord/callback', '/giris/discord/geri'], loginLimit, (req, res) => res.redirect(`${req.tmtBase || ''}/giris/discord`));
 
-function discordCallback(req, res, next) {
-  if (req.tmtBase) return res.redirect(`${req.tmtBase}/hesap`);
-  passport.authenticate('discord', { callbackURL: tmtDiscordCallback(req), keepSessionInfo: true }, (err, user) => {
-    if (err || !user) {
-      if (err) console.warn('[TMTSite] Discord girişi başarısız:', err.message || err);
-      return res.redirect('/hesap?hata=giris');
-    }
-    req.logIn(user, { keepSessionInfo: true }, (loginErr) => {
-      if (loginErr) return res.redirect('/hesap?hata=giris');
-      touchProfile(user);
-      res.redirect('/hesap');
-    });
-  })(req, res, next);
-}
-site.get('/auth/discord/callback', loginLimit, discordCallback);
-site.get('/giris/discord/geri', loginLimit, discordCallback);
+site.get('/giris/tamam', loginLimit, wrap(async (req, res) => {
+  const base = req.tmtBase || '';
+  const tok = await takeSsoToken(req.query.k, 'login');
+  if (!tok) return res.redirect(`${base}/hesap?hata=giris`);
+  const user = await localUser(tok.discordId, tok);
+  req.login(user, (err) => {
+    if (err) return res.redirect(`${base}/hesap?hata=giris`);
+    touchProfile(user);
+    res.redirect(`${base}/hesap`);
+  });
+}));
 
-site.get('/giris/roblox', loginLimit, (req, res) => {
+site.get('/giris/roblox', loginLimit, wrap(async (req, res) => {
   if (req.tmtBase) return res.redirect(`/auth/roblox?next=${encodeURIComponent(`${req.tmtBase}/hesap`)}`);
   if (!req.user) return res.redirect('/giris/discord');
-  // Tek kullanımlık imzalı jetonla ana alan adında oturum açılır, Roblox bağlanır ve tmt.my.to'ya dönülür.
-  res.redirect(`${ROBLOX_LINK_ORIGIN}/tmt-sso/roblox?t=${encodeURIComponent(signSso(req.user._id))}`);
-});
-
-site.get('/giris/tamam', guard.limit('login', 15, 60 * 1000), wrap(async (req, res) => {
-  const data = verifySso(req.query.t);
-  if (!data) return res.redirect(`${req.tmtBase}/hesap?hata=giris`);
-  try {
-    await col('tmt_sso_nonces').insertOne({ _id: data.n, at: new Date() });
-  } catch (err) {
-    return res.redirect(`${req.tmtBase}/hesap?hata=giris`); // jeton daha önce kullanılmış
-  }
-  const User = require('../../models/User');
-  const user = await User.findById(data.u);
-  if (!user) return res.redirect(`${req.tmtBase}/hesap?hata=giris`);
-  req.login(user, (err) => {
-    if (err) return res.redirect(`${req.tmtBase}/hesap?hata=giris`);
-    touchProfile(user);
-    res.redirect(`${req.tmtBase}/hesap`);
+  const k = await putSsoToken({
+    kind: 'roblox-start', discordId: String(req.user.discordId),
+    discordUsername: req.user.discordUsername || null, discordAvatar: req.user.discordAvatar || null,
   });
+  res.redirect(`${LOGIN_ORIGIN}/tmt-sso/roblox?k=${k}`);
+}));
+
+site.get('/giris/roblox-tamam', loginLimit, wrap(async (req, res) => {
+  const tok = await takeSsoToken(req.query.k, 'roblox-done');
+  if (!tok) return res.redirect('/hesap?hata=roblox');
+  const user = await localUser(tok.discordId);
+  user.robloxId = tok.robloxId;
+  user.robloxUsername = tok.robloxUsername;
+  await user.save();
+  try { require('../../models/Store').saveStoreNow(); } catch (_) {}
+  if (req.user && String(req.user.discordId) === String(tok.discordId)) {
+    req.user.robloxId = tok.robloxId;
+    req.user.robloxUsername = tok.robloxUsername;
+  }
+  res.redirect('/hesap?roblox=1');
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -887,6 +917,56 @@ admin.get('/destek', wrap(async (req, res) => {
     id: t.ticketId, subject: t.subject, category: t.category, userId: t.userId, userName: t.userName,
     createdAt: t.createdAt, source: t.source || 'discord', channelId: t.channelId,
   })));
+}));
+
+// ── Ticket arşivi: kapanan / kanalı silinen tüm TMT ticketleri ve transferler ──
+admin.get('/arsiv', wrap(async (req, res) => {
+  const filter = {};
+  const tur = oneOf(str(req.query.tur, 20), ['transfer', 'destek', ''], '');
+  if (tur === 'transfer') filter.category = { $regex: 'transfer', $options: 'i' };
+  else if (tur === 'destek') filter.category = { $not: /transfer/i };
+  const durum = oneOf(str(req.query.durum, 20), ['kapali', 'acik', ''], '');
+  if (durum === 'kapali') filter.status = 'closed';
+  else if (durum === 'acik') filter.status = { $ne: 'closed' };
+  const q = str(req.query.q, 60);
+  if (q) {
+    const rx = { $regex: escapeRegex(q), $options: 'i' };
+    filter.$or = [{ _id: rx }, { subject: rx }, { userName: rx }, { claimedByName: rx }, { closedByName: rx }, { closeReason: rx }, { userId: q }];
+  }
+  const page = Math.max(0, Math.min(500, parseInt(req.query.sayfa, 10) || 0));
+  const PER = 30;
+  const c = col('tmt_ticket_archive');
+  const [items, total] = await Promise.all([
+    c.find(filter).sort({ closedAt: -1, lastActivityAt: -1, createdAt: -1 }).skip(page * PER).limit(PER).toArray(),
+    c.countDocuments(filter),
+  ]);
+  res.json({
+    total, page, perPage: PER,
+    items: items.map((t) => ({
+      id: t._id, subject: t.subject, category: t.category, status: t.status, source: t.source,
+      userId: t.userId, userName: t.userName, claimedByName: t.claimedByName, closedByName: t.closedByName,
+      closeReason: t.closeReason, ratingScore: t.ratingScore, createdAt: t.createdAt, closedAt: t.closedAt,
+      lastActivityAt: t.lastActivityAt, channelDeleted: !!t.channelDeleted, noHistory: !!t.noHistory,
+    })),
+  });
+}));
+
+admin.get('/arsiv/:id', wrap(async (req, res) => {
+  const id = str(req.params.id, 64);
+  const t = await col('tmt_ticket_archive').findOne({ _id: id });
+  if (!t) throw httpError(404, 'Arşiv kaydı bulunamadı.');
+  const messages = await col('tmt_ticket_archive_msgs').find({ ticketId: id }).sort({ at: 1 }).limit(3000).toArray();
+  res.json({
+    id: t._id, subject: t.subject, description: t.description, category: t.category, status: t.status, source: t.source,
+    userId: t.userId, userName: t.userName, claimedBy: t.claimedBy, claimedByName: t.claimedByName,
+    closedBy: t.closedBy, closedByName: t.closedByName, closeReason: t.closeReason,
+    ratingScore: t.ratingScore, ratingNote: t.ratingNote, createdAt: t.createdAt, closedAt: t.closedAt,
+    channelName: t.channelName, channelDeleted: !!t.channelDeleted,
+    messages: messages.map((m) => ({
+      id: m._id, at: m.at, authorId: m.authorId, authorName: m.authorName, avatar: m.avatar,
+      bot: !!m.bot || !!m.webhook, content: m.content, attachments: m.attachments || [],
+    })),
+  });
 }));
 
 apiRouter.use((req, res) => res.status(404).json({ error: 'Bulunamadı.' }));

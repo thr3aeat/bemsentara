@@ -2894,6 +2894,12 @@ async function handleCloseReasonModal(interaction) {
 
   // TMT ticketleri EkoYıldız personel sistemine (mod puanı, ticket görevi, istatistik) dahil değil.
   const isTmtClose = require("../services/tmtTicketConfig").isTmtTicket(ticket);
+  if (isTmtClose) {
+    // Kanal sonradan silinse bile konuşma sitedeki yönetim arşivinde kalsın
+    const archiveChannel = interaction.guild?.channels?.cache?.get(ticket.channelId)
+      || await interaction.guild?.channels?.fetch(ticket.channelId).catch(() => null);
+    require("../services/tmtTicketArchive").archiveOnClose(ticket, archiveChannel).catch(() => { });
+  }
 
   // Güven ve Performans Puanı Güncelleme (Ticket Kapatma)
   if (!isTmtClose) try {
@@ -3063,6 +3069,7 @@ async function handleRatingModal(interaction) {
     const tmt = require("../services/tmtTicketConfig");
     if (tmt.isTmtTicket(ticket)) {
       tmt.logTmtRating(ticket, { score, note, userTag: interaction.user.tag }); // arka planda; yanıt 3 sn'yi geçmesin
+      require("../services/tmtTicketArchive").upsertMeta(ticket, null).catch(() => { });
       const tmtStars = "⭐".repeat(score) + "☆".repeat(5 - score);
       return interaction.reply({
         content: `✅ Değerlendirmeniz ve geri bildiriminiz alındı! ${tmtStars} (${score}/5)\nTeşekkür ederiz.`,

@@ -877,6 +877,7 @@
       ['raporlar', 'Bildirimler', adminReports],
       ['yetkiler', 'Yetkiler & Kısıtlamalar', adminRoles],
       ['destek', 'Açık Talepler', adminSupport],
+      ['arsiv', 'Ticket Arşivi', adminArchive],
     ];
     var tabBar = h('div', { class: 'tabs', role: 'tablist' });
     function open(key) {
@@ -1102,6 +1103,114 @@
       });
       return h('div', null, h('p', { class: 'muted small', text: "Talepler Discord'daki TMT ticket sistemiyle ortaktır; yanıtlamak için Discord'daki kanalı kullanmanız önerilir." }), box);
     });
+  }
+
+  // ── Ticket arşivi (kapanan / kanalı silinen ticketler ve transferler) ────
+  function discordText(t) {
+    return String(t || '')
+      .replace(/<@&\d+>/g, '@rol')
+      .replace(/<@!?(\d+)>/g, '@kullanıcı')
+      .replace(/<#\d+>/g, '#kanal')
+      .replace(/<a?:(\w+):\d+>/g, ':$1:')
+      .replace(/<t:(\d+)(?::\w)?>/g, function (_, sec) { return fmtDate(new Date(Number(sec) * 1000), true); });
+  }
+  function adminArchive() {
+    var f = { tur: '', durum: 'kapali', q: '', sayfa: 0 };
+    var wrapBox = h('div');
+    var listBox = h('div', { class: 'card admin-list' });
+    var pager = h('div', { class: 'btn-row archive-pager' });
+    var chips = h('div', { class: 'chips' });
+    [['', 'Tümü'], ['transfer', 'Transferler'], ['destek', 'Destek']].forEach(function (c) {
+      chips.appendChild(h('button', { type: 'button', class: 'chip' + (f.tur === c[0] ? ' active' : ''), 'data-k': c[0], text: c[1], onclick: function () {
+        f.tur = c[0]; f.sayfa = 0;
+        chips.querySelectorAll('.chip').forEach(function (b) { b.classList.toggle('active', b.dataset.k === f.tur); });
+        load();
+      } }));
+    });
+    var durum = h('select', { class: 'input archive-select', 'aria-label': 'Durum', onchange: function () { f.durum = durum.value; f.sayfa = 0; load(); } },
+      h('option', { value: 'kapali', text: 'Kapananlar' }), h('option', { value: 'acik', text: 'Açık olanlar' }), h('option', { value: '', text: 'Hepsi' }));
+    var search = h('input', { class: 'input search', type: 'search', placeholder: 'Ticket no, konu, kullanıcı, yetkili ara…', maxlength: '60', 'aria-label': 'Arşivde ara' });
+    var t;
+    search.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { f.q = search.value.trim(); f.sayfa = 0; load(); }, 300); });
+
+    function load() {
+      clear(listBox).appendChild(spinner());
+      var qs = new URLSearchParams({ tur: f.tur, durum: f.durum, q: f.q, sayfa: String(f.sayfa) });
+      api('GET', '/yonetim/arsiv?' + qs).then(function (r) {
+        clear(listBox);
+        if (!r.items.length) listBox.appendChild(h('div', { class: 'empty', text: 'Bu filtreye uygun ticket yok.' }));
+        r.items.forEach(function (it) {
+          var transfer = /transfer/i.test(it.category || '');
+          listBox.appendChild(h('div', { class: 'row archive-row', role: 'button', tabindex: '0', onclick: function () { openTicket(it.id); }, onkeydown: function (e) { if (e.key === 'Enter') openTicket(it.id); } },
+            h('div', { class: 'grow' },
+              h('div', { class: 'chips' },
+                h('span', { class: 'badge' + (transfer ? ' accent' : ''), text: transfer ? 'Transfer' : (CAT_LABEL[it.category] || it.category || 'Destek') }),
+                h('span', { class: 'badge ' + (it.status === 'closed' ? 'bad' : 'ok'), text: it.status === 'closed' ? 'Kapalı' : 'Açık' }),
+                it.channelDeleted ? h('span', { class: 'badge', text: 'Kanal silindi' }) : null,
+                it.noHistory ? h('span', { class: 'badge warn', text: 'Mesaj kaydı yok' }) : null,
+                it.ratingScore ? h('span', { class: 'badge', text: '★ ' + it.ratingScore + '/5' }) : null),
+              h('b', { text: (it.subject || 'Konu yok') + ' · ' + it.id }),
+              h('div', { class: 'muted small', text: [
+                it.userName || it.userId,
+                it.claimedByName ? 'Üstlenen: ' + it.claimedByName : null,
+                it.closedByName ? 'Kapatan: ' + it.closedByName : null,
+                fmtDate(it.closedAt || it.lastActivityAt || it.createdAt, true),
+              ].filter(Boolean).join(' · ') })),
+            h('span', { class: 'go', text: 'Konuşmayı Aç →' })));
+        });
+        clear(pager);
+        var pages = Math.max(1, Math.ceil(r.total / r.perPage));
+        pager.appendChild(h('span', { class: 'muted small', text: r.total + ' kayıt · Sayfa ' + (r.page + 1) + '/' + pages }));
+        if (r.page > 0) pager.appendChild(h('button', { class: 'btn sm', type: 'button', text: '← Önceki', onclick: function () { f.sayfa--; load(); } }));
+        if (r.page + 1 < pages) pager.appendChild(h('button', { class: 'btn sm', type: 'button', text: 'Sonraki →', onclick: function () { f.sayfa++; load(); } }));
+      }).catch(function (e) { clear(listBox).appendChild(h('div', { class: 'empty', text: e.message })); });
+    }
+
+    var listView = h('div', null,
+      h('p', { class: 'muted small', text: 'Kapatılan ve kanalı silinen tüm TMT ticketleri ve transfer başvuruları burada saklanır.' }),
+      h('div', { class: 'toolbar' }, chips, h('div', { class: 'btn-row' }, durum, search)),
+      listBox, pager);
+
+    function openTicket(id) {
+      clear(wrapBox).appendChild(spinner());
+      api('GET', '/yonetim/arsiv/' + encodeURIComponent(id)).then(function (d) {
+        var transfer = /transfer/i.test(d.category || '');
+        var log = h('div', { class: 'chat-log archive-log' });
+        if (!d.messages.length) log.appendChild(h('div', { class: 'empty', text: 'Bu ticket için kaydedilmiş mesaj yok (arşiv sistemi kurulmadan önce kanalı silinmiş).' }));
+        d.messages.forEach(function (m) {
+          var staff = m.authorId && m.authorId !== d.userId && !m.bot;
+          log.appendChild(h('div', { class: 'msg' + (m.bot ? ' bot' : staff ? ' staff' : '') },
+            avatarImg(m.avatar, 'md'),
+            h('div', { class: 'bubble' },
+              h('div', { class: 'who', text: m.authorName + (m.bot ? ' · bot' : staff ? ' · yetkili' : m.authorId === d.userId ? ' · başvuran' : '') + ' · ' + fmtDate(m.at, true) }),
+              m.content ? renderMarkdown(discordText(m.content)) : null,
+              (m.attachments || []).map(function (a) {
+                return /^image\//.test(a.contentType || '')
+                  ? h('a', { href: a.url, target: '_blank', rel: 'noopener noreferrer' }, h('img', { class: 'archive-img', src: a.url, alt: a.name || '', loading: 'lazy', referrerpolicy: 'no-referrer' }))
+                  : h('a', { class: 'btn sm', href: a.url, target: '_blank', rel: 'noopener noreferrer', text: '📎 ' + (a.name || 'Dosya') });
+              }))));
+        });
+        var info = h('div', { class: 'info-list' },
+          h('div', null, h('div', { class: 'k', text: 'Başvuran' }), d.userId ? link('/profil/' + d.userId, null, h('b', { text: d.userName || d.userId })) : h('b', { text: d.userName || '-' })),
+          h('div', null, h('div', { class: 'k', text: 'Tür' }), h('div', { text: transfer ? 'Transfer' : (CAT_LABEL[d.category] || d.category || 'Destek') })),
+          h('div', null, h('div', { class: 'k', text: 'Açılış' }), h('div', { text: fmtDate(d.createdAt, true) })),
+          d.claimedByName ? h('div', null, h('div', { class: 'k', text: 'Üstlenen' }), h('div', { text: d.claimedByName })) : null,
+          d.closedAt ? h('div', null, h('div', { class: 'k', text: 'Kapanış' }), h('div', { text: fmtDate(d.closedAt, true) + (d.closedByName ? ' · ' + d.closedByName : '') })) : null,
+          d.closeReason ? h('div', null, h('div', { class: 'k', text: 'Kapanış sebebi' }), h('div', { text: d.closeReason })) : null,
+          d.ratingScore ? h('div', null, h('div', { class: 'k', text: 'Değerlendirme' }), h('div', { text: '★ ' + d.ratingScore + '/5' + (d.ratingNote ? ' — ' + d.ratingNote : '') })) : null);
+        clear(wrapBox).appendChild(h('div', null,
+          h('div', { class: 'toolbar' },
+            h('h2', { text: (d.subject || 'Konu yok') + ' · ' + d.id }),
+            h('button', { class: 'btn', type: 'button', text: '← Arşive Dön', onclick: function () { clear(wrapBox).appendChild(listView); } })),
+          h('div', { class: 'post-layout' },
+            h('aside', { class: 'card' }, h('h3', { text: 'Ticket Bilgileri' }), d.description ? h('p', { class: 'muted', text: d.description }) : null, info),
+            h('div', { class: 'card archive-chat' }, log))));
+      }).catch(function (e) { toast(e.message, 'bad'); clear(wrapBox).appendChild(listView); });
+    }
+
+    load();
+    wrapBox.appendChild(listView);
+    return wrapBox;
   }
 
   // ── Başlat ───────────────────────────────────────────────────────────────
