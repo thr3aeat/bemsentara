@@ -56,6 +56,48 @@ function findTransferRole(guild) {
     || null;
 }
 
+/** Üye Transfer Yetkilisi rolüne sahip mi? */
+function isTransferOfficer(member) {
+  if (!member?.guild) return false;
+  const role = findTransferRole(member.guild);
+  return Boolean(role && member.roles?.cache?.has(role.id));
+}
+
+/**
+ * TMT transfer ticketi: Transfer Yetkilisi rolündeki ilk kişi ticketi üstlenir.
+ * Kanala ilk yazan transfer yetkilisi otomatik üstlenmiş olur. Üstlenildiyse true döner.
+ */
+async function autoClaimTransferTicket(message) {
+  if (!message.guild || message.author?.bot || !isTmtGuildId(message.guild.id)) return false;
+  if (!isTransferOfficer(message.member)) return false;
+  const Ticket = require('../../models/Ticket');
+  const ticket = await Ticket.findOne({ channelId: message.channel.id }).catch(() => null);
+  if (!ticket || ticket.status === 'closed' || !isTransferTicket(ticket)) return false;
+  if (ticket.claimedBy || String(ticket.userId) === message.author.id) return false;
+
+  ticket.claimedBy = message.author.id;
+  ticket.claimedByName = message.member.displayName || message.author.username;
+  ticket.claimedAt = new Date();
+  await ticket.save();
+
+  await message.channel.send({
+    content: `🙋 **Transfer başvurusu üstlenildi.** Bu başvuruyla <@${message.author.id}> ilgileniyor.`,
+    allowedMentions: { users: [] },
+  }).catch(() => {});
+
+  try {
+    if (ticket.panelMessageId) {
+      const panel = await message.channel.messages.fetch(ticket.panelMessageId).catch(() => null);
+      if (panel) {
+        const { buildTicketPanelForMessage } = require('./ticketPanelService');
+        await panel.edit(buildTicketPanelForMessage(ticket, panel)).catch(() => {});
+      }
+    }
+  } catch (_) {}
+  console.log(`[TMT Ticket] ${ticket.ticketId} transfer ticketi ${ticket.claimedByName} tarafından otomatik üstlenildi.`);
+  return true;
+}
+
 /** Destek ticketlerini görecek moderasyon rolleri (bot/entegrasyon rolleri ve @everyone hariç). */
 function findModRoles(guild) {
   const MOD = PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.KickMembers | PermissionFlagsBits.BanMembers | PermissionFlagsBits.ManageMessages;
@@ -289,6 +331,8 @@ module.exports = {
   isTransferTicket,
   resolveTicketParent,
   findTransferRole,
+  isTransferOfficer,
+  autoClaimTransferTicket,
   buildStaffOverwrites,
   buildTmtTicketPanel,
   moveOpenTmtTicketsToParent,

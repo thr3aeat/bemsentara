@@ -2194,6 +2194,14 @@ async function handleButtonInteraction(interaction) {
       return interaction.reply({ content: `❌ Bu destek talebi zaten <@${ticket.claimedBy}> tarafından üstlenilmiş.`, ephemeral: true });
     }
 
+    // TMT transfer ticketlerini yalnızca Transfer Yetkilisi rolündekiler üstlenebilir
+    {
+      const tmtCfg = require("../services/tmtTicketConfig");
+      if (tmtCfg.isTmtTicket(ticket) && tmtCfg.isTransferTicket(ticket) && !tmtCfg.isTransferOfficer(interaction.member)) {
+        return interaction.reply({ content: "❌ Transfer başvurularını yalnızca **Transfer Yetkilisi** rolündekiler üstlenebilir.", ephemeral: true });
+      }
+    }
+
     ticket.claimedBy = interaction.user.id;
     ticket.claimedByName = interaction.user.username;
     await ticket.save();

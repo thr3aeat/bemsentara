@@ -1860,6 +1860,13 @@ function initializeDiscordHandlers(client) {
       console.error('[TMTGoc] komut hatası:', err.message);
     }
 
+    // ── TMT transfer ticketi: ilk yazan Transfer Yetkilisi üstlenir ───────────
+    try {
+      await require('../services/tmtTicketConfig').autoClaimTransferTicket(message);
+    } catch (err) {
+      console.error('[TMT Ticket] otomatik üstlenme hatası:', err.message);
+    }
+
     // ── TMT genel sohbet: selamlara karşılık ver ─────────────────────────────
     try {
       await require('../services/tmtGreetingService').handleTmtGreeting(message);
