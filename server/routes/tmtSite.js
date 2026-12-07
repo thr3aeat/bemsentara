@@ -421,6 +421,34 @@ router.use((req, res, next) => {
   next();
 });
 
+// ── Kopyalar arası iletim (canlı destek) ─────────────────────────────────────
+// İki Render servisi var; Discord'a yalnızca biri bağlı. Bağlı olmayan servis canlı destek isteklerini,
+// ortak MongoDB'de saklanan iç anahtarla bağlı olana iletir.
+let internalKeyCache = null;
+async function internalKey() {
+  if (internalKeyCache) return internalKeyCache;
+  const c = col('tmt_internal');
+  await c.updateOne({ _id: 'key' }, { $setOnInsert: { key: crypto.randomBytes(32).toString('hex'), at: new Date() } }, { upsert: true }).catch(() => {});
+  const doc = await c.findOne({ _id: 'key' });
+  internalKeyCache = doc?.key || null;
+  return internalKeyCache;
+}
+site.use(wrap(async (req, res, next) => {
+  const given = req.get('x-tmt-internal');
+  if (!given) return next();
+  const key = await internalKey().catch(() => null);
+  const a = Buffer.from(String(given)), b = Buffer.from(String(key || ''));
+  if (!key || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(403).json({ error: 'Yetkisiz.' });
+  req.tmtInternal = true;
+  const uid = digits(req.get('x-tmt-user'));
+  req.user = uid ? await localUser(uid, {
+    discordUsername: str(req.get('x-tmt-user-name'), 64) ? decodeURIComponent(req.get('x-tmt-user-name')) : null,
+    discordAvatar: /^https:\/\//.test(req.get('x-tmt-user-avatar') || '') ? req.get('x-tmt-user-avatar') : null,
+  }) : null;
+  req._tmtAccess = null;
+  next();
+}));
+
 site.use(guard.guardAll);
 site.use(guard.securityHeaders);
 
@@ -713,6 +741,42 @@ async function ownTicket(req) {
   if (ticket.userId !== String(req.user.discordId) && !a.admin) throw httpError(404, 'Talep bulunamadı.');
   return ticket;
 }
+
+// Bu kopya Discord'a bağlı değilse canlı destek isteklerini bağlı olan kopyaya ilet.
+const proxyToGateway = wrap(async (req, res, next) => {
+  if (req.tmtInternal || readyClient()) return next();
+  const a = await access(req);
+  if (!a.loggedIn) return next(); // needLogin kendi hatasını versin
+  const target = await require('../../bot/services/gatewayLock').ownerUrl().catch(() => null);
+  const key = target && await internalKey().catch(() => null);
+  if (!target || !key) return next();
+  const [fullPath, query] = req.originalUrl.split('?');
+  const apiPath = fullPath.slice(fullPath.indexOf('/api/') + 4); // ör. /destek/TMT-1/mesajlar
+  const qs = query ? `?${query}` : '';
+  const hasBody = !['GET', 'HEAD'].includes(req.method);
+  let r;
+  try {
+    r = await fetch(`${target}${PATH_PREFIX}/api${apiPath}${qs}`, {
+      method: req.method,
+      headers: {
+        'content-type': 'application/json',
+        'x-tmt-internal': key,
+        'x-tmt-user': String(req.user.discordId),
+        'x-tmt-user-name': encodeURIComponent(req.user.discordUsername || ''),
+        'x-tmt-user-avatar': req.user.discordAvatar || '',
+        'user-agent': 'tmt-site-internal',
+      },
+      body: hasBody ? JSON.stringify(req.body || {}) : undefined,
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (err) {
+    console.warn('[TMTSite] canlı destek iletimi başarısız:', err.message);
+    return next();
+  }
+  const text = await r.text();
+  res.status(r.status).type('json').send(text);
+});
+apiRouter.use(['/destek', '/yonetim/destek'], proxyToGateway);
 
 apiRouter.get('/destek', needLogin, readLimit, wrap(async (req, res) => {
   const Ticket = require('../../models/Ticket');

@@ -83,6 +83,7 @@ function isJailed(ip) {
 
 /** Tüm TMT site isteklerinin önünde: ceza kutusu + genel IP limiti. */
 function guardAll(req, res, next) {
+  if (req.tmtInternal) return next(); // diğer kopyadan iletilen (zaten sınırlanmış) istek
   if (isPreviewBot(req)) {
     const r = hit(`bot|${String(req.headers['user-agent']).slice(0, 40)}`, 1200, 60 * 1000);
     return r.ok ? next() : res.status(429).end();
@@ -109,6 +110,7 @@ function guardAll(req, res, next) {
 function limit(name, max, windowMs, by = 'ip') {
   return (req, res, next) => {
     if (isPreviewBot(req)) return next();
+    if (req.tmtInternal && by !== 'user') return next(); // iletilen istekte IP, ileten sunucununkidir
     const ip = clientIp(req);
     const who = by === 'user' && req.user?.discordId ? `u:${req.user.discordId}` : `ip:${ip}`;
     const r = hit(`${name}|${who}`, max, windowMs);

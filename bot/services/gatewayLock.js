@@ -32,6 +32,10 @@ const HOLDER = [
   crypto.randomBytes(4).toString('hex'),
 ].filter(Boolean).join('|');
 
+// Bu kopyanın dışarıdan erişilebilen adresi (Render bunu otomatik verir). Diğer kopya, Discord'a
+// bağlı olmadığında canlı destek gibi istekleri bu adrese iletir.
+const PUBLIC_URL = String(process.env.RENDER_EXTERNAL_URL || process.env.BASE_URL || '').replace(/\/+$/, '');
+
 let owner = !ENABLED; // kilit kapalıysa her zaman sahibiz
 let leaseUntil = 0;
 let renewTimer = null;
@@ -52,7 +56,7 @@ async function tryAcquire() {
   try {
     await c.updateOne(
       { _id: DOC_ID, $or: [{ holder: HOLDER }, { expiresAt: { $lt: now } }] },
-      { $set: { holder: HOLDER, expiresAt: now + LEASE_TTL_MS, renewedAt: new Date(now) }, $setOnInsert: { since: new Date(now) } },
+      { $set: { holder: HOLDER, url: PUBLIC_URL, expiresAt: now + LEASE_TTL_MS, renewedAt: new Date(now) }, $setOnInsert: { since: new Date(now) } },
       { upsert: true },
     );
     leaseUntil = now + LEASE_TTL_MS;
@@ -61,6 +65,15 @@ async function tryAcquire() {
     if (err && err.code === 11000) return false; // belge başkasında ve süresi dolmamış
     throw err;
   }
+}
+
+/** Discord bağlantısı şu an hangi kopyadaysa onun genel adresi (kira süresi dolmamışsa). */
+async function ownerUrl() {
+  const c = col();
+  if (!c) return null;
+  const doc = await c.findOne({ _id: DOC_ID }).catch(() => null);
+  if (!doc || !doc.url || doc.expiresAt < Date.now() || doc.holder === HOLDER) return null;
+  return doc.url;
 }
 
 async function currentHolder() {
@@ -129,4 +142,4 @@ async function releaseGateway() {
   if (c) await c.deleteOne({ _id: DOC_ID, holder: HOLDER }).catch(() => {});
 }
 
-module.exports = { waitForGateway, isGatewayOwner, releaseGateway, HOLDER };
+module.exports = { waitForGateway, isGatewayOwner, releaseGateway, ownerUrl, HOLDER, PUBLIC_URL };
