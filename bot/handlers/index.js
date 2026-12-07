@@ -1837,6 +1837,14 @@ function initializeDiscordHandlers(client) {
       console.error('[TMTDuyuru] komut hatası:', err.message);
     }
 
+    // ── Eski TMT sunucusundan yeni sunucuya göç DM'i (!tmtgoc) ──────────────
+    try {
+      const { handleTmtMigrationDmCommand } = require('../services/tmtMigrationDmService');
+      if (await handleTmtMigrationDmCommand(message)) return;
+    } catch (err) {
+      console.error('[TMTGoc] komut hatası:', err.message);
+    }
+
     // ── Gizli Easter Egg (Eko / Ege İzmirli Mesajı) ──────────────────────────
     try {
       const { handleEasterEggMessage } = require('../services/secretEasterEggService');
@@ -4284,6 +4292,12 @@ function initializeDiscordHandlers(client) {
     if (interaction.isButton() && interaction.customId.startsWith("wtb_mode:")) {
       return require("../services/webTicketBridge").handleModeButton(interaction)
         .catch(err => console.error("[webTicketBridge] mod butonu:", err.message));
+    }
+
+    // TMT göç DM'i: "Katıldıktan Sonra Rolümü Geri Al" (DM'de gelir)
+    if (interaction.isButton() && interaction.customId === "tmt_goc_rol_geri") {
+      return require("../services/tmtMigrationDmService").handleRoleRestoreButton(interaction)
+        .catch(err => console.error("[TMTGoc] rol butonu:", err?.message));
     }
 
     if (interaction.isButton() && interaction.customId.startsWith("ekoforum_")) {
