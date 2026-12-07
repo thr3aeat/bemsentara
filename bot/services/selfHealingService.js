@@ -238,6 +238,8 @@ function createSupervisor(options = {}) {
     register(name, {
       failThreshold: 6, // ~90 sn: discord.js'in kendi yeniden bağlanmasına süre tanı
       check: async () => {
+        // Discord kilidi başka kopyadaysa bu süreç bilerek bağlı değil: onarmaya çalışma (çift bağlantı olur).
+        if (!require('./gatewayLock').isGatewayOwner()) return { ok: true, detail: 'yedek mod (Discord başka kopyada)' };
         if (!client.readyTimestamp) return { ok: true, detail: 'ilk bağlantı bekleniyor' };
         const ok = client.isReady() && client.ws && client.ws.status === 0 && !Number.isNaN(client.ws.ping) && client.ws.ping !== -1;
         if (!ok) {
@@ -266,6 +268,7 @@ function createSupervisor(options = {}) {
         return { ok: true, detail: null };
       },
       heal: async () => {
+        if (!require('./gatewayLock').isGatewayOwner()) return;
         try { await client.destroy(); } catch (_) { /* zaten kopuk olabilir */ }
         await client.login(token);
         lastGatewayAt = Date.now();

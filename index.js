@@ -441,7 +441,23 @@ async function start() {
       }
     };
 
-    connectDiscord();
+    // Aynı token birden fazla yerde (ör. iki Render hesabı) çalışıyorsa Discord'a yalnızca biri bağlansın;
+    // diğeri yedekte bekler (site çalışır, kod güncellemelerini alır) ve lider düşerse devralır.
+    const gatewayLock = require("./bot/services/gatewayLock");
+    try { require("./bot/services/gitAutoDeployWatcher").startGitAutoDeployWatcher(30000); } catch (_) {}
+    process.prependListener("SIGTERM", () => { gatewayLock.releaseGateway().catch(() => {}); });
+    process.prependListener("SIGINT", () => { gatewayLock.releaseGateway().catch(() => {}); });
+    const startDiscordWithLock = async () => {
+      await gatewayLock.waitForGateway({
+        onLost: async () => {
+          try { await discordBot.destroy(); } catch (_) {}
+          // Kilit tekrar alınınca yeniden bağlan
+          setTimeout(() => startDiscordWithLock().catch(e => logger.error("[GatewayLock] yeniden başlatma:", e)), 1000);
+        },
+      });
+      await connectDiscord();
+    };
+    startDiscordWithLock().catch(err => logger.error("[GatewayLock] başlatma hatası:", err));
   } catch (err) {
     logger.error("Başlatma hatası:", err);
     process.exit(1);
