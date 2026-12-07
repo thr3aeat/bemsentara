@@ -29,7 +29,6 @@ const IMAGE_PATH = path.join(__dirname, '..', 'assets', IMAGE_NAME);
 const BAN_REASON = 'Honeypot: tuzak kanala mesaj gönderdi (spam bot / ele geçirilmiş hesap şüphesi)';
 const DAY = 24 * 60 * 60 * 1000;
 const UNBAN_LINK_TTL = 14 * DAY;      // DM'deki "Yasağımı Kaldır" linki bu süre geçerli
-const SELF_UNBAN_COOLDOWN = 7 * DAY;  // Kendi yasağını kaldıran biri bu süre içinde tekrar yakalanırsa link verilmez
 
 // ── Kalıcı istatistik ────────────────────────────────────────────────────────
 function getMeta() {
@@ -225,10 +224,10 @@ function checkUnbanLink({ u, i, s }) {
   return { issuedAt };
 }
 
+// Kendi yasağını kaldırma hakkı yalnızca bir kez: 2. yakalanışta yasak kalıcıdır.
 function canSelfUnban(userId) {
   const meta = getMeta();
-  const last = meta?.selfUnbans?.[userId];
-  return !last || Date.now() - new Date(last).getTime() > SELF_UNBAN_COOLDOWN;
+  return !meta?.selfUnbans?.[userId];
 }
 
 async function getUnbanInfo(client, query) {
@@ -262,9 +261,9 @@ async function selfUnban(client, query) {
       return { ok: false, error: 'Bu yasak tuzak kanal yüzünden verilmemiş; buradan kaldırılamaz. Moderatörlerle iletişime geç.' };
     }
     if (!canSelfUnban(userId)) {
-      return { ok: false, error: 'Kısa süre içinde tekrar yakalandığın için yasağını kendin kaldıramazsın. Moderatörlerle iletişime geç.' };
+      return { ok: false, error: 'Bu hakkı daha önce kullandın. Tuzak kanala 2. kez yazdığın için yasağın kalıcıdır.' };
     }
-    await guild.bans.remove(userId, 'Honeypot: kullanıcı reCAPTCHA ile doğrulayıp yasağını kaldırdı');
+    await guild.bans.remove(userId, 'Honeypot: kullanıcı kuralları kabul edip robot doğrulamasıyla yasağını kaldırdı (tek hak)');
     const meta = getMeta();
     if (meta) {
       meta.selfUnbans = { ...(meta.selfUnbans || {}), [userId]: new Date().toISOString() };
@@ -306,15 +305,23 @@ function buildBanDm(guildName, unbanUrl) {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
       '**Gerçek bir kişiysen yasağını hemen kaldırabilirsin:**\n' +
       '1. Aşağıdaki **Yasağımı Kaldır** butonuna bas.\n' +
-      '2. Açılan sayfada **Ben robot değilim** kutucuğunu işaretle.\n' +
-      '3. Yasağın kalkar ve sunucuya geri dönmen için davet linki verilir.\n\n' +
-      'Bu mesajı sen göndermediysen hesabın ele geçirilmiş olabilir: **Discord şifreni değiştir** ve ' +
-      'iki adımlı doğrulamayı aç.'
+      '2. Açılan sayfada kuralları kabul et ve **Ben robot değilim** kutucuğunu işaretle.\n' +
+      '3. Yasağın kalkar ve sunucu davet linki otomatik açılır.'
+    ))
+    .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      '**Geri dönerken şunları kabul etmiş olursun:**\n' +
+      '- Tuzak kanala **bir daha mesaj yazmayacaksın**.\n' +
+      '- NSFW ve benzeri botlara, ne olduğunu bilmeden **hesabında yetki/erişim izni vermeyeceksin**.\n' +
+      '- Yetki verirsen ve hesabın ele geçirilip reklam atarsa, **2. seferde kalıcı olarak yasaklanırsın**; ' +
+      'bu buton bir daha gelmez.\n\n' +
+      'Bu mesajı sen göndermediysen hesabın ele geçirilmiş olabilir: **Discord şifreni değiştir**, iki adımlı ' +
+      'doğrulamayı aç ve *Ayarlar → Yetkili Uygulamalar* bölümünden tanımadığın uygulamaların yetkisini kaldır.'
     ))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setLabel('Yasağımı Kaldır').setStyle(ButtonStyle.Link).setURL(unbanUrl)
     ))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Link 14 gün geçerlidir ve yalnızca sana özeldir.'));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Link 14 gün geçerlidir, yalnızca sana özeldir ve bir kez kullanılabilir.'));
   return {
     components: [container],
     files: [new AttachmentBuilder(IMAGE_PATH, { name: IMAGE_NAME })],
@@ -347,7 +354,7 @@ async function handleHoneypotMessage(message, client) {
     } else {
       const { sendAppealDM } = require('./banAppeal');
       await sendAppealDM(message.author, message.guild.name, message.guild.id,
-        'Tuzak (honeypot) kanalına tekrar mesaj gönderdi.', 'ban');
+        'Tuzak (honeypot) kanalına 2. kez mesaj gönderdi; kendi yasağını kaldırma hakkı daha önce kullanıldığı için yasak kalıcıdır.', 'ban');
     }
   } catch (_) {}
 
