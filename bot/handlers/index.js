@@ -1119,6 +1119,15 @@ function initializeDiscordHandlers(client) {
       if (newMember.guild.id === TMT_GUILD_ID) {
         const { logTMTMemberUpdate } = require("../services/tmtLogger");
         logTMTMemberUpdate(oldMember, newMember);
+
+        // TMT otomatik katman çizgi (ayırıcı) rol sistemi
+        const rolesChanged = !oldMember.roles.cache.equals(newMember.roles.cache);
+        if (rolesChanged) {
+          const { enforceTmtRoleDividers } = require("../services/tmtDividerService");
+          await enforceTmtRoleDividers(newMember).catch(err => {
+            console.error("[guildMemberUpdate] enforceTmtRoleDividers error:", err.message);
+          });
+        }
       } else if (newMember.guild.id === GUILD2_ID) {
         const { logEkoMemberUpdate } = require("../services/ekoLogger");
         logEkoMemberUpdate(oldMember, newMember);
