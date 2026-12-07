@@ -317,3 +317,19 @@ textarea.input.tall { min-height: 420px; font-family: ui-monospace, SFMono-Regul
   .card.pad-lg { padding: 20px; }
   .section { padding: 48px 0; }
 }
+
+/* ── Marka ikonları (beyaz) ─────────────────────────── */
+.ico-svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+.social.icon-only { padding: 8px; border-radius: 10px; }
+.brand-discord, .brand-roblox, .brand-youtube, .brand-instagram, .brand-tiktok, .brand-x, .brand-twitch, .brand-link { color: #fff !important; border-color: transparent !important; }
+.brand-discord { background: #5865f2 !important; }
+.brand-roblox { background: #0b0d12 !important; border-color: rgba(255,255,255,.18) !important; }
+.brand-youtube { background: #ff0033 !important; }
+.brand-instagram { background: linear-gradient(45deg, #f58529, #dd2a7b 50%, #8134af) !important; }
+.brand-tiktok { background: #010101 !important; border-color: rgba(255,255,255,.18) !important; }
+.brand-x { background: #000 !important; border-color: rgba(255,255,255,.18) !important; }
+.brand-twitch { background: #9146ff !important; }
+.brand-link { background: #3a4050 !important; }
+.brand-discord:hover, .brand-roblox:hover, .social[class*="brand-"]:hover { filter: brightness(1.12); }
+.linked .ico .ico-svg { width: 20px; height: 20px; }
+@media (max-width: 820px) { .nav .social.icon-only { align-self: flex-start; } }
