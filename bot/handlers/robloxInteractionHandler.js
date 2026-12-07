@@ -60,7 +60,8 @@ async function sendRobloxLog(interaction, embed) {
 // Sadece grup yönetimi menü kanallarında tam yetkili kullanıcılar (başka yerde yetkisi yok)
 const GROUP_MENU_FULL_ACCESS_USER_IDS = ["1388157299222122558"];
 const GROUP_MENU_CHANNEL_IDS = [
-  "1514659720751874150", // Roblox yönetim
+  "1579261102460633279", // TMT #roblox-grup-yönetimi
+  "1514659720751874150", // Eski Roblox yönetim
   "1533833217671430315", // EkoYıldız
   "1514676815489138789", // Müttefik
   "1514678279087587440", // BEM
@@ -70,7 +71,7 @@ function isUserAuthorized(member, user, channelId = null) {
   const { ADMIN_IDS } = require("../../config");
   const { mapChannelId } = require("../config/tmtIdMap");
   const uid = String((user && user.id) || (member && member.id) || (member && member.user && member.user.id) || "");
-  if (uid === "1031620522406072350") return true;
+  if (uid === "1031620522406072350" || uid === "1488566917387129045") return true;
   if (uid && ADMIN_IDS.includes(uid)) return true;
   const resolvedMenuChannels = GROUP_MENU_CHANNEL_IDS.map((id) => mapChannelId(id));
   if (uid && channelId && GROUP_MENU_FULL_ACCESS_USER_IDS.includes(uid) && (GROUP_MENU_CHANNEL_IDS.includes(String(channelId)) || resolvedMenuChannels.includes(String(channelId)))) return true;

@@ -247,6 +247,8 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMT ServerGuide] hata:", err.message));
       require("../services/tmtTransferService").ensureTransferPanel(client)
         .catch(err => console.error("[TMTTransfer] panel:", err.message));
+      require("../services/robloxGroupManager").ensureRobloxManagementMenu(client)
+        .catch(err => console.error("[TMT RobloxMenu] panel:", err.message));
       require("../services/tmtSubServerSyncService").ensureTmtSubServerVerifyPanels(client)
         .catch(err => console.error("[TMT SubVerify] hata:", err.message));
     }, 12000);
