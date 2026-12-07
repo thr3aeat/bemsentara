@@ -198,72 +198,32 @@ router.get("/auth/discord/callback", passport.authenticate("discord", { failureR
   res.redirect(takeReturnTo(req, "/dashboard"));
 });
 
-async function tryGroupAdminLogin(req, res, usernameInput, passwordInput) {
-  const ip = getClientIp(req);
-  const brute = checkLoginBruteForce(ip);
-  if (!brute.allowed) {
-    res.status(429).json({ error: brute.error });
-    return true;
+// Eski, koda gömülü grup yöneticisi girişi kaldırıldı (kullanıcı adı/şifre kaynak kodda açıktı).
+// O hesaba ait kalıntıları temizle: grup yöneticisi kayıtları silinir, sahte kullanıcı kilitlenir.
+const LEGACY_GROUP_ADMIN_NAMES = ["bugrupyönetimikullaniciadi", "bugrupyonetimikullaniciadi"];
+function purgeLegacyGroupAdmin() {
+  try {
+    const { groupAdmins, users, saveStoreNow } = require("../../models/Store");
+    let changed = false;
+    for (const name of LEGACY_GROUP_ADMIN_NAMES) {
+      if (groupAdmins.findOne({ username: name })) { groupAdmins.remove({ username: name }); changed = true; }
+      for (const key of ["username", "discordUsername"]) {
+        for (const u of users.find({ [key]: name }) || []) {
+          if (u.isGroupAdmin || u.isAuthorized || !u.isBanned) {
+            users.update({ _id: u._id }, { isGroupAdmin: false, isAuthorized: false, isBanned: true, banReason: "Eski ortak yönetici hesabı kapatıldı." });
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) { saveStoreNow(); console.log("[AUTH] Eski ortak grup yöneticisi hesabı temizlendi."); }
+  } catch (err) {
+    console.warn("[AUTH] Eski grup yöneticisi temizliği:", err.message);
   }
-
-  const u = String(usernameInput || '').trim().toLowerCase();
-  const p = String(passwordInput || '').trim();
-
-  const isUserMatch = u === "bugrupyönetimikullaniciadi" || u === "bugrupyonetimikullaniciadi";
-  if (!isUserMatch) return false;
-
-  const isPassMatch = p === "bugrupyönetimisifresi" || p === "bugrupyonetimisifresi";
-  if (!isPassMatch) {
-    recordFailedLogin(ip, u);
-    res.status(401).json({ error: "Geçersiz grup yöneticisi şifresi!" });
-    return true;
-  }
-
-  clearFailedLogin(ip);
-
-  const { groupAdmins, saveStoreNow } = require("../../models/Store");
-  if (!groupAdmins.findOne({ username: "bugrupyönetimikullaniciadi" })) {
-    groupAdmins.create({ username: "bugrupyönetimikullaniciadi", createdAt: new Date() });
-  }
-  if (!groupAdmins.findOne({ username: "bugrupyonetimikullaniciadi" })) {
-    groupAdmins.create({ username: "bugrupyonetimikullaniciadi", createdAt: new Date() });
-  }
-
-  let user = await User.findOne({
-    $or: [
-      { username: "bugrupyönetimikullaniciadi" },
-      { discordUsername: "bugrupyönetimikullaniciadi" },
-      { username: "bugrupyonetimikullaniciadi" },
-      { discordUsername: "bugrupyonetimikullaniciadi" }
-    ]
-  });
-
-  if (!user) {
-    user = await User.create({
-      username: "bugrupyönetimikullaniciadi",
-      discordUsername: "bugrupyönetimikullaniciadi",
-      discordId: "99911517908",
-      isAuthorized: true,
-      isGroupAdmin: true
-    });
-  } else {
-    user.isGroupAdmin = true;
-    await user.save();
-  }
-
-  saveStoreNow();
-
-  req.login(user, (err) => {
-    if (err) return res.status(500).json({ error: "Oturum açma hatası." });
-    try {
-      logger.log("[AUTH] Grup Yöneticisi (bugrupyönetimikullaniciadi) siteye giriş yaptı.", "auth");
-    } catch (_) {}
-    logWebLogin(user, req);
-    return res.json({ success: true, message: "Grup Yöneticisi olarak başarıyla giriş yapıldı!", redirectUrl: "/group-admin", user });
-  });
-
-  return true;
 }
+// Store MongoDB'den yüklendikten sonra çalışsın
+setTimeout(purgeLegacyGroupAdmin, 30 * 1000).unref();
+setTimeout(purgeLegacyGroupAdmin, 3 * 60 * 1000).unref();
 
 // Password-based login endpoint
 router.post("/auth/login-password", async (req, res) => {
@@ -274,8 +234,6 @@ router.post("/auth/login-password", async (req, res) => {
   }
 
   const { password, username } = req.body;
-
-  if (await tryGroupAdminLogin(req, res, username, password)) return;
 
   if (!password || password.length !== 6 || !/^\d+$/.test(password)) {
     recordFailedLogin(ip, username);
@@ -396,7 +354,6 @@ router.post("/auth/login-pin", async (req, res) => {
 
   try {
     const { username, pin } = req.body;
-    if (await tryGroupAdminLogin(req, res, username, pin)) return;
     if (!username || !pin) {
       recordFailedLogin(ip, username);
       return res.status(400).json({ error: "Kullanıcı adı ve şifre gereklidir." });
@@ -758,7 +715,6 @@ router.post("/api/auth/verify-code", async (req, res) => {
 // Custom Password Login
 router.post("/api/auth/site-login", async (req, res) => {
   const { username, password, rememberMe } = req.body;
-  if (await tryGroupAdminLogin(req, res, username, password)) return;
   if (!username || !password) return res.status(400).json({ error: "Kullanıcı adı ve şifre gereklidir." });
 
   try {

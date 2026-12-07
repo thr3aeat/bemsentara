@@ -112,8 +112,6 @@ function renderPlatformHeader({ user = null, activePath = '', theme = 'dark', au
       const isGrpAdmin = user && (
         isOwner ||
         user.isGroupAdmin ||
-        uName === "bugrupyönetimikullaniciadi" ||
-        uName === "bugrupyonetimikullaniciadi" ||
         (user.discordUsername && groupAdmins && groupAdmins.findOne({ username: user.discordUsername })) ||
         (user.username && groupAdmins && groupAdmins.findOne({ username: user.username })) ||
         (uName && groupAdmins && groupAdmins.findOne({ username: uName }))

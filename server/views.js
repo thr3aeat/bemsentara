@@ -35,8 +35,6 @@ function _layout(title, user, content, extraHead = '', activePath = '') {
   const isGrpAdmin = user && (
     isOwner ||
     user.isGroupAdmin ||
-    uName === "bugrupyönetimikullaniciadi" ||
-    uName === "bugrupyonetimikullaniciadi" ||
     (user.discordUsername && groupAdmins.findOne({ username: user.discordUsername })) ||
     (user.username && groupAdmins.findOne({ username: user.username })) ||
     (uName && groupAdmins.findOne({ username: uName }))

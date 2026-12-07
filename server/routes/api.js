@@ -4311,8 +4311,6 @@ function requireGroupAdmin(req, res) {
   const isOwner = uName === "ekoyildiz_";
   const isAdmin = isOwner ||
     req.user.isGroupAdmin ||
-    uName === "bugrupyönetimikullaniciadi" ||
-    uName === "bugrupyonetimikullaniciadi" ||
     groupAdmins.findOne({ username: uName }) ||
     (req.user.discordUsername && groupAdmins.findOne({ username: req.user.discordUsername.toLowerCase() }));
   if (!isAdmin) {

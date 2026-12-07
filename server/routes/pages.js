@@ -887,8 +887,6 @@ router.get("/group-admin", async (req, res) => {
   const { groupAdmins } = require("../../models/Store");
   const isAdmin = isOwner ||
     req.user.isGroupAdmin ||
-    uName === "bugrupyönetimikullaniciadi" ||
-    uName === "bugrupyonetimikullaniciadi" ||
     groupAdmins.findOne({ username: uName }) ||
     (req.user.discordUsername && groupAdmins.findOne({ username: req.user.discordUsername.toLowerCase() }));
 
@@ -896,7 +894,7 @@ router.get("/group-admin", async (req, res) => {
     return res.redirect("/");
   }
 
-  res.send(renderGroupAdminPage(req.user, isOwner || uName === "bugrupyönetimikullaniciadi" || uName === "bugrupyonetimikullaniciadi"));
+  res.send(renderGroupAdminPage(req.user, isOwner));
 });
 
 router.get("/leaderboard", (req, res) => {
