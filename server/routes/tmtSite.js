@@ -428,6 +428,19 @@ apiRouter.get('/istatistik', readLimit, wrap(async (req, res) => {
   res.json(await getStats());
 }));
 
+// ── Yasal metinler ───────────────────────────────────────────────────────
+apiRouter.get('/yasal', readLimit, (req, res) => {
+  const legal = require('../services/tmtLegal');
+  res.json({ updated: legal.UPDATED, docs: legal.list() });
+});
+apiRouter.get('/yasal/:slug', readLimit, (req, res) => {
+  const legal = require('../services/tmtLegal');
+  const doc = legal.get(str(req.params.slug, 40));
+  if (!doc) throw httpError(404, 'Metin bulunamadı.');
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ ...doc, updated: legal.UPDATED, docs: legal.list() });
+});
+
 // ── Profil ────────────────────────────────────────────────────────────────
 apiRouter.get('/profil/:id', readLimit, wrap(async (req, res) => {
   const id = digits(req.params.id);
@@ -826,17 +839,165 @@ admin.get('/destek', wrap(async (req, res) => {
 apiRouter.use((req, res) => res.status(404).json({ error: 'Bulunamadı.' }));
 
 // ── Sayfalar: tek HTML, istemci tarafı yönlendirme ─────────────────────────
+// Discord/WhatsApp/X önizlemeleri için her sayfaya özel og etiketleri basılır.
+const ogCard = require('../services/tmtOgCard');
+const legal = require('../services/tmtLegal');
+const THEME_COLOR = '#c46fc0';
+
 let indexTemplate = null;
-function renderIndex(base) {
+function loadTemplate() {
   if (!indexTemplate || process.env.NODE_ENV !== 'production') indexTemplate = fs.readFileSync(INDEX_FILE, 'utf8');
-  return indexTemplate.replace(/%BASE%/g, base).replace(/%V%/g, ASSET_VERSION).replace(/%DISCORD_GUILD%/g, String(config.TMT_GUILD_ID || ''));
+  return indexTemplate;
 }
 
-site.get('*', guard.limit('sayfa', 90, 60 * 1000), (req, res) => {
+const attr = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const oneLine = (s, max) => {
+  const t = String(s || '').replace(/[#*_>`~\[\]()!|-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+};
+
+const hostOrigin = (req) => `${req.protocol}://${req.get('host')}`;
+const origin = (req) => `${hostOrigin(req)}${req.tmtBase || ''}`;
+
+async function pageMeta(req) {
+  const o = origin(req);
+  const p = req.path.replace(/\/+$/, '') || '/';
+  const banner = `${hostOrigin(req)}/public/tmt/og-banner.jpg`;
+  const m = { title: 'TMT', siteName: 'TMT', description: '', image: banner, type: 'website', url: `${o}${p === '/' ? '/' : p}` };
+  const content = await getContent().catch(() => DEFAULT_CONTENT);
+
+  let mm;
+  if (p === '/') {
+    m.title = `TMT — ${content.hero?.title || 'Yeni evimiz, yeni TMT.'}`;
+    m.description = content.hero?.subtitle || '';
+  } else if (p === '/wiki') {
+    m.title = 'TMT Wiki';
+    m.siteName = 'TMT Wiki';
+    m.description = 'TMT topluluğunun geçmişi, branşları, birimleri ve departmanları. Topluluğun yazdığı TMT ansiklopedisi.';
+  } else if ((mm = p.match(/^\/wiki\/([A-Za-z0-9_-]{1,64})$/)) && mm[1] !== 'yaz') {
+    const post = await col('tmt_wiki_posts').findOne({ _id: mm[1], status: 'published' }, { projection: { content: 0 } }).catch(() => null);
+    if (post) {
+      m.title = post.title;
+      m.siteName = `TMT Wiki${post.category ? ` · ${post.category}` : ''}`;
+      m.description = post.summary || `${post.authorName || 'TMT'} tarafından yazıldı.`;
+      m.image = `${o}/og/wiki/${encodeURIComponent(post._id)}.png?v=${new Date(post.updatedAt || 0).getTime().toString(36)}`;
+      m.type = 'article';
+      m.author = post.authorName || '';
+    } else {
+      m.title = 'TMT Wiki';
+      m.siteName = 'TMT Wiki';
+      m.description = 'Bu yazı bulunamadı veya henüz yayımlanmadı.';
+    }
+  } else if ((mm = p.match(/^\/profil\/(\d{5,22})$/))) {
+    const prof = await col('tmt_profiles').findOne({ _id: mm[1] }).catch(() => null);
+    if (prof) {
+      m.title = `${prof.name} — TMT Profili`;
+      m.description = prof.bio || 'TMT topluluğunun bir üyesi.';
+      m.image = `${o}/og/profil/${prof._id}.png?v=${oneLine(prof.avatar, 200).length.toString(36)}${String(prof.bio || '').length.toString(36)}`;
+      m.type = 'profile';
+    } else {
+      m.title = 'TMT Profili';
+      m.description = 'Bu kullanıcı TMT sitesine henüz giriş yapmamış.';
+    }
+  } else if (p.startsWith('/canli-destek')) {
+    m.title = 'TMT Canlı Destek';
+    m.description = "Sorunun mu var? Siteden canlı destek talebi aç, TMT ekibi Discord'daki talebinle aynı yerden sana yanıt versin.";
+  } else if ((mm = p.match(/^\/yasal(?:\/([a-z0-9-]{1,40}))?$/))) {
+    const doc = mm[1] ? legal.get(mm[1]) : null;
+    m.title = doc ? `${doc.title} — TMT` : 'TMT Yasal Metinler';
+    m.siteName = 'TMT Yasal';
+    m.description = doc ? doc.summary : 'TMT hizmet şartları, gizlilik politikası, KVKK aydınlatma metni ve topluluk kuralları.';
+  } else if (p === '/hesap') {
+    m.title = 'Hesabım — TMT';
+    m.description = 'Discord ve Roblox hesabınla TMT sitesine giriş yap.';
+  } else if (p.startsWith('/yonetim')) {
+    m.title = 'Yönetim — TMT';
+    m.description = 'TMT site yönetim paneli.';
+  }
+  m.description = oneLine(m.description || content.hero?.subtitle || 'TMT — Roblox Türk askeri topluluğu.', 280);
+  m.title = oneLine(m.title, 120) || 'TMT';
+  return m;
+}
+
+function metaHtml(m) {
+  const large = true;
+  const tags = [
+    `<meta name="description" content="${attr(m.description)}">`,
+    `<meta name="theme-color" content="${THEME_COLOR}">`,
+    `<meta property="og:type" content="${attr(m.type)}">`,
+    `<meta property="og:site_name" content="${attr(m.siteName)}">`,
+    `<meta property="og:title" content="${attr(m.title)}">`,
+    `<meta property="og:description" content="${attr(m.description)}">`,
+    `<meta property="og:url" content="${attr(m.url)}">`,
+    `<meta property="og:image" content="${attr(m.image)}">`,
+    `<meta property="og:image:width" content="1200">`,
+    `<meta property="og:image:height" content="630">`,
+    `<meta property="og:locale" content="tr_TR">`,
+    `<meta name="twitter:card" content="${large ? 'summary_large_image' : 'summary'}">`,
+    `<meta name="twitter:title" content="${attr(m.title)}">`,
+    `<meta name="twitter:description" content="${attr(m.description)}">`,
+    `<meta name="twitter:image" content="${attr(m.image)}">`,
+  ];
+  if (m.author) tags.push(`<meta property="article:author" content="${attr(m.author)}">`);
+  return tags.join('\n  ');
+}
+
+// Dinamik önizleme görselleri
+const ogLimit = guard.limit('og', 30, 60 * 1000);
+function sendPng(res, buf) {
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.type('png');
+  res.end(buf);
+}
+function fallbackBanner(res) {
+  res.set('Cache-Control', 'public, max-age=600');
+  res.sendFile(path.join(__dirname, '..', 'public', 'tmt', 'og-banner.jpg'));
+}
+
+site.get('/og/wiki/:id.png', ogLimit, wrap(async (req, res) => {
+  const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64), status: 'published' }, { projection: { content: 0 } });
+  if (!post) return fallbackBanner(res);
+  try {
+    sendPng(res, await ogCard.renderWikiCard(post, { siteHost: req.get('host') }));
+  } catch (e) {
+    console.error('[TMTSite] og wiki:', e.message);
+    fallbackBanner(res);
+  }
+}));
+
+site.get('/og/profil/:id.png', ogLimit, wrap(async (req, res) => {
+  const id = digits(req.params.id);
+  const prof = id ? await col('tmt_profiles').findOne({ _id: id }) : null;
+  if (!prof) return fallbackBanner(res);
+  try {
+    const [info, role] = await Promise.all([
+      discord.getMemberInfo(id).catch(() => ({})),
+      col('tmt_site_roles').findOne({ _id: id }).catch(() => null),
+    ]);
+    const siteRole = isEnvAdmin(id) || info.isAdmin ? 'admin' : (role?.role || (info.isWikiRole ? 'writer' : null));
+    const roleLabel = siteRole === 'admin' ? 'TMT Yönetimi' : siteRole === 'writer' ? 'Wiki Yazarı' : (info.inGuild ? 'TMT Üyesi' : '');
+    sendPng(res, await ogCard.renderProfileCard(prof, { roleLabel, siteHost: req.get('host') }));
+  } catch (e) {
+    console.error('[TMTSite] og profil:', e.message);
+    fallbackBanner(res);
+  }
+}));
+
+site.get('*', guard.limit('sayfa', 90, 60 * 1000), wrap(async (req, res) => {
   if (!req.accepts('html')) return res.status(404).end();
+  const base = req.tmtBase || '';
+  const m = await pageMeta(req).catch(() => ({ title: 'TMT', siteName: 'TMT', description: '', image: `${hostOrigin(req)}/public/tmt/og-banner.jpg`, type: 'website', url: origin(req) }));
+  const html = loadTemplate()
+    .replace(/%OG%/g, metaHtml(m))
+    .replace(/%TITLE%/g, attr(m.title))
+    .replace(/%BASE%/g, base)
+    .replace(/%V%/g, ASSET_VERSION)
+    .replace(/%DISCORD_GUILD%/g, String(config.TMT_GUILD_ID || ''));
   res.set('Cache-Control', 'no-cache');
-  res.type('html').send(renderIndex(req.tmtBase || ''));
-});
+  // res.send yerine res.end: ana sitenin og ara katmanı etiketleri ezmesin.
+  res.status(200).type('html');
+  res.end(html);
+}));
 
 site.use((req, res) => res.status(404).json({ error: 'Bulunamadı.' }));
 

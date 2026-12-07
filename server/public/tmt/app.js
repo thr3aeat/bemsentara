@@ -61,7 +61,11 @@
     document.getElementById('toasts').appendChild(t);
     setTimeout(function () { t.remove(); }, 4200);
   }
-  function spinner() { return h('div', { class: 'spinner', 'aria-label': 'Yükleniyor' }); }
+  function spinner() {
+    return h('div', { class: 'loader', role: 'status', 'aria-label': 'Yükleniyor' },
+      h('div', { class: 'loader-mark' }, h('span', { class: 'loader-ring' }), h('span', { class: 'loader-glow' }), h('img', { src: '/public/tmt/logo.webp', alt: '' })),
+      h('div', { class: 'loader-bar' }, h('span')));
+  }
   function setTitle(t) { document.title = t ? t + ' — TMT' : 'TMT'; }
   function youtubeId(url) {
     var m = String(url || '').match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);
@@ -139,6 +143,7 @@
       return '<img src="' + url + '" alt="' + alt + '" loading="lazy" referrerpolicy="no-referrer">';
     });
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer nofollow">$1</a>');
+    s = s.replace(/\[([^\]]+)\]\((\/[\w\-\/]*)\)/g, function (_, text, p) { return '<a href="' + BASE + p + '" data-link="1">' + text + '</a>'; });
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^\w*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
     s = s.replace(/(^|\s)_([^_\n]+)_(?=\s|$|[.,!?])/g, '$1<em>$2</em>');
@@ -220,6 +225,8 @@
     [/^\/canli-destek\/?$/, pageSupport],
     [/^\/canli-destek\/([\w-]+)\/?$/, function (m) { return pageTicket(m[1]); }],
     [/^\/yonetim\/?$/, pageAdmin],
+    [/^\/yasal\/?$/, function () { return pageLegal(null); }],
+    [/^\/yasal\/([\w-]+)\/?$/, function (m) { return pageLegal(m[1]); }],
   ];
 
   function render() {
@@ -288,12 +295,41 @@
       h('div', null,
         h('div', { class: 'brand' }, h('img', { src: '/public/tmt/logo.webp', alt: '' }), h('span', { text: 'TMT' })),
         h('p', { class: 'muted small', text: c.footerText || '' }),
-        h('div', { class: 'footer-links' }, link('/wiki', null, 'Wiki'), link('/canli-destek', null, 'Canlı Destek'), link('/hesap', null, 'Hesabım'))),
+        h('div', { class: 'footer-links' }, link('/wiki', null, 'Wiki'), link('/canli-destek', null, 'Canlı Destek'), link('/hesap', null, 'Hesabım')),
+        h('div', { class: 'footer-links legal' }, link('/yasal/hizmet-sartlari', null, 'Hizmet Şartları'), link('/yasal/gizlilik', null, 'Gizlilik'), link('/yasal/kvkk', null, 'KVKK'), link('/yasal/cerez-politikasi', null, 'Çerezler'), link('/yasal/topluluk-kurallari', null, 'Topluluk Kuralları'), link('/yasal/cocuk-guvenligi', null, 'Çocuk Güvenliği'))),
       h('div', null,
         h('p', { class: 'small muted', text: 'Bizi takip edin' }),
         h('div', { class: 'socials' }, (c.socials || []).map(function (s) {
           return brandBtn(s.type, s.url, s.label || SOCIAL_LABEL[s.type] || 'Bağlantı');
         })))));
+  }
+
+  // ── Yasal metinler ───────────────────────────────────────────────────────
+  function pageLegal(slug) {
+    if (!slug) {
+      return api('GET', '/yasal').then(function (r) {
+        setTitle('Yasal Metinler');
+        return h('div', { class: 'wrap' },
+          h('div', { class: 'page-head' }, h('h1', { text: 'Yasal Metinler' }), h('p', { class: 'muted', text: 'TMT sitesini kullanırken geçerli olan kurallar ve gizlilik bilgileri.' })),
+          h('div', { class: 'legal-grid' }, r.docs.map(function (d) {
+            return link('/yasal/' + d.slug, { class: 'card legal-card' }, h('h3', { text: d.title }), h('p', { class: 'muted small', text: d.summary }));
+          })));
+      });
+    }
+    return api('GET', '/yasal/' + encodeURIComponent(slug)).then(function (d) {
+      setTitle(d.title);
+      return h('div', { class: 'wrap' },
+        h('div', { class: 'page-head' },
+          h('p', { class: 'muted small', text: 'Yasal · Son güncelleme: ' + fmtDate(d.updated) }),
+          h('h1', { text: d.title }),
+          h('p', { class: 'muted', text: d.summary })),
+        h('div', { class: 'post-layout legal-layout' },
+          h('aside', { class: 'card legal-nav' },
+            h('p', { class: 'small muted', text: 'Diğer metinler' }),
+            d.docs.map(function (x) { return link('/yasal/' + x.slug, { class: 'navlink' + (x.slug === d.slug ? ' active' : '') }, x.title); }),
+            link('/canli-destek', { class: 'btn primary block' }, 'Canlı Destek')),
+          h('article', { class: 'card' }, renderMarkdown(d.body))));
+    });
   }
 
   // ── Ana sayfa ────────────────────────────────────────────────────────────

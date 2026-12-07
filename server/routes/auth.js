@@ -1106,7 +1106,21 @@ async function fetchDiscordProfile(discordId) {
   try {
     const { getDiscordClient } = require("../../bot/discordClient");
     const client = getDiscordClient();
-    if (!client || !client.isReady()) return null;
+    if (!client || !client.isReady()) {
+      // Bu kopya Discord'a bağlı değil: profili REST ile al (DM gönderilemez).
+      const token = require("../../config").TOKEN || process.env.TOKEN;
+      if (!token || !/^\d{5,22}$/.test(String(discordId))) return null;
+      const r = await fetch(`https://discord.com/api/v10/users/${discordId}`, { headers: { Authorization: `Bot ${token}` }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+      if (!r || !r.ok) return null;
+      const d = await r.json().catch(() => null);
+      if (!d) return null;
+      return {
+        user: null,
+        username: d.username,
+        displayName: d.global_name || d.username,
+        avatar: d.avatar ? `https://cdn.discordapp.com/avatars/${d.id}/${d.avatar}.png?size=128` : null,
+      };
+    }
     const u = await client.users.fetch(discordId).catch(() => null);
     if (!u) return null;
     return {
@@ -1221,6 +1235,70 @@ router.post("/api/honeypot/unban", async (req, res) => {
   }
 });
 
+function botIsHere() {
+  try {
+    const client = require("../../bot/discordClient").getDiscordClient();
+    return !!(client && client.isReady());
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Kullanıcıyı bot için doğrulanmış yap; ilk kez doğrulandıysa DM gönder. */
+async function applyBotVerification(discordId, { notify = true } = {}) {
+  const profile = await fetchDiscordProfile(discordId);
+  const avatarUrl = profile?.avatar || "https://cdn.discordapp.com/embed/avatars/0.png";
+  let user = await User.findOne({ discordId });
+  const alreadyVerified = !!user?.botVerified;
+  if (!user) {
+    user = new User({
+      discordId,
+      discordUsername: profile?.username || null,
+      discordAvatar: avatarUrl,
+      botVerified: true,
+      botVerifiedAt: new Date(),
+    });
+  } else {
+    user.botVerified = true;
+    if (!user.botVerifiedAt) user.botVerifiedAt = new Date();
+    if (profile?.username && !user.discordUsername) user.discordUsername = profile.username;
+    if (profile?.avatar && !user.discordAvatar) user.discordAvatar = avatarUrl;
+  }
+  await user.save();
+  saveStoreNow();
+
+  if (notify && profile?.user && !alreadyVerified) {
+    const { EmbedBuilder } = require("discord.js");
+    const confirmEmbed = new EmbedBuilder()
+      .setTitle("✅ Doğrulama Başarılı")
+      .setDescription("Hesabın doğrulandı. Artık Sentara'nın tüm komutlarını kullanabilirsin.")
+      .setColor(0x2ecc71)
+      .setFooter({ text: "Sentara" })
+      .setTimestamp();
+    profile.user.send({ embeds: [confirmEmbed] }).catch(() => { });
+  }
+  return profile;
+}
+
+// Başka kopyada (Discord'a bağlı olmayan) onaylanan kodları burada işle.
+let pendingVerifyBusy = false;
+setInterval(async () => {
+  if (pendingVerifyBusy || !botIsHere()) return;
+  pendingVerifyBusy = true;
+  try {
+    const VerificationCode = require("../../models/VerificationCode");
+    const list = await VerificationCode.claimPending();
+    for (const rec of list) {
+      await applyBotVerification(rec.discordId).catch((err) => console.error("[bot-verify-apply]", err.message));
+      logger.log(`[AUTH] ${rec.discordId} bot doğrulaması (diğer kopyadan) işlendi.`, "auth");
+    }
+  } catch (err) {
+    console.error("[bot-verify-apply]", err.message);
+  } finally {
+    pendingVerifyBusy = false;
+  }
+}, 3000).unref?.();
+
 // Kod hakkında bilgi (sayfada "Merhaba, X" göstermek için)
 router.get("/api/auth/bot-verify-info", async (req, res) => {
   const code = normalizeVerifyCode(req.query.code);
@@ -1261,41 +1339,14 @@ router.post("/api/auth/bot-verify-code", async (req, res) => {
       return res.status(400).json({ error: "Bu kodun süresi dolmuş veya geçersiz. Discord'da herhangi bir komut kullanarak yeni bir kod alabilirsin.", expired: true });
     }
 
-    const profile = await fetchDiscordProfile(record.discordId);
-    const avatarUrl = profile?.avatar || "https://cdn.discordapp.com/embed/avatars/0.png";
-
-    // Sitede hiç hesabı olmayan bot kullanıcıları için hesabı otomatik oluştur.
-    let user = await User.findOne({ discordId: record.discordId });
-    const alreadyVerified = !!user?.botVerified;
-    if (!user) {
-      user = new User({
-        discordId: record.discordId,
-        discordUsername: profile?.username || null,
-        discordAvatar: avatarUrl,
-        botVerified: true,
-        botVerifiedAt: new Date(),
-      });
-    } else {
-      user.botVerified = true;
-      if (!user.botVerifiedAt) user.botVerifiedAt = new Date();
-      if (profile?.username && !user.discordUsername) user.discordUsername = profile.username;
-      if (profile?.avatar && !user.discordAvatar) user.discordAvatar = avatarUrl;
-    }
-    await user.save();
-    saveStoreNow();
-
     const wasVerifiedBefore = record.verified;
-    await VerificationCode.verify(code);
-
-    if (profile?.user && !wasVerifiedBefore && !alreadyVerified) {
-      const { EmbedBuilder } = require("discord.js");
-      const confirmEmbed = new EmbedBuilder()
-        .setTitle("✅ Doğrulama Başarılı")
-        .setDescription("Hesabın doğrulandı. Artık Sentara'nın tüm komutlarını kullanabilirsin.")
-        .setColor(0x2ecc71)
-        .setFooter({ text: "Sentara" })
-        .setTimestamp();
-      profile.user.send({ embeds: [confirmEmbed] }).catch(() => { });
+    let profile = null;
+    if (botIsHere()) {
+      profile = await applyBotVerification(record.discordId, { notify: !wasVerifiedBefore });
+      await VerificationCode.verify(code);
+    } else {
+      // Discord'a bağlı kopya bu değil: kullanıcı kaydını o kopya işlesin (birkaç saniye içinde).
+      await VerificationCode.verify(code, { pendingApply: !wasVerifiedBefore });
     }
 
     logger.log(`[AUTH] ${profile?.username || record.discordId} bot doğrulamasını tamamladı.`, "auth");

@@ -1860,6 +1860,13 @@ function initializeDiscordHandlers(client) {
       console.error('[TMTGoc] komut hatası:', err.message);
     }
 
+    // ── TMT genel sohbet: selamlara karşılık ver ─────────────────────────────
+    try {
+      await require('../services/tmtGreetingService').handleTmtGreeting(message);
+    } catch (err) {
+      console.error('[TMTSelam] hata:', err.message);
+    }
+
     // ── Gizli Easter Egg (Eko / Ege İzmirli Mesajı) ──────────────────────────
     try {
       const { handleEasterEggMessage } = require('../services/secretEasterEggService');
