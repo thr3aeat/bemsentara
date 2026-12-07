@@ -85,11 +85,20 @@ async function enforceTmtRoleDividers(member) {
   const currentRoleIds = new Set(member.roles.cache.keys());
   const desiredDividers = new Set();
 
-  for (const sec of sections) {
-    const hasInSection = sec.roles.some((r) => currentRoleIds.has(r.id));
-    if (!hasInSection) continue;
-    if (sec.topDivider) desiredDividers.add(sec.topDivider.id);
-    if (sec.bottomDivider) desiredDividers.add(sec.bottomDivider.id);
+  // Üyenin en az bir rolü olan aktif katmanları (yukarıdan aşağıya) bul
+  const activeIndices = [];
+  for (let i = 0; i < sections.length; i++) {
+    if (sections[i].roles.some((r) => currentRoleIds.has(r.id))) {
+      activeIndices.push(i);
+    }
+  }
+
+  // En üst katmanın üstüne ve en alt katmanın altına ASLA çizgi koyma;
+  // yalnızca ardışık iki aktif katman arasına TAM 1 TANE çizgi koy!
+  for (let k = 0; k < activeIndices.length - 1; k++) {
+    const secIdx = activeIndices[k];
+    const div = sections[secIdx].bottomDivider;
+    if (div) desiredDividers.add(div.id);
   }
 
   const allDividerIds = new Set(allDividers.map((d) => d.id));
