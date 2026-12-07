@@ -157,25 +157,56 @@ async function resolveDiscordUser(username) {
 
 // --- Discord Auth Routes ---
 // Girişten sonra dönülecek site içi adres (yalnızca "/..." kabul edilir)
-function rememberReturnTo(req) {
-  const next = String(req.query.next || "");
-  if (next.startsWith("/") && !next.startsWith("//")) req.session.returnTo = next;
+function parseSafeReturnPath(raw) {
+  const s = String(raw || "").trim();
+  if (s.startsWith("/") && !s.startsWith("//")) return s;
+  return "";
 }
 
-function takeReturnTo(req, fallback) {
-  const target = req.session?.returnTo;
+function readCookieValue(req, name) {
+  const raw = String(req.headers?.cookie || "");
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try { return decodeURIComponent(part.slice(idx + 1).trim()); } catch { return ""; }
+    }
+  }
+  return "";
+}
+
+function rememberReturnTo(req, res) {
+  const next = parseSafeReturnPath(req.query.next || req.query.returnTo || req.query.redirect);
+  if (next) {
+    if (req.session) req.session.returnTo = next;
+    if (res && typeof res.cookie === "function") {
+      res.cookie("oauth_return_to", next, { httpOnly: true, sameSite: "lax", maxAge: 10 * 60 * 1000 });
+    }
+  }
+}
+
+function takeReturnTo(req, fallback, res) {
+  const fromSession = parseSafeReturnPath(req.session?.returnTo);
+  const fromCookie = parseSafeReturnPath(readCookieValue(req, "oauth_return_to"));
   if (req.session) delete req.session.returnTo;
-  return target || fallback;
+  if (res && typeof res.clearCookie === "function") {
+    res.clearCookie("oauth_return_to");
+  }
+  return fromSession || fromCookie || fallback;
 }
 
 router.get("/auth/discord", (req, res, next) => {
-  rememberReturnTo(req);
+  rememberReturnTo(req, res);
   const rememberMe = req.query.remember === 'true';
   if (rememberMe) {
     req.session.cookie.maxAge = 365 * 24 * 60 * 60 * 1000;
     req.session.rememberMe = true;
   } else {
     req.session.rememberMe = false;
+  }
+  if (req.session && typeof req.session.save === "function") {
+    return req.session.save(() => next());
   }
   next();
 }, passport.authenticate("discord"));
@@ -195,7 +226,7 @@ router.get("/auth/discord/callback", passport.authenticate("discord", { failureR
   syncLinkedRoleMetadata(req.user, req.session).catch(() => { });
   logger.log("[AUTH] " + (req.user.username || req.user.discordUsername) + " (" + req.user.discordId + ") Discord OAuth ile giriş yaptı.", "auth");
   logWebLogin(req.user, req);
-  res.redirect(takeReturnTo(req, "/dashboard"));
+  res.redirect(takeReturnTo(req, "/dashboard", res));
 });
 
 // Eski, koda gömülü grup yöneticisi girişi kaldırıldı (kullanıcı adı/şifre kaynak kodda açıktı).
@@ -889,7 +920,7 @@ router.post('/api/auth/roblox/profile-code/verify', async (req, res) => {
 
 // Roblox bağlama Discord oturumu ister; yoksa önce Discord girişine yönlendir
 router.get("/auth/roblox", (req, res, next) => {
-  rememberReturnTo(req);
+  rememberReturnTo(req, res);
   if (!req.user) return res.redirect("/auth/discord");
   const callbackURL =
     typeof passport.resolveRobloxCallbackUrl === "function"
@@ -930,7 +961,7 @@ router.get(
   },
   async (req, res) => {
     try {
-      const returnTo = takeReturnTo(req, null);
+      const returnTo = takeReturnTo(req, null, res);
       // Regenerate session to ensure updated user data is persisted
       req.session.regenerate((err) => {
         if (err) {
