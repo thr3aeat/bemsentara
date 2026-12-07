@@ -75,7 +75,15 @@ function initializeDiscordHandlers(client) {
               return Promise.resolve(null);
             }
             patchInteractionOptions(options);
-            return origDeferReply.call(this, options);
+            // Otomatik erteleme (1.8 sn emniyet ağı) o an gönderiliyorsa önce onu bekle;
+            // aynı anda iki onay gitmesi "Interaction has already been acknowledged" hatası verir.
+            if (this._deferPromise && !this._deferSettled) {
+              return this._deferPromise.then(() => (this.deferred || this.replied ? null : origDeferReply.call(this, options)));
+            }
+            this._ackInFlight = true;
+            const p = origDeferReply.call(this, options);
+            p.finally(() => { this._ackInFlight = false; }).catch(() => {});
+            return p;
           };
         }
 
@@ -4350,7 +4358,7 @@ function initializeDiscordHandlers(client) {
     if (interaction.isRepliable() && !interaction.isModalSubmit()) {
       deferTimer = setTimeout(async () => {
         try {
-          if (!interaction.deferred && !interaction.replied) {
+          if (!interaction.deferred && !interaction.replied && !interaction._ackInFlight) {
             const customId = interaction.customId || '';
             const opensModal = customId.includes('_modal_') ||
                                customId.endsWith('_modal') ||
@@ -4380,11 +4388,18 @@ function initializeDiscordHandlers(client) {
                                customId.startsWith('rate_ticket_');
             
             if (!opensModal) {
-              if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isUserSelectMenu() || interaction.isRoleSelectMenu() || interaction.isChannelSelectMenu()) {
+              // Kendi gizli (ephemeral) yanıtını veren butonlar: deferUpdate panel mesajının üstüne yazdırır.
+              const EPHEMERAL_REPLY_BUTTONS = new Set(['verify_button']);
+              if (interaction.isButton() && EPHEMERAL_REPLY_BUTTONS.has(customId)) {
+                interaction._deferPromise = interaction.deferReply({ flags: 64 }).catch(() => {}); // 64 = Ephemeral
+                await interaction._deferPromise;
+                interaction._deferSettled = true;
+              } else if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isUserSelectMenu() || interaction.isRoleSelectMenu() || interaction.isChannelSelectMenu()) {
                 interaction._deferPromise = interaction.deferUpdate().catch(async () => {
                   return interaction.deferReply({ ephemeral: true }).catch(() => {});
                 });
                 await interaction._deferPromise;
+                interaction._deferSettled = true;
               } else if (interaction.isCommand() && interaction.commandName !== 'hata-sihirbazi' && interaction.commandName !== 'kurallar-kabul') {
                 interaction._deferPromise = interaction.deferReply({ ephemeral: true }).catch(() => {});
                 await interaction._deferPromise;
