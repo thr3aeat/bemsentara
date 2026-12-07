@@ -4,6 +4,9 @@
   'use strict';
 
   var BASE = (document.querySelector('meta[name="tmt-base"]') || {}).content || '';
+  var ASSET_V = ((document.querySelector('script[src*="/public/tmt/app.js"]') || {}).src || '').split('v=')[1] || '';
+  // Sitenin kendi görsellerinde önbelleği her sürümde yenile (ör. ana görsel değişince)
+  function assetUrl(u) { return u && u.indexOf('/public/') === 0 && u.indexOf('?') < 0 && ASSET_V ? u + '?v=' + ASSET_V : u; }
   var GUILD = (document.querySelector('meta[name="tmt-guild"]') || {}).content || '';
   var state = { session: null, content: null, stats: null };
   var timers = [];
@@ -356,7 +359,7 @@
           h('a', { class: 'btn', href: '#hakkimizda', text: 'Hakkımızda' }),
           (c.projects || []).length ? h('a', { class: 'btn', href: '#projeler', text: 'Projelerimiz' }) : null,
           hero.trailerUrl ? h('a', { class: 'btn ghost', href: hero.trailerUrl, target: '_blank', rel: 'noopener noreferrer', text: '▶ Fragman' }) : null)),
-      h('img', { class: 'hero-img', src: hero.image, alt: 'TMT', width: '560', height: '560' }))));
+      h('img', { class: 'hero-img', src: assetUrl(hero.image), alt: 'TMT', width: '560', height: '560' }))));
 
     var about = c.about || {};
     if (about.title || about.body) {
@@ -672,6 +675,10 @@
     if (!s.user) return loginCard();
     setTitle('Hesabım');
     var u = s.user;
+    var qp = new URLSearchParams(location.search);
+    if (qp.get('roblox') === '1') toast('Roblox hesabın bağlandı.', 'ok');
+    else if (qp.get('hata') === 'roblox') toast('Roblox hesabı bağlanamadı. Tekrar dene.', 'bad');
+    if (qp.has('roblox') || qp.has('hata')) history.replaceState(null, '', BASE + '/hesap');
     var bio = h('textarea', { class: 'input', maxlength: '300', value: u.bio || '', placeholder: 'Kendini kısaca tanıt…' });
     var saveBtn = h('button', { class: 'btn primary', type: 'submit', text: 'Kaydet' });
     return h('div', { class: 'wrap' },

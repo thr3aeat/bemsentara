@@ -359,15 +359,58 @@ router.use((req, res, next) => {
 site.use(guard.guardAll);
 site.use(guard.securityHeaders);
 
-site.get('/giris/discord', guard.limit('login', 15, 60 * 1000), (req, res) => {
+// Giriş tmt.my.to üzerinde doğrudan yapılır: kullanıcı ana alan adına (duckdns / eko.hs.vc) hiç gitmez.
+// Discord ve Roblox OAuth uygulamalarında şu yönlendirme adresleri kayıtlı olmalı:
+//   https://tmt.my.to/giris/discord/geri   ve   https://tmt.my.to/giris/roblox/geri
+// Eski yönteme (ana alan adı üzerinden giriş) dönmek için: TMT_SSO_FALLBACK=1
+const passport = require('passport');
+const SSO_FALLBACK = process.env.TMT_SSO_FALLBACK === '1';
+const loginLimit = guard.limit('login', 15, 60 * 1000);
+const tmtCallback = (req, kind) => `https://${req.get('host')}/giris/${kind}/geri`;
+
+site.get('/giris/discord', loginLimit, (req, res, next) => {
   if (req.tmtBase) return res.redirect(`/auth/discord?next=${encodeURIComponent(`${req.tmtBase}/hesap`)}`);
-  if (!BASE_URL) return res.status(500).send('BASE_URL ayarlı değil.');
-  res.redirect(`${BASE_URL}/auth/discord?next=${encodeURIComponent('/tmt-sso/devam')}`);
+  if (SSO_FALLBACK) {
+    if (!BASE_URL) return res.status(500).send('BASE_URL ayarlı değil.');
+    return res.redirect(`${BASE_URL}/auth/discord?next=${encodeURIComponent('/tmt-sso/devam')}`);
+  }
+  passport.authenticate('discord', { callbackURL: tmtCallback(req, 'discord') })(req, res, next);
 });
 
-site.get('/giris/roblox', guard.limit('login', 15, 60 * 1000), (req, res) => {
+site.get('/giris/discord/geri', loginLimit, (req, res, next) => {
+  if (req.tmtBase) return res.redirect(`${req.tmtBase}/hesap`);
+  passport.authenticate('discord', { callbackURL: tmtCallback(req, 'discord'), keepSessionInfo: true }, (err, user) => {
+    if (err || !user) {
+      if (err) console.warn('[TMTSite] Discord girişi başarısız:', err.message || err);
+      return res.redirect('/hesap?hata=giris');
+    }
+    req.logIn(user, { keepSessionInfo: true }, (loginErr) => {
+      if (loginErr) return res.redirect('/hesap?hata=giris');
+      touchProfile(user);
+      res.redirect('/hesap');
+    });
+  })(req, res, next);
+});
+
+site.get('/giris/roblox', loginLimit, (req, res, next) => {
   if (req.tmtBase) return res.redirect(`/auth/roblox?next=${encodeURIComponent(`${req.tmtBase}/hesap`)}`);
-  res.redirect(`${BASE_URL}/auth/roblox?next=${encodeURIComponent('/tmt-sso/devam')}`);
+  if (SSO_FALLBACK) return res.redirect(`${BASE_URL}/auth/roblox?next=${encodeURIComponent('/tmt-sso/devam')}`);
+  if (!req.user) return res.redirect('/giris/discord');
+  passport.authenticate('roblox', { callbackURL: tmtCallback(req, 'roblox') })(req, res, next);
+});
+
+site.get('/giris/roblox/geri', loginLimit, (req, res, next) => {
+  if (req.tmtBase) return res.redirect(`${req.tmtBase}/hesap`);
+  passport.authenticate('roblox', { callbackURL: tmtCallback(req, 'roblox') }, (err, user) => {
+    if (err || !user) {
+      if (err) console.warn('[TMTSite] Roblox bağlama başarısız:', err.message || err);
+      return res.redirect('/hesap?hata=roblox');
+    }
+    req.logIn(user, { keepSessionInfo: true }, (loginErr) => {
+      if (loginErr) return res.redirect('/hesap?hata=roblox');
+      res.redirect('/hesap?roblox=1');
+    });
+  })(req, res, next);
 });
 
 site.get('/giris/tamam', guard.limit('login', 15, 60 * 1000), wrap(async (req, res) => {
