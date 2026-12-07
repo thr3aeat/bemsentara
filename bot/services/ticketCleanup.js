@@ -127,6 +127,9 @@ async function runInactivityCheck() {
 async function processInactivityCheck(ticket, client, warnCutoff) {
   const Ticket = require("../../models/Ticket");
 
+  // TMT: "ticketiniz uzun süredir açık" uyarısı / otomatik kapatma yok.
+  if (require("./tmtTicketConfig").isTmtTicket(ticket)) return;
+
   // Kapatma zamanlayıcısı zaten çalışıyor mu?
   const previousWarning = inactivityWarnings.get(ticket.ticketId);
   if (previousWarning?.closeHandle) return;

@@ -242,4 +242,5 @@ module.exports = {
   logTicketClosed,
   logTicketMessage,
   logTicketMessages,
+  resolveLogChannel,
 };

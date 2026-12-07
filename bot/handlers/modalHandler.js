@@ -2892,8 +2892,11 @@ async function handleCloseReasonModal(interaction) {
   ticket.closedByName = interaction.user.username;
   await ticket.save();
 
+  // TMT ticketleri EkoYıldız personel sistemine (mod puanı, ticket görevi, istatistik) dahil değil.
+  const isTmtClose = require("../services/tmtTicketConfig").isTmtTicket(ticket);
+
   // Güven ve Performans Puanı Güncelleme (Ticket Kapatma)
-  try {
+  if (!isTmtClose) try {
     const { addModPoints } = require("../services/security/trustScoreService");
     await addModPoints(interaction.user.id, 1.5, `Destek Bileti Çözüldü (#${ticketId})`);
   } catch (errScore) {
@@ -2916,7 +2919,7 @@ async function handleCloseReasonModal(interaction) {
   } catch (_) { }
 
   // Personel istatistiği — ticket'ı üstlenen yetkili ise ona, yoksa kapatan yetkiliye kaydet
-  try {
+  if (!isTmtClose) try {
     const { recordTicketSolved } = require('../services/staffSystem');
     const targetUserIdForCredit = ticket.claimedBy || (ticket.category === 'reklam_destek' ? null : interaction.user.id);
     if (targetUserIdForCredit) {
@@ -2991,7 +2994,7 @@ async function handleCloseReasonModal(interaction) {
       const { sendTicketCloseRatingDM } = require("../services/ticketRatingService");
       const { logTrustUserActivity } = require("../services/security/trustScoreService");
       await sendTicketCloseRatingDM(ticket, interaction.user.username, reason, interaction.client);
-      logTrustUserActivity(interaction.client, ticket.userId, "Bilet Kapatıldı", `\`${ticket.ticketId}\` numaralı bilet kapatıldı.\n**Kapatan:** ${interaction.user.username}\n**Sebep:** ${reason || 'Belirtilmedi'}`, "🔒", 0xef4444);
+      if (!isTmtClose) logTrustUserActivity(interaction.client, ticket.userId, "Bilet Kapatıldı", `\`${ticket.ticketId}\` numaralı bilet kapatıldı.\n**Kapatan:** ${interaction.user.username}\n**Sebep:** ${reason || 'Belirtilmedi'}`, "🔒", 0xef4444);
     } catch (dmErr) {
       console.warn("[closeTicket] DM veya Log hatası:", dmErr.message);
     }
@@ -3054,6 +3057,19 @@ async function handleRatingModal(interaction) {
   ticket.ratingScore = score;
   ticket.ratingNote = note;
   await ticket.save();
+
+  // TMT: değerlendirme + geri bildirim yalnızca TMT ticket log kanalına; coin / mod puanı / EkoYıldız personel DM'i yok.
+  {
+    const tmt = require("../services/tmtTicketConfig");
+    if (tmt.isTmtTicket(ticket)) {
+      tmt.logTmtRating(ticket, { score, note, userTag: interaction.user.tag }); // arka planda; yanıt 3 sn'yi geçmesin
+      const tmtStars = "⭐".repeat(score) + "☆".repeat(5 - score);
+      return interaction.reply({
+        content: `✅ Değerlendirmeniz ve geri bildiriminiz alındı! ${tmtStars} (${score}/5)\nTeşekkür ederiz.`,
+        ephemeral: true,
+      });
+    }
+  }
 
   try {
     const { logTrustUserActivity } = require("../services/security/trustScoreService");

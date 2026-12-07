@@ -4322,7 +4322,8 @@ function initializeDiscordHandlers(client) {
                                customId === 'ban_user' || customId === 'unban_user' ||
                                customId === 'whitelist' || customId === 'kick_user' || customId === 'transfer' ||
                                customId === 'tmt_transfer_open' || customId === 'tmt_support_category' ||
-                               customId.startsWith('ticket_user_close_');
+                               customId.startsWith('ticket_user_close_') ||
+                               customId.startsWith('rate_ticket_');
             
             if (!opensModal) {
               if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isUserSelectMenu() || interaction.isRoleSelectMenu() || interaction.isChannelSelectMenu()) {

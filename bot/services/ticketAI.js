@@ -1049,6 +1049,8 @@ async function notifyStaff(channel, ticket, summary, client) {
 
 // ── Moderatöre "Aferin!" mesajı (sorun çözüldüğünde) ──────────────────────
 async function sendModerationPraise(moderatorId, ticket, client) {
+  // TMT ticketleri EkoYıldız personel sistemine dahil değil.
+  if (ticket && require('./tmtTicketConfig').isTmtTicket(ticket)) return;
   try {
     const { recordTicketSolved } = require('./staffSystem');
     

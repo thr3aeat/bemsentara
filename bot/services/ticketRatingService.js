@@ -21,6 +21,14 @@ async function sendTicketCloseRatingDM(ticket, closedByName = "Yetkili", reason 
       return false;
     }
 
+    // TMT: kendi markalı DM'i (transfer → değerlendirme + geri bildirim, normal → bilgilendirme).
+    const tmt = require("./tmtTicketConfig");
+    if (tmt.isTmtTicket(ticket)) {
+      await ticketOwner.send(tmt.buildTmtCloseDM(ticket, closedByName, reason));
+      console.log(`[sendTicketCloseRatingDM] TMT DM gönderildi: #${ticket.ticketId} -> ${ticket.userId}`);
+      return true;
+    }
+
     const catName = ticket.categoryName || ticket.category || "Destek";
     const dmEmbed = new EmbedBuilder()
       .setColor(0xed4245)

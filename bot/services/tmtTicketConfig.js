@@ -177,8 +177,113 @@ async function moveOpenTmtTicketsToParent(client) {
   return { moved };
 }
 
+// ── Kapanış DM'i ve transfer değerlendirmesi (EkoYıldız personel sistemiyle bağlantısız) ──
+
+function clip(text, max) {
+  const s = String(text || '');
+  return s.length > max ? s.slice(0, max - 3) + '...' : s;
+}
+
+/** TMT ticket'ı kapanınca kullanıcıya DM. Transfer → değerlendirme + geri bildirim butonu; normal → bilgilendirme. */
+function buildTmtCloseDM(ticket, closedByName, reason) {
+  const { EmbedBuilder } = require('discord.js');
+  const transfer = isTransferTicket(ticket);
+  const by = clip(closedByName || 'Yetkili', 80);
+  const embed = new EmbedBuilder()
+    .setColor(transfer ? 0x5865f2 : 0xed4245)
+    .setTitle(transfer ? '🔄 Transfer Başvurunuz Sonuçlandı' : '🔒 TMT Destek Talebiniz Kapatıldı')
+    .setDescription(
+      (transfer
+        ? `Transfer başvurunuz **${by}** tarafından sonuçlandırıldı ve ticket kapatıldı.`
+        : `Destek talebiniz **${by}** tarafından kapatıldı.`) +
+      `\n\n**Sebep / Sonuç:** ${clip(reason || 'Belirtilmedi', 1000)}` +
+      (transfer
+        ? '\n\n⭐ Transfer sürecini **1-5** arası puanlayıp geri bildiriminizi yazmak için aşağıdaki butonu kullanın.'
+        : '\n\nYeni bir sorununuz olursa TMT sunucusundaki destek panelinden tekrar ticket açabilirsiniz.')
+    )
+    .addFields(
+      { name: '🎫 Ticket', value: `\`${ticket.ticketId}\``, inline: true },
+      { name: '📋 Konu', value: clip(ticket.subject || 'Belirtilmedi', 200), inline: true },
+    )
+    .setFooter({ text: 'TMT Destek' })
+    .setTimestamp();
+
+  const payload = { embeds: [embed], components: [] };
+  if (transfer) {
+    payload.components.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`rate_ticket_${ticket.ticketId}`)
+        .setLabel('Değerlendir & Geri Bildirim')
+        .setEmoji('⭐')
+        .setStyle(ButtonStyle.Primary),
+    ));
+  }
+  return payload;
+}
+
+/** Transfer değerlendirme modal'ı: puan + zorunlu geri bildirim. customId/alan adları genel akışla aynı. */
+function buildTmtRatingModal(ticketId) {
+  const { ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+  return new ModalBuilder()
+    .setCustomId(`rating_modal_${ticketId}`)
+    .setTitle('Transfer Değerlendirmesi')
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('rating_score')
+          .setLabel('Transfer sürecine puanınız (1-5)')
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder('1, 2, 3, 4 veya 5')
+          .setRequired(true)
+          .setMinLength(1)
+          .setMaxLength(1),
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('rating_note')
+          .setLabel('Geri bildiriminiz')
+          .setStyle(TextInputStyle.Paragraph)
+          .setPlaceholder('Süreç nasıldı? Neyi daha iyi yapabiliriz?')
+          .setRequired(true)
+          .setMinLength(3)
+          .setMaxLength(1000),
+      ),
+    );
+}
+
+/** TMT değerlendirmesini TMT ticket log kanalına yazar. Coin / mod puanı / personel istatistiği yok. */
+async function logTmtRating(ticket, { score, note, userTag }) {
+  try {
+    const { EmbedBuilder } = require('discord.js');
+    const { resolveLogChannel } = require('./ticketLog');
+    const channel = await resolveLogChannel(ticket);
+    if (!channel) return false;
+    const stars = '⭐'.repeat(score) + '☆'.repeat(5 - score);
+    const staffId = ticket.claimedBy || ticket.closedBy;
+    const embed = new EmbedBuilder()
+      .setColor(0xf59e0b)
+      .setTitle(isTransferTicket(ticket) ? '⭐ Transfer Değerlendirmesi' : '⭐ Ticket Değerlendirmesi')
+      .addFields(
+        { name: 'Ticket', value: `\`${ticket.ticketId}\``, inline: true },
+        { name: 'Kullanıcı', value: `<@${ticket.userId}>${userTag ? ` (${clip(userTag, 60)})` : ''}`, inline: true },
+        { name: 'Yetkili', value: staffId ? `<@${staffId}>` : '—', inline: true },
+        { name: 'Puan', value: `${stars} (${score}/5)` },
+        { name: 'Geri Bildirim', value: clip(note || 'Yazılmadı', 1000) },
+      )
+      .setTimestamp();
+    await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+    return true;
+  } catch (err) {
+    console.warn('[TMT Ticket] Değerlendirme logu gönderilemedi:', err.message);
+    return false;
+  }
+}
+
 module.exports = {
   TMT_TICKET_PARENT_ID,
+  buildTmtCloseDM,
+  buildTmtRatingModal,
+  logTmtRating,
   isTmtGuildId,
   isTmtTicket,
   isTransferTicket,

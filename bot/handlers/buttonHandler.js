@@ -6475,6 +6475,9 @@ async function handleButtonInteraction(interaction) {
     if (ticket.userId !== interaction.user.id) return interaction.reply({ content: "❌ Bu ticket size ait değil", ephemeral: true });
     if (ticket.rated) return interaction.reply({ content: "❌ Bu ticket'ı zaten değerlendirdiniz", ephemeral: true });
 
+    if (require("../services/tmtTicketConfig").isTmtTicket(ticket)) {
+      return interaction.showModal(require("../services/tmtTicketConfig").buildTmtRatingModal(ticketId));
+    }
     return interaction.showModal(buildRatingModal(ticketId));
   }
 
