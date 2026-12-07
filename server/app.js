@@ -344,6 +344,8 @@ app.use((req, res, next) => {
 const candidatePortalRoutes = require("./routes/candidatePortal");
 const { router: applicationApprovalRoutes } = require("./routes/applicationApproval");
 
+// ── TMT sitesi: tmt.my.to (TMT_SITE_HOSTS) kökte, ana sitede /tmtsite altında ──
+app.use(require("./routes/tmtSite"));
 app.use(maintenance.adminRouter);
 app.use(adRoutes);
 app.use(giveawayRoutes);

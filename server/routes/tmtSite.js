@@ -1,0 +1,851 @@
+'use strict';
+
+/**
+ * TMT sitesi — tmt.my.to (TMT_SITE_HOSTS) alan adında kök dizinde, ana sitede ise /tmtsite altında çalışır.
+ *
+ * Sayfalar tek bir HTML (server/public/tmt/index.html) + istemci tarafı uygulama ile sunulur.
+ * API: <taban>/api/...  — içerik (admin panelinden düzenlenir), wiki, yorumlar, profiller, canlı destek.
+ * Veriler MongoDB'de (tmt_site_*, tmt_wiki_*); Discord bilgileri bot token'ıyla REST üzerinden.
+ *
+ * Giriş: Discord OAuth ana alan adında (BASE_URL) yapılır; ardından tek kullanımlık imzalı bir
+ * jetonla tmt.my.to oturumu açılır (/tmt-sso/devam → /giris/tamam).
+ */
+
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const mongoose = require('mongoose');
+const config = require('../../config');
+const { isEnvAdmin } = require('../../utils/adminCheck');
+const guard = require('../services/tmtSiteGuard');
+const discord = require('../services/tmtSiteDiscord');
+
+const router = express.Router();
+const site = express.Router();
+
+const HOSTS = String(process.env.TMT_SITE_HOSTS || 'tmt.my.to').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+const PRIMARY_HOST = HOSTS[0];
+const PATH_PREFIX = '/tmtsite';
+const BASE_URL = String(config.BASE_URL || '').replace(/\/+$/, '');
+const SSO_SECRET = String(config.SESSION_SECRET || process.env.SESSION_SECRET || 'tmt-site');
+const ASSET_VERSION = Date.now().toString(36);
+const INDEX_FILE = path.join(__dirname, '..', 'public', 'tmt', 'index.html');
+
+function isTmtHost(req) {
+  const host = String(req.hostname || '').toLowerCase();
+  return HOSTS.includes(host);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Yardımcılar
+// ─────────────────────────────────────────────────────────────────────────────
+
+function db() {
+  const c = mongoose.connection;
+  if (!c || c.readyState !== 1 || !c.db) {
+    const err = new Error('Veritabanı şu an kullanılamıyor, biraz sonra tekrar dene.');
+    err.status = 503;
+    throw err;
+  }
+  return c.db;
+}
+const col = (name) => db().collection(name);
+
+let indexesReady = false;
+async function ensureIndexes() {
+  if (indexesReady) return;
+  indexesReady = true;
+  try {
+    await Promise.all([
+      col('tmt_wiki_posts').createIndex({ status: 1, updatedAt: -1 }),
+      col('tmt_wiki_posts').createIndex({ authorId: 1, updatedAt: -1 }),
+      col('tmt_wiki_comments').createIndex({ postId: 1, createdAt: -1 }),
+      col('tmt_site_reports').createIndex({ resolved: 1, createdAt: -1 }),
+      col('tmt_sso_nonces').createIndex({ at: 1 }, { expireAfterSeconds: 600 }),
+      col('tmt_support_msgs').createIndex({ ticketId: 1 }),
+    ]);
+  } catch (err) {
+    indexesReady = false;
+    console.warn('[TMTSite] index oluşturulamadı:', err.message);
+  }
+}
+
+const str = (v, max) => String(v ?? '').replace(/\u0000/g, '').trim().slice(0, max);
+const digits = (v, max = 22) => String(v ?? '').replace(/\D/g, '').slice(0, max);
+const oneOf = (v, list, def) => (list.includes(v) ? v : def);
+const arr = (v, max, fn) => (Array.isArray(v) ? v.slice(0, max).map(fn) : []);
+
+function safeUrl(v) {
+  const s = str(v, 600);
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '';
+  } catch (_) {
+    return '';
+  }
+}
+function imageUrl(v) {
+  const s = str(v, 600);
+  if (/^\/public\/[\w\-./]+$/.test(s) && !s.includes('..')) return s;
+  const u = safeUrl(s);
+  return u.startsWith('https://') ? u : '';
+}
+function youtubeId(v) {
+  const s = str(v, 300);
+  const m = s.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);
+  return m ? m[1] : '';
+}
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function httpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+function publicUser(u) {
+  if (!u) return null;
+  return {
+    id: String(u.discordId),
+    name: u.discordGlobalName || u.discordUsername || u.username || 'Kullanıcı',
+    avatar: u.discordAvatar || null,
+  };
+}
+
+/** Oturumdaki kullanıcının site yetkileri (istek başına bir kez hesaplanır). */
+async function access(req) {
+  if (req._tmtAccess) return req._tmtAccess;
+  const u = req.user;
+  if (!u || !u.discordId) {
+    req._tmtAccess = { loggedIn: false, admin: false, writer: false, banned: false };
+    return req._tmtAccess;
+  }
+  const id = String(u.discordId);
+  const [info, siteRole, ban] = await Promise.all([
+    discord.getMemberInfo(id).catch(() => ({})),
+    col('tmt_site_roles').findOne({ _id: id }).catch(() => null),
+    col('tmt_site_bans').findOne({ _id: id }).catch(() => null),
+  ]);
+  const admin = isEnvAdmin(id) || siteRole?.role === 'admin' || !!info.isAdmin;
+  const writer = admin || siteRole?.role === 'writer' || !!info.isWikiRole;
+  req._tmtAccess = { loggedIn: true, admin, writer, banned: !!ban && !admin, banReason: ban?.reason || null, info };
+  return req._tmtAccess;
+}
+
+const needLogin = wrap(async (req, res, next) => {
+  const a = await access(req);
+  if (!a.loggedIn) throw httpError(401, 'Bu işlem için giriş yapmalısın.');
+  if (a.banned) throw httpError(403, `Hesabın TMT sitesinde kısıtlandı${a.banReason ? `: ${a.banReason}` : '.'}`);
+  next();
+});
+const needWriter = wrap(async (req, res, next) => {
+  const a = await access(req);
+  if (!a.loggedIn) throw httpError(401, 'Bu işlem için giriş yapmalısın.');
+  if (!a.writer || a.banned) throw httpError(403, 'Bu işlem için wiki yazarı olmalısın.');
+  next();
+});
+const needAdmin = wrap(async (req, res, next) => {
+  const a = await access(req);
+  if (!a.admin) throw httpError(403, 'Bu alan yalnızca TMT yöneticilerine açık.');
+  next();
+});
+
+async function touchProfile(user) {
+  if (!user?.discordId) return;
+  try {
+    const p = publicUser(user);
+    await col('tmt_profiles').updateOne(
+      { _id: p.id },
+      { $set: { name: p.name, avatar: p.avatar, lastSeenAt: new Date() }, $setOnInsert: { createdAt: new Date(), bio: '' } },
+      { upsert: true },
+    );
+  } catch (_) { /* profil güncellemesi kritik değil */ }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Site içeriği (admin panelinden düzenlenir)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SOCIAL_TYPES = ['discord', 'youtube', 'instagram', 'tiktok', 'roblox', 'x', 'twitch', 'link'];
+const PROJECT_STATUS = ['devam', 'yakinda', 'tamamlandi', 'iptal'];
+
+const DEFAULT_CONTENT = {
+  hero: {
+    badge: "Roblox Türkiye'nin Askeri Topluluğu",
+    title: 'Yeni evimiz, yeni TMT.',
+    subtitle: 'Disiplinli, eğlenceli ve her geçen gün büyüyen Türk askeri rol yapma topluluğu. TMT Beta çok yakında!',
+    image: '/public/tmt/hero.webp',
+    trailerUrl: '',
+  },
+  announcement: { enabled: true, text: 'TMT Beta çok yakında! Duyurular için Discord sunucumuza katıl.', url: 'https://discord.gg/CYcCB9YsnQ' },
+  about: {
+    title: "TMT'nin Hikâyesi",
+    year: '',
+    body: "TMT, Roblox üzerinde askeri rol yapma tutkusuyla bir araya gelen oyuncuların topluluğudur.\n\nTFD olarak başlayan yolculuğumuza artık **TMT** adıyla devam ediyoruz. İsmimiz değişti; rütbelerimiz, emeğimiz ve birlikteliğimiz aynı kaldı. Yeni sunucumuzla daha güçlü, daha düzenli ve daha takviyeli bir yapıya kavuştuk.\n\nBranşlarımız, birimlerimiz ve departmanlarımızla her oyuncuya bir yer var. Wiki'mizde geçmişimizi ve güncel yapımızı okuyabilir, canlı destekten bize ulaşabilirsin.",
+    highlights: [
+      { title: 'Disiplin', text: 'Rütbe, eğitim ve görev sistemiyle gerçek bir askeri düzen.' },
+      { title: 'Topluluk', text: 'Discord üzerinden oyuncularımızla birlikte büyüyoruz.' },
+      { title: 'Gelişim', text: 'TMT Beta ile oyun deneyimini baştan ele alıyoruz.' },
+    ],
+  },
+  socials: [{ type: 'discord', label: 'Discord', url: 'https://discord.gg/CYcCB9YsnQ' }],
+  games: [],
+  projects: [
+    { title: 'TMT Beta', status: 'yakinda', description: 'TMT Beta, topluluğumuz için geliştirdiğimiz yeni oyun deneyimi. Gelişmeleri ve duyuruları Discord sunucumuzdan takip edebilirsin.', video: '', image: '' },
+  ],
+  videos: [],
+  wikiCategories: ['Ana Wiki Kanalları', 'Branşlar', 'Birimler', 'Departmanlar', 'Olaylar'],
+  discordInvite: 'https://discord.gg/CYcCB9YsnQ',
+  robloxGroupId: '',
+  footerText: 'TMT © Tüm hakları saklıdır.',
+};
+
+function sanitizeContent(c = {}) {
+  const hero = c.hero || {};
+  const about = c.about || {};
+  const ann = c.announcement || {};
+  return {
+    hero: {
+      badge: str(hero.badge, 80),
+      title: str(hero.title, 120) || DEFAULT_CONTENT.hero.title,
+      subtitle: str(hero.subtitle, 400),
+      image: imageUrl(hero.image) || DEFAULT_CONTENT.hero.image,
+      trailerUrl: youtubeId(hero.trailerUrl) ? safeUrl(hero.trailerUrl) : '',
+    },
+    announcement: { enabled: !!ann.enabled, text: str(ann.text, 200), url: safeUrl(ann.url) },
+    about: {
+      title: str(about.title, 120),
+      year: str(about.year, 12),
+      body: str(about.body, 10000),
+      highlights: arr(about.highlights, 6, (h) => ({ title: str(h?.title, 60), text: str(h?.text, 240) })).filter((h) => h.title),
+    },
+    socials: arr(c.socials, 12, (s) => ({
+      type: oneOf(s?.type, SOCIAL_TYPES, 'link'),
+      label: str(s?.label, 40),
+      url: safeUrl(s?.url),
+    })).filter((s) => s.url),
+    games: arr(c.games, 12, (g) => ({
+      title: str(g?.title, 100),
+      description: str(g?.description, 1500),
+      placeId: digits(g?.placeId, 20),
+      url: safeUrl(g?.url),
+      image: imageUrl(g?.image),
+    })).filter((g) => g.title),
+    projects: arr(c.projects, 20, (p) => ({
+      title: str(p?.title, 100),
+      status: oneOf(p?.status, PROJECT_STATUS, 'devam'),
+      description: str(p?.description, 4000),
+      video: youtubeId(p?.video) ? safeUrl(p?.video) : '',
+      image: imageUrl(p?.image),
+    })).filter((p) => p.title),
+    videos: arr(c.videos, 30, (v) => ({ title: str(v?.title, 120), url: safeUrl(v?.url) })).filter((v) => youtubeId(v.url)),
+    wikiCategories: [...new Set(arr(c.wikiCategories, 20, (x) => str(x, 40)).filter(Boolean))],
+    discordInvite: safeUrl(c.discordInvite) || DEFAULT_CONTENT.discordInvite,
+    robloxGroupId: digits(c.robloxGroupId, 15),
+    footerText: str(c.footerText, 200),
+  };
+}
+
+let contentCache = null;
+async function getContent() {
+  if (contentCache && contentCache.until > Date.now()) return contentCache.value;
+  let value = DEFAULT_CONTENT;
+  try {
+    const doc = await col('tmt_site_content').findOne({ _id: 'main' });
+    if (doc?.data) value = { ...DEFAULT_CONTENT, ...doc.data };
+  } catch (_) { /* varsayılan içerik */ }
+  contentCache = { value, until: Date.now() + 30 * 1000 };
+  return value;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Roblox istatistikleri (5 dk önbellek)
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function fetchJson(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(6000), headers: { Accept: 'application/json' } });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+async function getStats() {
+  const content = await getContent();
+  return discord.cached(`stats:${content.robloxGroupId}:${content.games.map((g) => g.placeId).join(',')}`, 5 * 60 * 1000, async () => {
+    const out = { discordMembers: null, discordOnline: null, groupMembers: null, playing: null, visits: null, games: {} };
+    const counts = await discord.getGuildCounts().catch(() => null);
+    if (counts) { out.discordMembers = counts.members; out.discordOnline = counts.online; }
+    if (content.robloxGroupId) {
+      try { out.groupMembers = (await fetchJson(`https://groups.roblox.com/v1/groups/${content.robloxGroupId}`)).memberCount ?? null; } catch (_) {}
+    }
+    const placeIds = content.games.map((g) => g.placeId).filter(Boolean);
+    if (placeIds.length) {
+      try {
+        const universes = {};
+        await Promise.all(placeIds.map(async (pid) => {
+          try { universes[pid] = (await fetchJson(`https://apis.roblox.com/universes/v1/places/${pid}/universe`)).universeId; } catch (_) {}
+        }));
+        const ids = Object.values(universes).filter(Boolean);
+        if (ids.length) {
+          const data = (await fetchJson(`https://games.roblox.com/v1/games?universeIds=${ids.join(',')}`)).data || [];
+          let playing = 0, visits = 0;
+          for (const [pid, uid] of Object.entries(universes)) {
+            const g = data.find((d) => String(d.id) === String(uid));
+            if (g) {
+              out.games[pid] = { playing: g.playing ?? null, visits: g.visits ?? null };
+              playing += g.playing || 0;
+              visits += g.visits || 0;
+            }
+          }
+          out.playing = playing;
+          out.visits = visits;
+        }
+      } catch (_) {}
+    }
+    return out;
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Giriş: ana alan adında Discord OAuth → tek kullanımlık jetonla TMT oturumu
+// ─────────────────────────────────────────────────────────────────────────────
+
+function signSso(userId) {
+  const payload = Buffer.from(JSON.stringify({ u: String(userId), e: Date.now() + 90 * 1000, n: crypto.randomBytes(12).toString('hex') })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SSO_SECRET).update(`tmt-sso.${payload}`).digest('base64url');
+  return `${payload}.${sig}`;
+}
+function verifySso(token) {
+  const [payload, sig] = String(token || '').split('.');
+  if (!payload || !sig) return null;
+  const expected = crypto.createHmac('sha256', SSO_SECRET).update(`tmt-sso.${payload}`).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return data.e > Date.now() ? data : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Ana alan adında (BASE_URL): Discord girişinden sonra TMT sitesine geri gönderir.
+router.get('/tmt-sso/devam', guard.limit('sso', 20, 60 * 1000), (req, res) => {
+  if (!req.user) return res.redirect('/auth/discord?next=/tmt-sso/devam');
+  res.redirect(`https://${PRIMARY_HOST}/giris/tamam?t=${encodeURIComponent(signSso(req.user._id))}`);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TMT sitesine yönlendirme: tmt.my.to kökte, ana sitede /tmtsite altında
+// ─────────────────────────────────────────────────────────────────────────────
+
+router.use((req, res, next) => {
+  if (isTmtHost(req)) {
+    req.tmtBase = '';
+    return site(req, res, next);
+  }
+  if (req.path === PATH_PREFIX || req.path.startsWith(`${PATH_PREFIX}/`)) {
+    req.tmtBase = PATH_PREFIX;
+    const original = req.url;
+    req.url = req.url.slice(PATH_PREFIX.length) || '/';
+    return site(req, res, (err) => { req.url = original; next(err); });
+  }
+  next();
+});
+
+site.use(guard.guardAll);
+site.use(guard.securityHeaders);
+
+site.get('/giris/discord', guard.limit('login', 15, 60 * 1000), (req, res) => {
+  if (req.tmtBase) return res.redirect(`/auth/discord?next=${encodeURIComponent(`${req.tmtBase}/hesap`)}`);
+  if (!BASE_URL) return res.status(500).send('BASE_URL ayarlı değil.');
+  res.redirect(`${BASE_URL}/auth/discord?next=${encodeURIComponent('/tmt-sso/devam')}`);
+});
+
+site.get('/giris/roblox', guard.limit('login', 15, 60 * 1000), (req, res) => {
+  if (req.tmtBase) return res.redirect(`/auth/roblox?next=${encodeURIComponent(`${req.tmtBase}/hesap`)}`);
+  res.redirect(`${BASE_URL}/auth/roblox?next=${encodeURIComponent('/tmt-sso/devam')}`);
+});
+
+site.get('/giris/tamam', guard.limit('login', 15, 60 * 1000), wrap(async (req, res) => {
+  const data = verifySso(req.query.t);
+  if (!data) return res.redirect(`${req.tmtBase}/hesap?hata=giris`);
+  try {
+    await col('tmt_sso_nonces').insertOne({ _id: data.n, at: new Date() });
+  } catch (err) {
+    return res.redirect(`${req.tmtBase}/hesap?hata=giris`); // jeton daha önce kullanılmış
+  }
+  const User = require('../../models/User');
+  const user = await User.findById(data.u);
+  if (!user) return res.redirect(`${req.tmtBase}/hesap?hata=giris`);
+  req.login(user, (err) => {
+    if (err) return res.redirect(`${req.tmtBase}/hesap?hata=giris`);
+    touchProfile(user);
+    res.redirect(`${req.tmtBase}/hesap`);
+  });
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// API
+// ─────────────────────────────────────────────────────────────────────────────
+
+const apiRouter = express.Router();
+site.use('/api', (req, res, next) => { ensureIndexes(); res.set('Cache-Control', 'no-store'); next(); }, apiRouter);
+
+const readLimit = guard.limit('read', 150, 60 * 1000);
+const writeLimit = guard.limit('write', 20, 60 * 1000, 'user');
+
+apiRouter.get('/oturum', readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  if (a.loggedIn) touchProfile(req.user);
+  let profile = null;
+  if (a.loggedIn) profile = await col('tmt_profiles').findOne({ _id: String(req.user.discordId) }).catch(() => null);
+  res.json({
+    user: a.loggedIn ? {
+      ...publicUser(req.user),
+      bio: profile?.bio || '',
+      roblox: req.user.robloxUsername ? { id: String(req.user.robloxId || ''), name: req.user.robloxUsername } : null,
+      inGuild: !!a.info?.inGuild,
+    } : null,
+    access: { admin: a.admin, writer: a.writer, banned: a.banned },
+  });
+}));
+
+apiRouter.post('/cikis', writeLimit, (req, res) => {
+  const done = () => req.session ? req.session.destroy(() => res.json({ ok: true })) : res.json({ ok: true });
+  if (typeof req.logout === 'function') req.logout(() => done());
+  else done();
+});
+
+apiRouter.get('/icerik', readLimit, wrap(async (req, res) => {
+  res.json(await getContent());
+}));
+
+apiRouter.get('/istatistik', readLimit, wrap(async (req, res) => {
+  res.json(await getStats());
+}));
+
+// ── Profil ────────────────────────────────────────────────────────────────
+apiRouter.get('/profil/:id', readLimit, wrap(async (req, res) => {
+  const id = digits(req.params.id);
+  if (!id) throw httpError(404, 'Profil bulunamadı.');
+  const p = await col('tmt_profiles').findOne({ _id: id });
+  if (!p) throw httpError(404, 'Bu kullanıcı TMT sitesine henüz giriş yapmamış.');
+  const [info, posts, role] = await Promise.all([
+    discord.getMemberInfo(id).catch(() => ({ roles: [] })),
+    col('tmt_wiki_posts').find({ authorId: id, status: 'published' }, { projection: { content: 0 } }).sort({ updatedAt: -1 }).limit(20).toArray(),
+    col('tmt_site_roles').findOne({ _id: id }),
+  ]);
+  const User = require('../../models/User');
+  const u = await User.findOne({ discordId: id }).catch(() => null);
+  res.json({
+    id,
+    name: p.name,
+    avatar: p.avatar,
+    bio: p.bio || '',
+    createdAt: p.createdAt,
+    roblox: u?.robloxUsername ? { id: String(u.robloxId || ''), name: u.robloxUsername } : null,
+    discordRoles: info.roles || [],
+    inGuild: !!info.inGuild,
+    siteRole: isEnvAdmin(id) || info.isAdmin ? 'admin' : (role?.role || (info.isWikiRole ? 'writer' : null)),
+    posts: posts.map(listPost),
+  });
+}));
+
+apiRouter.put('/hesap/profil', needLogin, writeLimit, wrap(async (req, res) => {
+  const bio = str(req.body?.bio, 300);
+  await col('tmt_profiles').updateOne({ _id: String(req.user.discordId) }, { $set: { bio, updatedAt: new Date() } }, { upsert: true });
+  res.json({ ok: true, bio });
+}));
+
+// ── Wiki ──────────────────────────────────────────────────────────────────
+function listPost(p) {
+  return {
+    id: p._id, title: p.title, summary: p.summary, category: p.category || '', cover: p.cover || '',
+    status: p.status, pinned: !!p.pinned, authorId: p.authorId, authorName: p.authorName,
+    createdAt: p.createdAt, updatedAt: p.updatedAt, commentCount: p.commentCount || 0,
+  };
+}
+
+async function sanitizePost(body, a) {
+  const content = await getContent();
+  const title = str(body?.title, 120);
+  if (title.length < 3) throw httpError(400, 'Başlık en az 3 karakter olmalı.');
+  const text = str(body?.content, 60000);
+  if (text.length < 10) throw httpError(400, 'İçerik çok kısa.');
+  const category = str(body?.category, 40);
+  return {
+    title,
+    summary: str(body?.summary, 240),
+    category: content.wikiCategories.includes(category) ? category : '',
+    cover: imageUrl(body?.cover),
+    content: text,
+    status: oneOf(body?.status, ['published', 'draft'], 'published'),
+    pinned: a.admin ? !!body?.pinned : undefined,
+  };
+}
+
+apiRouter.get('/wiki', readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const q = { status: 'published' };
+  if (req.query.tum === '1' && a.admin) delete q.status;
+  if (req.query.benim === '1' && a.loggedIn) { delete q.status; q.authorId = String(req.user.discordId); }
+  const kategori = str(req.query.kategori, 40);
+  if (kategori === '__yok') q.category = '';
+  else if (kategori) q.category = kategori;
+  const search = str(req.query.q, 60);
+  if (search) q.$or = [{ title: { $regex: escapeRegex(search), $options: 'i' } }, { summary: { $regex: escapeRegex(search), $options: 'i' } }];
+  const posts = await col('tmt_wiki_posts').find(q, { projection: { content: 0 } }).sort({ pinned: -1, updatedAt: -1 }).limit(100).toArray();
+  res.json(posts.map(listPost));
+}));
+
+apiRouter.get('/wiki/:id', readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64) });
+  const own = post && a.loggedIn && post.authorId === String(req.user.discordId);
+  if (!post || (post.status !== 'published' && !own && !a.admin)) throw httpError(404, 'Yazı bulunamadı.');
+  const comments = await col('tmt_wiki_comments').find({ postId: post._id }).sort({ createdAt: -1 }).limit(200).toArray();
+  res.json({
+    ...listPost(post),
+    content: post.content,
+    canEdit: !!(a.admin || (own && a.writer)),
+    comments: comments.map((c) => ({
+      id: c._id, userId: c.userId, userName: c.userName, avatar: c.avatar, text: c.text, createdAt: c.createdAt,
+      canDelete: !!(a.admin || (a.loggedIn && c.userId === String(req.user.discordId))),
+    })),
+  });
+}));
+
+apiRouter.post('/wiki', needWriter, guard.limit('wiki-yaz', 10, 60 * 60 * 1000, 'user'), wrap(async (req, res) => {
+  const a = await access(req);
+  const data = await sanitizePost(req.body, a);
+  const now = new Date();
+  const me = publicUser(req.user);
+  const doc = { _id: crypto.randomUUID(), ...data, pinned: !!data.pinned, authorId: me.id, authorName: me.name, createdAt: now, updatedAt: now, commentCount: 0 };
+  await col('tmt_wiki_posts').insertOne(doc);
+  res.json({ ok: true, id: doc._id });
+}));
+
+apiRouter.put('/wiki/:id', needWriter, writeLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64) });
+  if (!post) throw httpError(404, 'Yazı bulunamadı.');
+  if (!a.admin && post.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu yazıyı düzenleme yetkin yok.');
+  const data = await sanitizePost(req.body, a);
+  if (data.pinned === undefined) delete data.pinned;
+  await col('tmt_wiki_posts').updateOne({ _id: post._id }, { $set: { ...data, updatedAt: new Date(), lastEditorId: String(req.user.discordId) } });
+  res.json({ ok: true, id: post._id });
+}));
+
+apiRouter.delete('/wiki/:id', needWriter, writeLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64) });
+  if (!post) throw httpError(404, 'Yazı bulunamadı.');
+  if (!a.admin && post.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu yazıyı silme yetkin yok.');
+  await col('tmt_wiki_posts').deleteOne({ _id: post._id });
+  await col('tmt_wiki_comments').deleteMany({ postId: post._id });
+  res.json({ ok: true });
+}));
+
+apiRouter.post('/wiki/:id/yorum', needLogin,
+  guard.limit('yorum', 3, 60 * 1000, 'user'),
+  guard.limit('yorum-gun', 60, 24 * 60 * 60 * 1000, 'user'),
+  wrap(async (req, res) => {
+    const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64), status: 'published' });
+    if (!post) throw httpError(404, 'Yazı bulunamadı.');
+    const text = str(req.body?.text, 1000);
+    if (text.length < 2) throw httpError(400, 'Yorum çok kısa.');
+    const me = publicUser(req.user);
+    const doc = { _id: crypto.randomUUID(), postId: post._id, userId: me.id, userName: me.name, avatar: me.avatar, text, createdAt: new Date() };
+    await col('tmt_wiki_comments').insertOne(doc);
+    await col('tmt_wiki_posts').updateOne({ _id: post._id }, { $inc: { commentCount: 1 } });
+    res.json({ ok: true });
+  }));
+
+apiRouter.delete('/yorum/:id', needLogin, writeLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const c = await col('tmt_wiki_comments').findOne({ _id: str(req.params.id, 64) });
+  if (!c) throw httpError(404, 'Yorum bulunamadı.');
+  if (!a.admin && c.userId !== String(req.user.discordId)) throw httpError(403, 'Bu yorumu silemezsin.');
+  await col('tmt_wiki_comments').deleteOne({ _id: c._id });
+  await col('tmt_wiki_posts').updateOne({ _id: c.postId }, { $inc: { commentCount: -1 } });
+  res.json({ ok: true });
+}));
+
+apiRouter.post('/bildir', needLogin, guard.limit('bildir', 5, 10 * 60 * 1000, 'user'), wrap(async (req, res) => {
+  const type = oneOf(req.body?.type, ['post', 'comment', 'profile'], null);
+  const targetId = str(req.body?.id, 64);
+  if (!type || !targetId) throw httpError(400, 'Geçersiz bildirim.');
+  await col('tmt_site_reports').insertOne({
+    _id: crypto.randomUUID(), type, targetId, postId: str(req.body?.postId, 64),
+    reason: str(req.body?.reason, 300), reporterId: String(req.user.discordId), reporterName: publicUser(req.user).name,
+    createdAt: new Date(), resolved: false,
+  });
+  res.json({ ok: true });
+}));
+
+// ── Canlı destek (TMT Discord ticket sistemiyle ortak) ───────────────────
+const SUPPORT_CATEGORIES = {
+  discord: { key: 'genel', label: 'Discord Destek' },
+  oyun: { key: 'oyun', label: 'Oyun Destek' },
+  ban: { key: 'ban', label: 'Ban Affı' },
+  transfer: { key: 'transfer', label: 'Transfer Başvurusu' },
+};
+
+function readyClient() {
+  try {
+    const c = require('../../bot/discordClient').getDiscordClient();
+    return c && c.isReady() ? c : null;
+  } catch (_) {
+    return null;
+  }
+}
+function needClient() {
+  const c = readyClient();
+  if (!c) throw httpError(503, 'Canlı destek şu an bakımda. Discord sunucumuzdaki destek panelinden ticket açabilirsin.');
+  return c;
+}
+
+async function ownTicket(req) {
+  const a = await access(req);
+  const Ticket = require('../../models/Ticket');
+  const ticket = await Ticket.findOne({ ticketId: str(req.params.id, 40) });
+  if (!ticket || String(ticket.guildId) !== String(config.TMT_GUILD_ID)) throw httpError(404, 'Talep bulunamadı.');
+  if (ticket.userId !== String(req.user.discordId) && !a.admin) throw httpError(404, 'Talep bulunamadı.');
+  return ticket;
+}
+
+apiRouter.get('/destek', needLogin, readLimit, wrap(async (req, res) => {
+  const Ticket = require('../../models/Ticket');
+  const list = (await Ticket.find({ userId: String(req.user.discordId), guildId: String(config.TMT_GUILD_ID) })) || [];
+  list.sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt));
+  res.json({
+    available: !!readyClient(),
+    tickets: list.slice(0, 20).map((t) => ({ id: t.ticketId, subject: t.subject, category: t.category, status: t.status, createdAt: t.createdAt })),
+  });
+}));
+
+apiRouter.post('/destek', needLogin,
+  guard.limit('destek-ac', 2, 10 * 60 * 1000, 'user'),
+  guard.limit('destek-ac-gun', 5, 24 * 60 * 60 * 1000, 'user'),
+  wrap(async (req, res) => {
+    const client = needClient();
+    const cat = SUPPORT_CATEGORIES[req.body?.category];
+    if (!cat) throw httpError(400, 'Bir kategori seç.');
+    const subject = str(req.body?.subject, 100);
+    const description = str(req.body?.description, 1500);
+    if (subject.length < 3) throw httpError(400, 'Konu en az 3 karakter olmalı.');
+    if (description.length < 10) throw httpError(400, 'Açıklama en az 10 karakter olmalı.');
+
+    const Ticket = require('../../models/Ticket');
+    const userId = String(req.user.discordId);
+    const open = await Ticket.findOne({ userId, guildId: String(config.TMT_GUILD_ID), status: 'open' });
+    if (open) return res.status(409).json({ error: 'Zaten açık bir talebin var.', ticketId: open.ticketId });
+
+    const { ChannelType, PermissionFlagsBits } = require('discord.js');
+    const tmt = require('../../bot/services/tmtTicketConfig');
+    const guild = await client.guilds.fetch(config.TMT_GUILD_ID);
+    await guild.roles.fetch().catch(() => {});
+    const member = await guild.members.fetch(userId).catch(() => null);
+    const USER_ALLOW = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks];
+    const overwrites = [
+      { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+      { id: client.user.id, allow: [...USER_ALLOW, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.ManageMessages] },
+      ...(member ? [{ id: userId, allow: USER_ALLOW }] : []),
+      ...tmt.buildStaffOverwrites(guild, cat.key),
+    ];
+    const parentId = await tmt.resolveTicketParent(guild);
+    const { generateTicketId } = require('../../utils/ticketId');
+    const ticketId = generateTicketId();
+    const channel = await guild.channels.create({
+      name: `ticket-${ticketId.toLowerCase()}`,
+      type: ChannelType.GuildText,
+      parent: parentId || undefined,
+      permissionOverwrites: overwrites,
+    });
+
+    const me = publicUser(req.user);
+    const ticket = new Ticket({
+      ticketId, userId, userName: me.name, category: cat.key, subject, description,
+      priority: cat.key === 'ban' ? 'high' : 'medium', channelId: channel.id, guildId: String(config.TMT_GUILD_ID),
+      source: 'tmt_site', createdAt: new Date(),
+    });
+    await ticket.save();
+
+    try {
+      const { sendTicketPanels } = require('../../bot/services/ticketLifecycleService');
+      await sendTicketPanels(ticket, channel, (t) => [tmt.buildTmtTicketPanel(t, guild)]);
+    } catch (err) {
+      console.error('[TMTSite] destek paneli gönderilemedi:', err.message);
+    }
+    channel.send({
+      content: `🌐 Bu talep **TMT sitesinden** açıldı (${cat.label}).${member ? '' : ' Kullanıcı Discord sunucusunda değil;'} Buraya yazdığınız mesajlar sitede canlı görünür.`,
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
+    try {
+      require('../../bot/services/ticketLog').logTicketCreated(ticket, { source: 'TMT Sitesi', ticketChannelId: channel.id, guildId: String(config.TMT_GUILD_ID) });
+    } catch (_) {}
+    res.json({ ok: true, ticketId });
+  }));
+
+const msgCache = new Map(); // channelId -> { at, messages }
+apiRouter.get('/destek/:id/mesajlar', needLogin, guard.limit('destek-oku', 40, 60 * 1000, 'user'), wrap(async (req, res) => {
+  const ticket = await ownTicket(req);
+  const base = { id: ticket.ticketId, subject: ticket.subject, category: ticket.category, status: ticket.status, createdAt: ticket.createdAt, description: ticket.description };
+  const client = readyClient();
+  if (!client || !ticket.channelId) return res.json({ ...base, available: !!client, messages: [] });
+
+  let entry = msgCache.get(ticket.channelId);
+  if (!entry || Date.now() - entry.at > 2500) {
+    const channel = await client.channels.fetch(ticket.channelId).catch(() => null);
+    if (!channel) return res.json({ ...base, available: true, messages: [], channelGone: true });
+    const fetched = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    const siteIds = new Map((await col('tmt_support_msgs').find({ ticketId: ticket.ticketId }).toArray()).map((m) => [m._id, m]));
+    const messages = [];
+    for (const m of [...(fetched?.values() || [])].reverse()) {
+      const site = siteIds.get(m.id);
+      if (site) {
+        messages.push({ id: m.id, kind: 'user', name: site.userName, avatar: site.avatar, text: site.text, at: m.createdAt, via: 'site' });
+        continue;
+      }
+      const text = String(m.content || '').trim();
+      const files = [...m.attachments.values()].map((f) => ({ name: f.name, url: f.url, image: /^image\//.test(f.contentType || '') }));
+      const embedText = m.embeds.map((e) => [e.title, e.description].filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
+      if (!text && !files.length && !embedText) continue; // panel vb.
+      if (m.author.id === client.user.id) {
+        messages.push({ id: m.id, kind: 'system', text: text || embedText, at: m.createdAt });
+      } else {
+        messages.push({
+          id: m.id,
+          kind: m.author.id === ticket.userId ? 'user' : 'staff',
+          name: m.member?.displayName || m.author.globalName || m.author.username,
+          avatar: m.author.displayAvatarURL({ size: 64 }),
+          text: text || embedText, files, at: m.createdAt, via: 'discord',
+        });
+      }
+    }
+    entry = { at: Date.now(), messages };
+    msgCache.set(ticket.channelId, entry);
+    if (msgCache.size > 2000) msgCache.clear();
+  }
+  res.json({ ...base, available: true, messages: entry.messages });
+}));
+
+apiRouter.post('/destek/:id/mesaj', needLogin,
+  guard.limit('destek-yaz', 8, 20 * 1000, 'user'),
+  guard.limit('destek-yaz-gun', 300, 24 * 60 * 60 * 1000, 'user'),
+  wrap(async (req, res) => {
+    const ticket = await ownTicket(req);
+    if (ticket.status !== 'open') throw httpError(400, 'Bu talep kapatılmış.');
+    const text = str(req.body?.text, 1500);
+    if (!text) throw httpError(400, 'Mesaj boş olamaz.');
+    const client = needClient();
+    const channel = await client.channels.fetch(ticket.channelId).catch(() => null);
+    if (!channel) throw httpError(410, 'Talep kanalı bulunamadı.');
+    const me = publicUser(req.user);
+    const sent = await channel.send({ content: `🌐 **${me.name.replace(/[*_`~|>]/g, '')}** (site):\n${text}`, allowedMentions: { parse: [] } });
+    await col('tmt_support_msgs').insertOne({ _id: sent.id, ticketId: ticket.ticketId, userId: me.id, userName: me.name, avatar: me.avatar, text, at: new Date() });
+    msgCache.delete(ticket.channelId);
+    res.json({ ok: true });
+  }));
+
+// ── Yönetim paneli ────────────────────────────────────────────────────────
+const admin = express.Router();
+apiRouter.use('/yonetim', needAdmin, admin);
+
+admin.put('/icerik', guard.limit('icerik', 20, 60 * 1000, 'user'), wrap(async (req, res) => {
+  const data = sanitizeContent(req.body || {});
+  await col('tmt_site_content').updateOne(
+    { _id: 'main' },
+    { $set: { data, updatedAt: new Date(), updatedBy: String(req.user.discordId) } },
+    { upsert: true },
+  );
+  contentCache = null;
+  res.json({ ok: true, content: data });
+}));
+
+admin.get('/raporlar', wrap(async (req, res) => {
+  res.json(await col('tmt_site_reports').find({ resolved: false }).sort({ createdAt: -1 }).limit(100).toArray());
+}));
+admin.post('/raporlar/:id/coz', wrap(async (req, res) => {
+  await col('tmt_site_reports').updateOne({ _id: str(req.params.id, 64) }, { $set: { resolved: true, resolvedBy: String(req.user.discordId), resolvedAt: new Date() } });
+  res.json({ ok: true });
+}));
+
+admin.get('/yorumlar', wrap(async (req, res) => {
+  const list = await col('tmt_wiki_comments').find({}).sort({ createdAt: -1 }).limit(100).toArray();
+  res.json(list.map((c) => ({ id: c._id, postId: c.postId, userId: c.userId, userName: c.userName, text: c.text, createdAt: c.createdAt })));
+}));
+
+admin.get('/yetkiler', wrap(async (req, res) => {
+  const [roles, bans] = await Promise.all([
+    col('tmt_site_roles').find({}).toArray(),
+    col('tmt_site_bans').find({}).toArray(),
+  ]);
+  const ids = [...new Set([...roles, ...bans].map((r) => r._id))];
+  const profiles = new Map((await col('tmt_profiles').find({ _id: { $in: ids } }).toArray()).map((p) => [p._id, p]));
+  const withName = (r) => ({ ...r, id: r._id, name: profiles.get(r._id)?.name || null, avatar: profiles.get(r._id)?.avatar || null });
+  res.json({ roles: roles.map(withName), bans: bans.map(withName) });
+}));
+admin.post('/yetkiler', wrap(async (req, res) => {
+  const id = digits(req.body?.discordId);
+  const role = oneOf(req.body?.role, ['admin', 'writer'], null);
+  if (!id || !role) throw httpError(400, 'Discord ID ve yetki seç.');
+  await col('tmt_site_roles').updateOne({ _id: id }, { $set: { role, by: String(req.user.discordId), at: new Date() } }, { upsert: true });
+  res.json({ ok: true });
+}));
+admin.delete('/yetkiler/:id', wrap(async (req, res) => {
+  await col('tmt_site_roles').deleteOne({ _id: digits(req.params.id) });
+  res.json({ ok: true });
+}));
+admin.post('/ban', wrap(async (req, res) => {
+  const id = digits(req.body?.discordId);
+  if (!id) throw httpError(400, 'Discord ID gerekli.');
+  if (isEnvAdmin(id)) throw httpError(400, 'Yöneticiler kısıtlanamaz.');
+  await col('tmt_site_bans').updateOne({ _id: id }, { $set: { reason: str(req.body?.reason, 200), by: String(req.user.discordId), at: new Date() } }, { upsert: true });
+  res.json({ ok: true });
+}));
+admin.delete('/ban/:id', wrap(async (req, res) => {
+  await col('tmt_site_bans').deleteOne({ _id: digits(req.params.id) });
+  res.json({ ok: true });
+}));
+
+admin.get('/destek', wrap(async (req, res) => {
+  const Ticket = require('../../models/Ticket');
+  const list = (await Ticket.find({ guildId: String(config.TMT_GUILD_ID), status: 'open' })) || [];
+  list.sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt));
+  res.json(list.slice(0, 100).map((t) => ({
+    id: t.ticketId, subject: t.subject, category: t.category, userId: t.userId, userName: t.userName,
+    createdAt: t.createdAt, source: t.source || 'discord', channelId: t.channelId,
+  })));
+}));
+
+apiRouter.use((req, res) => res.status(404).json({ error: 'Bulunamadı.' }));
+
+// ── Sayfalar: tek HTML, istemci tarafı yönlendirme ─────────────────────────
+let indexTemplate = null;
+function renderIndex(base) {
+  if (!indexTemplate || process.env.NODE_ENV !== 'production') indexTemplate = fs.readFileSync(INDEX_FILE, 'utf8');
+  return indexTemplate.replace(/%BASE%/g, base).replace(/%V%/g, ASSET_VERSION).replace(/%DISCORD_GUILD%/g, String(config.TMT_GUILD_ID || ''));
+}
+
+site.get('*', guard.limit('sayfa', 90, 60 * 1000), (req, res) => {
+  if (!req.accepts('html')) return res.status(404).end();
+  res.set('Cache-Control', 'no-cache');
+  res.type('html').send(renderIndex(req.tmtBase || ''));
+});
+
+site.use((req, res) => res.status(404).json({ error: 'Bulunamadı.' }));
+
+// Hata yakalayıcı (TMT sitesine özel, ayrıntı sızdırmaz)
+site.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+  if (status >= 500 && status !== 503) console.error('[TMTSite]', req.method, req.path, err);
+  res.status(status).json({ error: status === 500 ? 'Beklenmeyen bir hata oluştu.' : err.message });
+});
+
+module.exports = router;
+module.exports.isTmtHost = isTmtHost;
