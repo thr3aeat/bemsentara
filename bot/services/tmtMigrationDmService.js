@@ -99,8 +99,8 @@ async function counts() {
   return { ok, fail, pending, total: ok + fail + pending };
 }
 
-async function runBroadcast(message) {
-  const guild = message.guild;
+// message varsa ilerleme kanala yazılır; açılışta otomatik çalışırken (message yok) sadece konsola.
+async function runBroadcast(guild, message = null) {
   const members = await guild.members.fetch();
   const targets = [...members.values()].filter((m) => !m.user.bot);
   const col = db().collection(DM_COL);
@@ -109,11 +109,11 @@ async function runBroadcast(message) {
   const done = new Set((await col.find({}, { projection: { _id: 1 } }).toArray()).map((d) => String(d._id)));
   const todo = targets.filter((m) => !done.has(m.id));
 
-  const status = await message.reply(
-    `📨 Göç DM'i başladı: **${todo.length}** kişiye gidecek` +
+  const startText = `📨 Göç DM'i başladı: **${todo.length}** kişiye gidecek` +
     (done.size ? ` (önceden işlenen ${done.size} kişi atlanıyor)` : '') +
-    `. Tahmini süre: ~${Math.ceil((todo.length * DELAY_MS) / 60000)} dk.`
-  ).catch(() => null);
+    `. Tahmini süre: ~${Math.ceil((todo.length * DELAY_MS) / 60000)} dk.`;
+  console.log('[TMTGoc]', startText.replace(/\*\*/g, ''));
+  const status = message ? await message.reply(startText).catch(() => null) : null;
 
   let ok = 0, fail = 0, i = 0;
   for (const member of todo) {
@@ -135,17 +135,51 @@ async function runBroadcast(message) {
       fail++; // DM kapalı vb.
     }
     await col.updateOne({ _id: member.id }, { $set: { status: sent ? 'sent' : 'failed', at: new Date() } }).catch(() => {});
-    if (status && (i % 25 === 0 || i === todo.length)) {
-      status.edit(`📨 İlerleme: ${i}/${todo.length} — ✅ ${ok} gönderildi, ❌ ${fail} DM kapalı.`).catch(() => {});
+    if (i % 25 === 0 || i === todo.length) {
+      const progress = `📨 İlerleme: ${i}/${todo.length} — ✅ ${ok} gönderildi, ❌ ${fail} DM kapalı.`;
+      if (status) status.edit(progress).catch(() => {});
+      else console.log('[TMTGoc]', progress);
     }
     await sleep(DELAY_MS);
   }
 
   await meta.updateOne({ _id: OLD_GUILD_ID }, { $set: { status: 'done', finishedAt: new Date() } }, { upsert: true });
   const c = await counts();
-  await message.channel.send(
-    `✅ <@${message.author.id}> göç DM'i tamamlandı. Toplam **${c.ok}** kişiye gönderildi, **${c.fail}** kişinin DM'i kapalıydı.`
+  const doneText = `✅ Göç DM'i tamamlandı. Toplam **${c.ok}** kişiye gönderildi, **${c.fail}** kişinin DM'i kapalıydı.`;
+  console.log('[TMTGoc]', doneText.replace(/\*\*/g, ''));
+  if (message) await message.channel.send(`<@${message.author.id}> ${doneText}`).catch(() => {});
+}
+
+/**
+ * Açılışta çağrılır: göç DM'i bitmediyse kendiliğinden başlar / kaldığı yerden devam eder.
+ * Bittiğinde (meta: done) bir daha hiç çalışmaz. Her kişiye en fazla bir kez gider.
+ */
+async function autoStartMigrationDm(client) {
+  if (running.has(OLD_GUILD_ID)) return;
+  let meta;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try { meta = await db().collection(META_COL).findOne({ _id: OLD_GUILD_ID }); break; }
+    catch (_) { await sleep(15000); } // MongoDB henüz bağlanmadıysa bekle
+  }
+  if (meta === undefined) return console.warn('[TMTGoc] MongoDB yok, otomatik göç DM\'i başlamadı.');
+  if (meta?.status === 'done') return;
+
+  const guild = await client.guilds.fetch(OLD_GUILD_ID).catch(() => null);
+  if (!guild) return console.warn('[TMTGoc] Eski TMT sunucusu bulunamadı, otomatik göç DM\'i başlamadı.');
+
+  running.add(OLD_GUILD_ID);
+  await db().collection(META_COL).updateOne(
+    { _id: OLD_GUILD_ID },
+    { $set: { status: 'running' }, $setOnInsert: { startedBy: 'auto', startedAt: new Date() } },
+    { upsert: true },
   ).catch(() => {});
+  try {
+    await runBroadcast(guild, null);
+  } catch (err) {
+    console.error('[TMTGoc] otomatik gönderim durdu (sonraki açılışta kaldığı yerden devam eder):', err.message);
+  } finally {
+    running.delete(OLD_GUILD_ID);
+  }
 }
 
 /** messageCreate içinden çağrılır. Komutu işlediyse true döner. */
@@ -194,7 +228,7 @@ async function handleTmtMigrationDmCommand(message) {
       { $set: { status: 'running' }, $setOnInsert: { startedBy: message.author.id, startedAt: new Date() } },
       { upsert: true },
     );
-    runBroadcast(message)
+    runBroadcast(message.guild, message)
       .catch((err) => {
         console.error('[TMTGoc] gönderim hatası:', err);
         message.channel.send(`⚠️ Gönderim durdu: ${err.message}. \`!tmtgoc onayla\` ile kaldığı yerden devam eder.`).catch(() => {});
@@ -287,4 +321,5 @@ module.exports = {
   RESTORE_BUTTON_ID,
   handleTmtMigrationDmCommand,
   handleRoleRestoreButton,
+  autoStartMigrationDm,
 };

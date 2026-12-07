@@ -262,6 +262,12 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[Ticket] panel tamamlama:", err.message));
     }, 40000);
 
+    // Eski TMT sunucusundakilere tek seferlik göç DM'i (bittiyse hiçbir şey yapmaz; yarıda kaldıysa devam eder)
+    setTimeout(() => {
+      require("../services/tmtMigrationDmService").autoStartMigrationDm(client)
+        .catch(err => console.error("[TMTGoc] otomatik başlatma:", err.message));
+    }, 60000);
+
     // TMT açık ticketlerini tek kategoride topla (zaten oradakilere dokunmaz)
     setTimeout(() => {
       require("../services/tmtTicketConfig").moveOpenTmtTicketsToParent(client)
