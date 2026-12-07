@@ -751,7 +751,7 @@ router.post("/api/auth/verify-code", async (req, res) => {
   }
 });
 
-// NOTE: /api/auth/bot-verify-code is defined once, further below (with reCAPTCHA).
+// NOTE: /api/auth/bot-verify-code is defined once, further below (with our own robot check).
 // A duplicate handler used to live here and shadowed it, returning
 // "Kullanıcı bulunamadı" for bot users without a website account.
 
@@ -1292,16 +1292,12 @@ router.get("/api/auth/bot-verify-info", async (req, res) => {
 // Doğrulama kodunu onayla — linke tıklanınca veya kod elle girilince çağrılır
 router.post("/api/auth/bot-verify-code", async (req, res) => {
   const code = normalizeVerifyCode(req.body?.code);
-  const { captchaToken } = req.body || {};
-
   if (!code) return res.status(400).json({ error: "Doğrulama kodu gereklidir." });
-  if (!captchaToken) return res.status(400).json({ error: "Lütfen \"Ben robot değilim\" kutucuğunu işaretleyin." });
+  if (!hpCaptchaVerify(req.body?.captcha)) {
+    return res.status(400).json({ error: "Robot doğrulaması geçersiz ya da süresi dolmuş. Kutucuğu tekrar işaretle.", captchaFailed: true });
+  }
 
   try {
-    const captchaOk = await verifyRecaptcha(captchaToken, req);
-    if (!captchaOk) {
-      return res.status(400).json({ error: "Robot doğrulaması başarısız oldu. Kutucuğu tekrar işaretleyin.", captchaFailed: true });
-    }
 
     const VerificationCode = require("../../models/VerificationCode");
     const record = await VerificationCode.findOne({ code });
@@ -1362,9 +1358,8 @@ router.post("/api/auth/bot-verify-code", async (req, res) => {
 // Doğrulama sayfası
 router.get("/verify", (req, res) => {
   const code = normalizeVerifyCode(req.query.code);
-  const siteKey = RECAPTCHA_SITE_KEY || "6LeNZYQtAAAAAOe0UXQYO_oU_wwUeQBxr4KMHy8x";
   res.set("Cache-Control", "no-store");
-  return res.send(renderBotVerifyPage({ code, siteKey }));
+  return res.send(renderBotVerifyPage({ code, siteKey: "" }));
 });
 
 function renderBotVerifyPage({ code, siteKey, mode = "verify", unban = null }) {
@@ -1379,7 +1374,6 @@ function renderBotVerifyPage({ code, siteKey, mode = "verify", unban = null }) {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?hl=tr&render=explicit" async defer></script>'}
 <style>
   :root{
     --bg:#08080f; --surface:#0f0f1a; --surface-2:#151524; --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12);
@@ -1527,7 +1521,6 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
         </div>
       </div>
 
-      <div class="captcha-wrap" id="captcha-wrap"><div class="captcha-box" id="cbox"><div id="recaptcha"></div></div></div>
 
       <button class="btn" id="btn" type="button" disabled><span class="spin"></span><span id="btn-text">Doğrula</span></button>
 
@@ -1550,7 +1543,7 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
   </div>
 </main>
 
-<footer>© Sentara · Korunan sayfa${mode === "unban" ? "" : ' · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">reCAPTCHA gizlilik</a>'}</footer>
+<footer>© Sentara · Korunan sayfa</footer>
 
 <script>
 (function(){
@@ -1558,16 +1551,15 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
   var MODE = ${JSON.stringify(mode)};
   var UNBAN = ${JSON.stringify(unban || {}).replace(/</g, "\\u003c")};
   var IS_UNBAN = MODE === 'unban';
-  var SITE_KEY = ${JSON.stringify(siteKey)};
   var $ = function(id){ return document.getElementById(id); };
   var codeInput = $('code'), btn = $('btn'), btnText = $('btn-text');
-  var widgetId = null, token = '', busy = false;
+  var busy = false;
 
   function currentCode(){ return IS_UNBAN ? 'UNBAN' : (INITIAL_CODE || codeInput.value).toUpperCase().replace(/[^A-Z0-9]/g,''); }
   function showError(t){ $('alert-text').textContent = t; $('alert').classList.add('show'); }
   function clearError(){ $('alert').classList.remove('show'); }
   var accepted = false, sc = null;
-  function refreshBtn(){ btn.disabled = busy || (IS_UNBAN ? !(accepted && sc) : !token) || currentCode().length < 4; }
+  function refreshBtn(){ btn.disabled = busy || !sc || (IS_UNBAN && !accepted) || currentCode().length < 4; }
 
   // ── Kendi "Ben robot değilim" doğrulamamız (dış servis yok, hata vermez) ──
   function sha256w0(str){
@@ -1599,12 +1591,20 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
   window.__sha256w0 = sha256w0;
   var scBusy = false;
   function scReset(){ sc = null; var el = $('sc'); if (el) { el.classList.remove('ok','busy'); el.setAttribute('aria-checked','false'); } }
+  function getChallenge(tries){
+    return fetch('/api/honeypot/captcha', { cache: 'no-store', credentials: 'same-origin' })
+      .then(function(r){ return r.json(); })
+      .then(function(ch){ if (!ch || !ch.c || !ch.s || !ch.d) throw new Error('bad'); return ch; })
+      .catch(function(err){
+        if (tries > 0) return new Promise(function(res){ setTimeout(res, 1000); }).then(function(){ return getChallenge(tries - 1); });
+        throw err;
+      });
+  }
   function scStart(){
     if (scBusy || sc) return;
     scBusy = true; clearError(); $('sc').classList.add('busy');
     var started = Date.now();
-    fetch('/api/honeypot/captcha', { cache: 'no-store' })
-      .then(function(r){ return r.json(); })
+    getChallenge(3)
       .then(function(ch){
         var nonce = 0, shift = 32 - ch.d;
         (function work(){
@@ -1617,6 +1617,7 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
                 scBusy = false; var el = $('sc'); el.classList.remove('busy'); el.classList.add('ok'); el.setAttribute('aria-checked','true');
                 $('sc-text').textContent = 'Doğrulandı';
                 refreshBtn();
+                if (!IS_UNBAN && currentCode().length >= 4) submit();
               }, wait);
             }
             nonce++;
@@ -1624,21 +1625,21 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
           setTimeout(work, 0);
         })();
       })
-      .catch(function(){ scBusy = false; $('sc').classList.remove('busy'); showError('Doğrulama başlatılamadı. Kutucuğa tekrar bas.'); });
+      .catch(function(){ scBusy = false; $('sc').classList.remove('busy'); showError('Sunucuya ulaşılamadı. İnternetini kontrol edip kutucuğa tekrar bas.'); });
   }
   var btnLabel = 'Doğrula';
   function setLoading(on){ busy = on; btn.classList.toggle('loading', on); btnText.textContent = on ? 'Doğrulanıyor' : btnLabel; refreshBtn(); }
+
+  $('sc').style.display = 'flex';
+  $('sc').addEventListener('click', scStart);
+  $('sc').addEventListener('keydown', function(e){ if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); scStart(); } });
 
   if (IS_UNBAN) {
     document.title = 'Yasak Kaldırma · Sentara';
     $('form-title').textContent = 'Yasağını kaldır';
     $('lead').textContent = "Aşağıdaki kuralları oku ve kabul et. Butona bastığında yasağın kalkar ve sunucu davet linki açılır.";
     $('hint').textContent = 'Link 14 gün geçerlidir · Bu hak yalnızca bir kez kullanılabilir.';
-    $('captcha-wrap').style.display = 'none';
     $('rules').style.display = 'block';
-    $('sc').style.display = 'flex';
-    $('sc').addEventListener('click', scStart);
-    $('sc').addEventListener('keydown', function(e){ if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); scStart(); } });
     $('accept').addEventListener('change', function(){ accepted = this.checked; clearError(); refreshBtn(); });
     btnLabel = 'Yasağımı kaldır ve sunucuya dön';
     btnText.textContent = btnLabel;
@@ -1678,31 +1679,6 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
       .catch(function(){ $('av').classList.remove('skeleton'); $('who-name').textContent = 'Discord kullanıcısı'; });
   }
 
-  // reCAPTCHA genişliğini küçük ekranlara sığdır (taşmayı önler)
-  function fitCaptcha(){
-    var box = $('cbox'), avail = $('card').clientWidth - 32;
-    var s = Math.min(1, avail / 304);
-    box.style.transform = s < 1 ? 'scale(' + s + ')' : '';
-    box.parentNode.style.minHeight = (78 * s) + 'px';
-    box.parentNode.style.height = (78 * s) + 'px';
-  }
-  window.addEventListener('resize', fitCaptcha);
-
-  window.__onCaptchaLoad = function(){
-    widgetId = grecaptcha.render('recaptcha', {
-      sitekey: SITE_KEY, theme: 'dark',
-      callback: function(t){ token = t; clearError(); refreshBtn(); if (currentCode().length >= 4) submit(); },
-      'expired-callback': function(){ token = ''; refreshBtn(); },
-      'error-callback': function(){ token = ''; refreshBtn(); showError('Robot doğrulaması yüklenemedi. Sayfayı yenileyip tekrar dene.'); }
-    });
-    fitCaptcha();
-  };
-  // api.js ?onload ile değil, hazır olunca render et
-  if (!IS_UNBAN) (function waitCaptcha(){
-    if (window.grecaptcha && grecaptcha.render) { grecaptcha.ready(window.__onCaptchaLoad); }
-    else setTimeout(waitCaptcha, 80);
-  })();
-
   btn.addEventListener('click', submit);
   codeInput.addEventListener('keydown', function(e){ if (e.key === 'Enter') submit(); });
 
@@ -1711,19 +1687,18 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
     var code = currentCode();
     if (code.length < 4) { showError('Lütfen doğrulama kodunu gir.'); codeInput.focus(); return; }
     if (IS_UNBAN && !accepted) { showError('Devam etmek için kuralları kabul etmelisin.'); return; }
-    if (IS_UNBAN && !sc) { showError('Lütfen "Ben robot değilim" kutucuğunu işaretle.'); return; }
-    if (!IS_UNBAN && !token) { showError('Lütfen "Ben robot değilim" kutucuğunu işaretle.'); return; }
+    if (!sc) { showError('Lütfen "Ben robot değilim" kutucuğunu işaretle.'); return; }
     clearError(); setLoading(true); $('st2').classList.add('on');
 
     var submitUrl = IS_UNBAN ? '/api/honeypot/unban' : '/api/auth/bot-verify-code';
     var body = IS_UNBAN
       ? { u: UNBAN.u, i: UNBAN.i, s: UNBAN.s, accepted: true, captcha: sc }
-      : { code: code, captchaToken: token };
+      : { code: code, captcha: sc };
     fetch(submitUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     })
-    .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(d){ return { ok: r.ok, d: d }; }); })
+    .then(function(r){ return r.json().catch(function(){ return { error: 'Sunucu şu an yanıt veremedi. Biraz sonra tekrar dene.' }; }).then(function(d){ return { ok: r.ok, d: d }; }); })
     .then(function(res){
       if (res.ok && res.d.success) {
         $('st3').classList.add('on');
@@ -1753,7 +1728,7 @@ ${mode === "unban" ? "" : '<script src="https://www.google.com/recaptcha/api.js?
       resetCaptcha();
     });
   }
-  function resetCaptcha(){ if (IS_UNBAN) { scReset(); $('sc-text').textContent = 'Ben robot değilim'; refreshBtn(); return; } token = ''; try { grecaptcha.reset(widgetId); } catch(_){} refreshBtn(); }
+  function resetCaptcha(){ scReset(); $('sc-text').textContent = 'Ben robot değilim'; refreshBtn(); }
 })();
 </script>
 </body>

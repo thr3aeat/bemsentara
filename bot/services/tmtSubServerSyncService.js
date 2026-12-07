@@ -60,40 +60,38 @@ function buildSubServerVerifyContainer(sub) {
   return new ContainerBuilder()
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `# 🎖️ ${sub.name} — Doğrulama ve Rol Senkronizasyonu\n` +
-        `Roblox hesabını Discord hesabına bağlayarak **${sub.name}** sunucusundaki rollerini saniyeler içinde otomatik alabilirsin.`
+        `## ${sub.name} — Doğrulama ve Rol Senkronizasyonu\n` +
+        `Roblox hesabını Discord hesabına bağla, **${sub.name}** sunucusundaki rollerini otomatik al.`
       )
     )
     .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true))
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `### 🔗 Bağlı Roblox Grubu\n` +
+        `### Bağlı Roblox grubu\n` +
         `> ${groupInfo}\n\n` +
-        `### ⚡ Nasıl Doğrulanırım?\n` +
-        `> **1.** Aşağıdaki **⚡ HIZLI DOĞRULA** veya **🔐 Yetkilendirmek İçin Tıkla** butonundan Roblox hesabını bağla.\n` +
-        `> **2.** Bağladıktan sonra **✅ Rollerimi Senkronize Et** butonuna bas veya \`/update\` komutunu kullan.`
+        `### Nasıl doğrulanırım?\n` +
+        `> **1.** Aşağıdaki **Hızlı Doğrula** veya **Yetkilendir** butonuyla Roblox hesabını bağla.\n` +
+        `> **2.** Ardından **Rollerimi Senkronize Et** butonuna bas veya \`/update\` komutunu kullan.`
       )
     )
     .addActionRowComponents(
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setLabel('⚡ HIZLI DOĞRULA')
+          .setLabel('Hızlı Doğrula')
           .setStyle(ButtonStyle.Link)
           .setURL(quickUrl),
         new ButtonBuilder()
           .setCustomId('authorize_button')
-          .setLabel('Yetkilendirmek İçin Tıkla')
-          .setEmoji('🔐')
+          .setLabel('Yetkilendir')
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId('verify_button')
           .setLabel('Rollerimi Senkronize Et')
-          .setEmoji('✅')
           .setStyle(ButtonStyle.Success)
       )
     )
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`-# TMT ${sub.name} Otomatik Doğrulama Sistemi • Components V2`)
+      new TextDisplayBuilder().setContent(`-# TMT ${sub.name} Otomatik Doğrulama Sistemi`)
     );
 }
 
@@ -116,7 +114,7 @@ async function ensureVerifyPanelForSubServer(client, sub) {
       name: 'doğrulama-yardım',
       type: ChannelType.GuildText,
       parent: firstCat?.id || null,
-      topic: `🎖️ ${sub.name} Roblox doğrulama ve rol senkronizasyon paneli`,
+      topic: `${sub.name} Roblox doğrulama ve rol senkronizasyon paneli`,
       reason: 'TMT alt sunucu doğrulama yardım kanalı',
     }).catch(() => null);
   }

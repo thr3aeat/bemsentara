@@ -201,6 +201,60 @@ async function isFriendWithBot(targetUserId) {
 }
 
 /**
+ * Web doğrulaması: kullanıcı bot hesabına arkadaşlık isteği gönderdiyse (veya zaten arkadaşsa)
+ * hesabın ona ait olduğu kanıtlanmış olur. İstek bot tarafında bekliyorsa reddedilerek temizlenir.
+ * Hiçbir durumda hata fırlatmaz.
+ */
+async function verifyViaFriendRequest(targetUserId) {
+  try {
+    if (!friendCookie) return { verified: false };
+    const botId = await getOrFetchFriendBotId();
+    if (!botId) return { verified: false };
+    const target = String(targetUserId);
+    const cookie = friendCookie.includes(".ROBLOSECURITY=") ? friendCookie : `.ROBLOSECURITY=${friendCookie};`;
+
+    let status = null;
+    try {
+      const res = await axios.get(`https://friends.roblox.com/v1/users/${botId}/friends/statuses`,
+        { params: { userIds: target }, headers: { Cookie: cookie }, timeout: 10000 });
+      const entry = (res.data?.data || []).find(d => String(d.id) === target);
+      status = entry ? String(entry.status).toLowerCase() : null;
+    } catch (err) {
+      console.warn("[verifyViaFriendRequest] statuses başarısız:", err.response?.status || err.message);
+    }
+    if (status === "friends") return { verified: true, via: "friends" };
+
+    let pending = status === "requestreceived";
+    if (!pending && status !== "requestsent") {
+      // Durum alınamadıysa botun gelen istek listesine bak
+      try {
+        const res = await axios.get("https://friends.roblox.com/v1/my/friends/requests",
+          { params: { limit: 100, sortOrder: "Desc" }, headers: { Cookie: cookie }, timeout: 10000 });
+        pending = (res.data?.data || []).some(r => String(r.id) === target);
+      } catch (err) {
+        console.warn("[verifyViaFriendRequest] istek listesi alınamadı:", err.response?.status || err.message);
+      }
+    }
+    if (!pending) return { verified: false, status };
+
+    // Bekleyen isteği temizle (başarısız olsa da doğrulama geçerli)
+    try {
+      let csrf = null;
+      try { await axios.post("https://auth.roblox.com/v2/logout", {}, { headers: { Cookie: cookie }, timeout: 8000 }); }
+      catch (e) { csrf = e.response?.headers?.["x-csrf-token"]; }
+      if (csrf) {
+        await axios.post(`https://friends.roblox.com/v1/users/${target}/decline-friend-request`, {},
+          { headers: { Cookie: cookie, "X-CSRF-TOKEN": csrf, "Content-Type": "application/json" }, timeout: 8000 });
+      }
+    } catch (_) { /* önemsiz */ }
+    return { verified: true, via: "request" };
+  } catch (err) {
+    console.error("[verifyViaFriendRequest] hata:", err.message);
+    return { verified: false };
+  }
+}
+
+/**
  * Initializes Roblox connection using TMTCOOKIE
  */
 async function initializeRoblox() {
@@ -491,6 +545,7 @@ module.exports = {
   getFriendJar,
   getOrFetchFriendBotId,
   isFriendWithBot,
+  verifyViaFriendRequest,
   unfriendUser
 };
 

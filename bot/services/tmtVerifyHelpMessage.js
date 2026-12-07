@@ -16,46 +16,43 @@ function buildTMTVerifyHelpContainer() {
     .setAccentColor(0xDC143C)
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        "# 🎖️ TMT Doğrulama & Rol Senkronizasyonu\n" +
-        "Roblox hesabını Discord hesabına bağlayarak **TMT | Turkish Armed Forces** sunucusundaki rollerini saniyeler içinde otomatik al!"
+        "## TMT Doğrulama ve Rol Senkronizasyonu\n" +
+        "Roblox hesabını Discord hesabına bağla, **TMT | Turkish Armed Forces** sunucusundaki rollerini otomatik al."
       )
     )
     .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        "### ⚡ HIZLI DOĞRULA (Önerilen)\n" +
-        "Aşağıdaki **⚡ HIZLI DOĞRULA** butonuna tıklayarak web üzerinden **Discord Doğrula ➔ Roblox Doğrula ➔ 🎉 ARTIK HAZIRSIN!** adımlarını tek ekranda tamamlayabilirsin."
+        "### Hızlı Doğrulama (önerilen)\n" +
+        "**Hızlı Doğrula** butonuna bas; açılan sayfada Discord ile giriş yap, Roblox hesabını doğrula. Rollerin otomatik verilir."
       )
     )
     .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        "### 📋 Doğrulama Yöntemleri\n" +
-        "> ⚡ **Hızlı Doğrula (Web)** — Tek tıkla siteye yönlendirir, Discord + Roblox bağlar ve rollerini verir\n" +
-        "> 🤝 **Roblox Arkadaşlık** — `yildiznqt` bot hesabına arkadaşlık isteği göndererek anında doğrulan\n" +
-        "> 🌐 **Roblox OAuth2** — Resmi Roblox girişi ile güvenli bağlantı\n" +
-        "> 📝 **Roblox Açıklama** — Profil açıklamana doğrulama kodu yazarak"
+        "### Doğrulama yöntemleri\n" +
+        "- **Roblox ile giriş** — resmi Roblox giriş sayfasıyla tek tıkla bağlan\n" +
+        "- **Arkadaşlık isteği** — `yildiznqt` hesabına arkadaşlık isteği gönder\n" +
+        "- **Profil açıklaması** — verilen kodu Roblox profil açıklamana yaz"
       )
     )
     .addActionRowComponents(
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setLabel("⚡ HIZLI DOĞRULA")
+          .setLabel("Hızlı Doğrula")
           .setStyle(ButtonStyle.Link)
           .setURL(quickUrl),
         new ButtonBuilder()
           .setCustomId("authorize_button")
-          .setLabel("Yetkilendirmek İçin Tıkla")
-          .setEmoji("🔐")
+          .setLabel("Yetkilendir")
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId("verify_button")
           .setLabel("Rollerimi Senkronize Et")
-          .setEmoji("✅")
           .setStyle(ButtonStyle.Success)
       )
     )
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent("-# TMT Doğrulama Sistemi • Components V2"));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent("-# TMT Doğrulama Sistemi"));
 }
 
 /**

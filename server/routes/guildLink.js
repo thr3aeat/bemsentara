@@ -9,6 +9,39 @@ const { BASE_URL, TMT_GUILD_ID, TARGET_GUILD_ID, ALLIED_GUILD_ID } = require('..
 
 const pendingWebBioCodes = new Map();
 
+function cleanupPending() {
+  const now = Date.now();
+  for (const [k, v] of pendingWebBioCodes) if (!v || v.expiresAt < now) pendingWebBioCodes.delete(k);
+}
+
+// Kullanıcıya ham hata (ör. "Request failed with status code 429") yerine anlaşılır mesaj
+function friendlyError(err, fallback) {
+  const status = err?.response?.status;
+  if (status === 429) return 'Roblox şu an çok yoğun. Birkaç saniye bekleyip tekrar dene.';
+  if (err?.code === 'ECONNABORTED' || /timeout/i.test(String(err?.message || ''))) return 'Roblox zamanında yanıt vermedi. Tekrar dene.';
+  if (status >= 500) return 'Roblox servislerinde geçici bir sorun var. Biraz sonra tekrar dene.';
+  return fallback || 'Beklenmeyen bir hata oluştu. Tekrar dene.';
+}
+
+// Geçici hatalarda (429/5xx/zaman aşımı) birkaç kez yeniden dener
+async function robloxRequest(fn, tries = 3) {
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    try { return await fn(); } catch (err) {
+      lastErr = err;
+      const st = err?.response?.status;
+      const transient = st === 429 || st >= 500 || !err?.response;
+      if (!transient || i === tries - 1) break;
+      await new Promise(r => setTimeout(r, 700 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+function cleanRobloxUsername(raw) {
+  return String(raw || '').trim().replace(/^@+/, '');
+}
+
 const GUILD_META = {
   tmt: {
     key: 'tmt',
@@ -18,7 +51,7 @@ const GUILD_META = {
     syncBody: { guild: 'tmt' },
     // TMT tamamen ayrı: Sentara paneline bağlantı yok, varsayılan en hızlı yöntem (tek tık Roblox girişi)
     standalone: true,
-    badge: '⚡ HIZLI DOĞRULA • TMT',
+    badge: 'HIZLI DOĞRULAMA • TMT',
     defaultTab: 'oauth',
   },
   bem: {
@@ -55,24 +88,33 @@ function escapeHtml(s) {
 // ── Backend API Endpoints for /baglan/:guild ────────────────────────────────
 router.post('/api/roblox/verify/start', async (req, res) => {
   if (!req.user) return res.status(401).json({ success: false, error: 'Önce 1. Adımdan Discord hesabınla giriş yapmalısın.' });
-  const username = String(req.body?.username || '').trim();
-  const method = String(req.body?.method || 'friend').toLowerCase();
+  const username = cleanRobloxUsername(req.body?.username);
+  const method = String(req.body?.method || 'friend').toLowerCase() === 'bio' ? 'bio' : 'friend';
   if (!username) return res.status(400).json({ success: false, error: 'Lütfen Roblox kullanıcı adını gir.' });
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
+    return res.status(400).json({ success: false, error: 'Roblox kullanıcı adı 3-20 karakter olmalı ve yalnızca harf, rakam ve _ içermeli (görünen ad değil, kullanıcı adı).' });
+  }
+  cleanupPending();
 
   try {
-    const rbxRes = await axios.post('https://users.roblox.com/v1/usernames/users', {
+    const rbxRes = await robloxRequest(() => axios.post('https://users.roblox.com/v1/usernames/users', {
       usernames: [username],
       excludeBannedUsers: false,
-    }, { timeout: 8000 });
+    }, { timeout: 8000 }));
     const account = rbxRes.data?.data?.[0];
     if (!account?.id) {
-      return res.status(404).json({ success: false, error: 'Roblox kullanıcı adı bulunamadı.' });
+      return res.status(404).json({ success: false, error: 'Bu Roblox kullanıcı adı bulunamadı. Görünen adını değil, @ ile başlayan kullanıcı adını yaz.' });
     }
     const robloxId = String(account.id);
     const resolvedUsername = account.name || username;
 
     if (method === 'bio') {
-      const code = `EKO-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      // Aynı hesap için geçerli bir kod varsa onu tekrar ver (kullanıcı açıklamaya yazdıysa bozulmasın)
+      const existing = pendingWebBioCodes.get(`${req.user.discordId}:${robloxId}`);
+      if (existing && existing.expiresAt > Date.now()) {
+        return res.json({ success: true, robloxId, username: resolvedUsername, code: existing.code });
+      }
+      const code = `EKO-${require('crypto').randomBytes(4).toString('hex').toUpperCase().slice(0, 6)}`;
       pendingWebBioCodes.set(`${req.user.discordId}:${robloxId}`, {
         robloxId,
         username: resolvedUsername,
@@ -88,7 +130,7 @@ router.post('/api/roblox/verify/start', async (req, res) => {
     if (friendJar) {
       await noblox.sendFriendRequest({ userId: Number(robloxId), jar: friendJar }).catch(() => {});
     }
-    const botRobloxId = (await getOrFetchFriendBotId()) || 11940372682;
+    const botRobloxId = (await getOrFetchFriendBotId().catch(() => null)) || 11940372682;
     const botProfileUrl = `https://www.roblox.com/users/${botRobloxId}/profile`;
     pendingWebBioCodes.set(`friend:${req.user.discordId}:${robloxId}`, {
       robloxId,
@@ -103,7 +145,8 @@ router.post('/api/roblox/verify/start', async (req, res) => {
       botProfileUrl,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message || 'Roblox API hatası.' });
+    console.error('[baglan] verify/start:', err?.message);
+    return res.status(502).json({ success: false, error: friendlyError(err) });
   }
 });
 
@@ -120,17 +163,17 @@ router.post('/api/roblox/verify/check', async (req, res) => {
       if (!pending || pending.expiresAt < Date.now()) {
         return res.status(400).json({ verified: false, error: 'Doğrulama kodunun süresi doldu, tekrar Kod Oluştur butonuna bas.' });
       }
-      const profile = await axios.get(`https://users.roblox.com/v1/users/${encodeURIComponent(robloxId)}`, { timeout: 8000 });
-      const desc = String(profile.data?.description || '');
+      const profile = await robloxRequest(() => axios.get(`https://users.roblox.com/v1/users/${encodeURIComponent(robloxId)}`, { timeout: 8000 }));
+      const desc = String(profile.data?.description || '').toUpperCase();
       if (!desc.includes(pending.code)) {
-        return res.status(400).json({ verified: false, error: `Kod (${pending.code}) profil açıklamanda bulunamadı. Kaydedip tekrar dene.` });
+        return res.status(400).json({ verified: false, error: `Kod (${pending.code}) profil açıklamanda bulunamadı. Açıklamayı kaydettiğinden emin ol; Roblox bazen güncellemeyi 1 dakika kadar geç gösterir, sonra tekrar dene.` });
       }
       resolvedUsername = pending.username || profile.data?.name;
       pendingWebBioCodes.delete(`${req.user.discordId}:${robloxId}`);
     } else {
       const { verifyViaFriendRequest, isFriendWithBot, unfriendUser } = require('../../bot/services/robloxGroupManager');
-      const viaReq = await verifyViaFriendRequest(robloxId);
-      const isFriend = viaReq?.verified || (await isFriendWithBot(robloxId));
+      const viaReq = await verifyViaFriendRequest(robloxId).catch(() => null);
+      const isFriend = viaReq?.verified || (await isFriendWithBot(robloxId).catch(() => false));
       if (!isFriend) {
         return res.status(400).json({
           verified: false,
@@ -167,7 +210,8 @@ router.post('/api/roblox/verify/check', async (req, res) => {
 
     return res.json({ verified: true, robloxId: dbUser.robloxId, robloxUsername: dbUser.robloxUsername });
   } catch (err) {
-    return res.status(500).json({ verified: false, error: err.message || 'Doğrulama kontrol hatası.' });
+    console.error('[baglan] verify/check:', err?.message);
+    return res.status(502).json({ verified: false, error: friendlyError(err) });
   }
 });
 
@@ -235,7 +279,8 @@ router.post('/api/verify/sync-roles', async (req, res) => {
       removedRoles: result?.removedRoles || [],
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message || 'Rol eşitleme hatası.' });
+    console.error('[baglan] sync-roles:', err?.message);
+    return res.status(500).json({ success: false, error: 'Rollerin şu an eşitlenemedi. Biraz sonra tekrar dene ya da sunucuda /dogrula yaz.' });
   }
 });
 
@@ -250,12 +295,12 @@ router.get('/baglan/:guild', (req, res) => {
   const returnPath = `/baglan/${meta.key}`;
   const discordLoginUrl = `/auth/discord?returnTo=${encodeURIComponent(returnPath)}`;
   const robloxOAuthUrl = `/auth/roblox?returnTo=${encodeURIComponent(returnPath)}`;
-  const dashUrl = `${BASE_URL}/dashboard`;
+  const dashUrl = `${BASE_URL || ''}/dashboard`;
   const standalone = Boolean(meta.standalone) && g === 'tmt';
   const defaultTab = (standalone && meta.defaultTab) || 'friend';
   const tabCls = (t) => (t === defaultTab ? ' active' : '');
   const backUrl = standalone ? `https://discord.com/channels/${TMT_GUILD_ID}` : dashUrl;
-  const backLabel = standalone ? "💬 Discord'a Dön" : 'Panele Git';
+  const backLabel = standalone ? "Discord'a Dön" : 'Panele Git';
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(`<!DOCTYPE html>
@@ -263,7 +308,8 @@ router.get('/baglan/:guild', (req, res) => {
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>⚡ ${escapeHtml(meta.title)}</title>
+  <meta name="robots" content="noindex"/>
+  <title>${escapeHtml(meta.title)}</title>
   <style>
     :root { --accent: ${meta.accent}; --bg: #0b0d13; --card: #131722; --text: #f3f4f6; --muted: #9ca3af; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; }
     * { box-sizing: border-box; }
@@ -312,89 +358,95 @@ router.get('/baglan/:guild', (req, res) => {
     code.inline { background: rgba(0,0,0,.45); padding: 3px 7px; border-radius: 6px; font-size: 0.86em; color: #fde047; }
     .foot { margin-top: 22px; font-size: 0.82rem; color: var(--muted); text-align: center; }
     .foot a { color: #93c5fd; text-decoration: none; }
+    .btn.loading { pointer-events: none; opacity: .7; }
+    .btn.loading::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: spin .7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); font-size: .8rem; }
+    .done-card .num { background: rgba(34,197,94,.2); border-color: rgba(34,197,94,.45); color: #86efac; }
+    .copy { margin-left: 6px; padding: 3px 8px; font-size: .75rem; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: var(--text); cursor: pointer; }
+    @media (max-width: 480px) { .row .btn { width: 100%; } .stepper { font-size: .72rem; } }
   </style>
 </head>
 <body>
   <canvas id="confetti-canvas"></canvas>
   <div class="wrap">
-    <div class="badge">${escapeHtml((standalone && meta.badge) || '⚡ HIZLI DOĞRULA • SENTARA')}</div>
+    <div class="badge">${escapeHtml((standalone && meta.badge) || 'HIZLI DOĞRULAMA • SENTARA')}</div>
     <h1>${escapeHtml(meta.title)}</h1>
     <p class="sub">${escapeHtml(meta.subtitle)}</p>
 
     <div class="stepper">
       <div id="sp1" class="step-pill active">1. Discord Doğrula</div>
       <div id="sp2" class="step-pill">2. Roblox Doğrula</div>
-      <div id="sp3" class="step-pill">3. ARTIK HAZIRSIN!</div>
+      <div id="sp3" class="step-pill">3. Hazırsın</div>
     </div>
 
     <div id="ready-banner" class="ready-banner">
-      <h2>🎉 ARTIK HAZIRSIN!</h2>
+      <h2>Artık hazırsın!</h2>
       <p id="ready-sub">Discord ve Roblox hesabın başarıyla doğrulandı, sunucu rollerin senkronize edildi!</p>
       <div class="row" style="justify-content:center;margin-top:14px;">
-        <button type="button" class="btn success" onclick="launchConfetti()">🎊 Tekrar Kutla</button>
-        <a class="btn secondary" href="${backUrl}">${backLabel}</a>
+        <a class="btn success" href="${backUrl}">${backLabel}</a>
       </div>
     </div>
 
     <div id="card-discord" class="card">
       <div class="step-head">
-        <span class="step-title">1️⃣ Discord Doğrula</span>
+        <span class="step-title"><span class="num">1</span> Discord Doğrula</span>
         <span id="st-discord" class="pill wait">Kontrol…</span>
       </div>
       <p id="tx-discord" class="hint">Discord hesabınla giriş yaparak doğrulamayı başlat.</p>
       <div class="row">
-        <a id="btn-discord" class="btn discord" href="${discordLoginUrl}">💬 Discord Doğrula</a>
+        <a id="btn-discord" class="btn discord" href="${discordLoginUrl}">Discord ile Giriş Yap</a>
       </div>
     </div>
 
     <div id="card-roblox" class="card">
       <div class="step-head">
-        <span class="step-title">2️⃣ Roblox Doğrula</span>
+        <span class="step-title"><span class="num">2</span> Roblox Doğrula</span>
         <span id="st-roblox" class="pill wait">Bekliyor</span>
       </div>
       <p id="tx-roblox" class="hint">Sana en uygun yöntemle Roblox hesabını doğrula:</p>
       <div class="tabs">
-        ${standalone ? `<button type="button" class="tab${tabCls('oauth')}" data-tab="oauth">⚡ Tek Tık Roblox Girişi (Önerilen)</button>` : ''}
-        <button type="button" class="tab${tabCls('friend')}" data-tab="friend">🤝 Arkadaşlık İsteği (yildiznqt)</button>
-        ${standalone ? '' : `<button type="button" class="tab${tabCls('oauth')}" data-tab="oauth">🌐 Roblox OAuth2</button>`}
-        <button type="button" class="tab${tabCls('bio')}" data-tab="bio">📝 Profil Açıklaması</button>
+        ${standalone ? `<button type="button" class="tab${tabCls('oauth')}" data-tab="oauth">Roblox ile Giriş (Önerilen)</button>` : ''}
+        <button type="button" class="tab${tabCls('friend')}" data-tab="friend">Arkadaşlık İsteği</button>
+        ${standalone ? '' : `<button type="button" class="tab${tabCls('oauth')}" data-tab="oauth">Roblox ile Giriş</button>`}
+        <button type="button" class="tab${tabCls('bio')}" data-tab="bio">Profil Açıklaması</button>
       </div>
       <div id="panel-friend" class="panel${tabCls('friend')}">
-        <p class="hint">Roblox kullanıcı adını yaz ➔ <strong>yildiznqt</strong> bot profiline arkadaşlık isteği gönder ➔ <strong>Arkadaşlığı Doğrula</strong> butonuna bas.</p>
-        <input type="text" id="inp-rbx-user" placeholder="Roblox kullanıcı adın (örn. Builderman)" autocomplete="username"/>
+        <p class="hint">Roblox kullanıcı adını yaz, <strong>yildiznqt</strong> profiline arkadaşlık isteği gönder, sonra <strong>Arkadaşlığı Doğrula</strong> butonuna bas.</p>
+        <input type="text" id="inp-rbx-user" placeholder="Roblox kullanıcı adın (örn. Builderman)" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="24"/>
         <div class="row">
           <button type="button" class="btn roblox" id="btn-friend-start">1. Kullanıcıyı Kontrol Et</button>
           <a id="btn-bot-profile" class="btn secondary" href="https://www.roblox.com/users/11940372682/profile" target="_blank" rel="noopener">2. yildiznqt Profilini Aç (İstek Gönder)</a>
-          <button type="button" class="btn success" id="btn-friend-check" disabled>3. ✅ Arkadaşlığı Doğrula</button>
+          <button type="button" class="btn success" id="btn-friend-check" disabled>3. Arkadaşlığı Doğrula</button>
         </div>
         <div id="msg-friend" class="msg"></div>
       </div>
       <div id="panel-oauth" class="panel${tabCls('oauth')}">
         <p class="hint">Resmi Roblox giriş sayfası üzerinden tek tıkla güvenli bağlan.</p>
         <div class="row">
-          <a id="btn-roblox-oauth" class="btn roblox" href="${robloxOAuthUrl}">🌐 Roblox ile Doğrula (OAuth2)</a>
+          <a id="btn-roblox-oauth" class="btn roblox" href="${robloxOAuthUrl}">Roblox ile Doğrula</a>
         </div>
       </div>
       <div id="panel-bio" class="panel${tabCls('bio')}">
         <p class="hint">Roblox kullanıcı adını gir, verilen kodu Roblox profil <strong>About / Açıklama</strong> kısmına yapıştır ve doğrula.</p>
-        <input type="text" id="inp-bio-user" placeholder="Roblox kullanıcı adın"/>
+        <input type="text" id="inp-bio-user" placeholder="Roblox kullanıcı adın" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="24"/>
         <div class="row">
           <button type="button" class="btn secondary" id="btn-bio-start">Kod Oluştur</button>
-          <button type="button" class="btn success" id="btn-bio-check" disabled>✅ Açıklamayı Doğrula</button>
+          <button type="button" class="btn success" id="btn-bio-check" disabled>Açıklamayı Doğrula</button>
         </div>
-        <p id="bio-code-box" class="hint" style="display:none;">Profil açıklamana eklenecek kod: <code class="inline" id="bio-code"></code></p>
+        <p id="bio-code-box" class="hint" style="display:none;">Profil açıklamana eklenecek kod: <code class="inline" id="bio-code"></code><button type="button" class="copy" id="btn-copy">Kopyala</button></p>
         <div id="msg-bio" class="msg"></div>
       </div>
     </div>
 
     <div id="card-sync" class="card">
       <div class="step-head">
-        <span class="step-title">3️⃣ Rol Senkronizasyonu</span>
+        <span class="step-title"><span class="num">3</span> Rol Senkronizasyonu</span>
         <span id="st-sync" class="pill wait">Hazır değil</span>
       </div>
-      <p class="hint">Discord ve Roblox doğrulandığında rollerin otomatik olarak senkronize edilir!</p>
+      <p class="hint">Discord ve Roblox doğrulandığında rollerin otomatik olarak eşitlenir.</p>
       <div class="row">
-        <button type="button" class="btn success" id="btn-sync" disabled>🔄 Rollerimi Şimdi Eşitle</button>
+        <button type="button" class="btn success" id="btn-sync" disabled>Rollerimi Şimdi Eşitle</button>
       </div>
       <div id="msg-sync" class="msg"></div>
     </div>
@@ -407,41 +459,82 @@ router.get('/baglan/:guild', (req, res) => {
     let lastVerifyRobloxId = null;
     let bioRobloxId = null;
     let autoSyncedOnce = false;
+    const $ = (id) => document.getElementById(id);
+
+    // Tüm istekler: zaman aşımı, JSON olmayan yanıtlara dayanıklılık, geçici hatalarda yeniden deneme
+    async function api(url, body, opts) {
+      opts = opts || {};
+      const retries = opts.retries == null ? 1 : opts.retries;
+      for (let attempt = 0; ; attempt++) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), opts.timeout || 25000);
+        try {
+          const init = { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal };
+          if (body !== undefined) {
+            init.method = 'POST';
+            init.headers = { 'Content-Type': 'application/json' };
+            init.body = JSON.stringify(body);
+          }
+          const r = await fetch(url, init);
+          const text = await r.text();
+          let j = {};
+          try { j = text ? JSON.parse(text) : {}; } catch (_) { j = {}; }
+          if ((r.status === 502 || r.status === 503 || r.status === 504) && attempt < retries) throw new Error('retry');
+          if (r.status === 401) j.error = j.error || 'Oturumun sona erdi. 1. adımdan Discord ile tekrar giriş yap.';
+          if (!r.ok && !j.error) j.error = 'Sunucu şu an yanıt veremedi. Biraz sonra tekrar dene.';
+          return { ok: r.ok, status: r.status, j: j };
+        } catch (e) {
+          if (attempt < retries) { await new Promise(res => setTimeout(res, 900 * (attempt + 1))); continue; }
+          return { ok: false, status: 0, j: { error: e && e.name === 'AbortError'
+            ? 'İstek zaman aşımına uğradı. Tekrar dene.'
+            : 'Sunucuya bağlanılamadı. İnternetini kontrol edip tekrar dene.' } };
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    // Buton işlem sürerken kilitlenir (çift tıklama olmaz)
+    async function busy(btn, fn) {
+      if (!btn || btn.classList.contains('loading')) return;
+      const label = btn.textContent;
+      btn.classList.add('loading');
+      btn.disabled = true;
+      try { await fn(); } finally {
+        btn.classList.remove('loading');
+        btn.textContent = label;
+        btn.disabled = false;
+      }
+    }
+
+    function cleanName(v) { return String(v || '').trim().replace(/^@+/, ''); }
+    function validName(v) { return /^[A-Za-z0-9_]{3,20}$/.test(v); }
 
     function launchConfetti() {
-      const canvas = document.getElementById('confetti-canvas');
-      if (!canvas) return;
+      const canvas = $('confetti-canvas');
+      if (!canvas || !canvas.getContext) return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       const ctx = canvas.getContext('2d');
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
       const colors = ['#22c55e', '#3b82f6', '#f59e0b', '#ec4899', '#a855f7', '#06b6d4', '#facc15'];
-      const pieces = Array.from({ length: 140 }, () => ({
+      const pieces = Array.from({ length: 120 }, () => ({
         x: Math.random() * canvas.width,
         y: Math.random() * -canvas.height * 0.5 - 10,
-        w: 7 + Math.random() * 6,
-        h: 10 + Math.random() * 8,
+        w: 7 + Math.random() * 6, h: 10 + Math.random() * 8,
         color: colors[Math.floor(Math.random() * colors.length)],
-        vx: (Math.random() - 0.5) * 5,
-        vy: 3 + Math.random() * 5,
-        rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 0.2
+        vx: (Math.random() - 0.5) * 5, vy: 3 + Math.random() * 5,
+        rot: Math.random() * Math.PI * 2, vrot: (Math.random() - 0.5) * 0.2
       }));
       let frame = 0;
       function tick() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         let alive = false;
         for (const p of pieces) {
-          p.x += p.vx;
-          p.y += p.vy;
-          p.vy += 0.05;
-          p.rot += p.vrot;
+          p.x += p.vx; p.y += p.vy; p.vy += 0.05; p.rot += p.vrot;
           if (p.y < canvas.height + 30) alive = true;
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          ctx.fillStyle = p.color;
-          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-          ctx.restore();
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+          ctx.fillStyle = p.color; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
         }
         frame++;
         if (alive && frame < 240) requestAnimationFrame(tick);
@@ -451,13 +544,14 @@ router.get('/baglan/:guild', (req, res) => {
     }
 
     function showReadyBanner(customText) {
-      const b = document.getElementById('ready-banner');
-      if (customText) document.getElementById('ready-sub').textContent = customText;
+      const b = $('ready-banner');
+      if (customText) $('ready-sub').textContent = customText;
       if (!b.classList.contains('show')) {
         b.classList.add('show');
         launchConfetti();
+        try { b.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
       }
-      document.getElementById('sp3').className = 'step-pill done';
+      $('sp3').className = 'step-pill done';
     }
 
     function showMsg(el, text, ok) {
@@ -470,194 +564,168 @@ router.get('/baglan/:guild', (req, res) => {
         document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
         document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
         btn.classList.add('active');
-        const id = 'panel-' + btn.getAttribute('data-tab');
-        const p = document.getElementById(id);
+        const p = $('panel-' + btn.getAttribute('data-tab'));
         if (p) p.classList.add('active');
       });
     });
 
     async function runRoleSync(silent) {
-      const btnSync = document.getElementById('btn-sync');
-      const m = document.getElementById('msg-sync');
-      const stSync = document.getElementById('st-sync');
-      btnSync.disabled = true;
+      const m = $('msg-sync');
+      const stSync = $('st-sync');
       stSync.textContent = 'Eşitleniyor…';
+      stSync.className = 'pill wait';
       if (!silent) m.className = 'msg';
-      try {
-        const r = await fetch('/api/verify/sync-roles', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify(SYNC_BODY),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.success) {
-          stSync.textContent = 'Tamamlandı';
-          stSync.className = 'pill ok';
-          showMsg(m, j.error || 'Hesabın bağlandı! Sunucuda /dogrula komutu ile de rollerini yenileyebilirsin.', true);
-          showReadyBanner('Discord ve Roblox hesabın bağlandı! ARTIK HAZIRSIN!');
-        } else {
-          const extra = [
-            j.addedRoles && j.addedRoles.length ? ('Eklenen: ' + j.addedRoles.join(', ')) : '',
-            j.removedRoles && j.removedRoles.length ? ('Kaldırılan: ' + j.removedRoles.join(', ')) : '',
-          ].filter(Boolean).join(' • ');
-          stSync.textContent = 'Hazır ✓';
-          stSync.className = 'pill ok';
-          document.getElementById('card-sync').classList.add('done-card');
-          showMsg(m, (j.message || 'Rollerin başarıyla güncellendi!') + (extra ? ' (' + extra + ')' : ''), true);
-          showReadyBanner((j.message || 'Rollerin başarıyla senkronize edildi!') + (extra ? ' — ' + extra : ''));
-        }
-      } catch (e) {
-        showMsg(m, 'Bağlantı hatası: ' + e.message, false);
+      const res = await api('/api/verify/sync-roles', SYNC_BODY, { retries: 2, timeout: 45000 });
+      const j = res.j;
+      if (!res.ok || !j.success) {
+        stSync.textContent = 'Tekrar dene';
+        stSync.className = 'pill wait';
+        showMsg(m, j.error || 'Rollerin eşitlenemedi. Tekrar dene ya da sunucuda /dogrula yaz.', false);
+        if (res.status === 401) refreshMe();
+        return false;
       }
-      btnSync.disabled = false;
+      const extra = [
+        j.addedRoles && j.addedRoles.length ? ('Eklenen: ' + j.addedRoles.join(', ')) : '',
+        j.removedRoles && j.removedRoles.length ? ('Kaldırılan: ' + j.removedRoles.join(', ')) : '',
+      ].filter(Boolean).join(' • ');
+      stSync.textContent = 'Hazır ✓';
+      stSync.className = 'pill ok';
+      $('card-sync').classList.add('done-card');
+      showMsg(m, (j.message || 'Rollerin güncellendi.') + (extra ? ' (' + extra + ')' : ''), true);
+      showReadyBanner((j.message || 'Rollerin eşitlendi.') + (extra ? ' — ' + extra : ''));
+      return true;
     }
 
     async function refreshMe() {
-      const stD = document.getElementById('st-discord');
-      const txD = document.getElementById('tx-discord');
-      const btnD = document.getElementById('btn-discord');
-      const stR = document.getElementById('st-roblox');
-      const txR = document.getElementById('tx-roblox');
-      const stS = document.getElementById('st-sync');
-      const btnS = document.getElementById('btn-sync');
+      const stD = $('st-discord'), txD = $('tx-discord'), btnD = $('btn-discord');
+      const stR = $('st-roblox'), txR = $('tx-roblox');
+      const stS = $('st-sync'), btnS = $('btn-sync');
 
-      try {
-        const r = await fetch('/api/me', { credentials: 'same-origin' });
-        if (!r.ok) {
-          stD.textContent = 'Giriş gerekli';
-          stD.className = 'pill wait';
-          btnS.disabled = true;
-          return;
-        }
-        const me = await r.json();
-        stD.textContent = 'Doğrulandı ✓';
-        stD.className = 'pill ok';
-        txD.textContent = 'Discord: ' + (me.username || me.discordId);
-        btnD.textContent = '✅ Discord Bağlı (' + (me.username || 'Hesap Değiştir') + ')';
-        btnD.className = 'btn secondary';
-        document.getElementById('card-discord').classList.add('done-card');
-        document.getElementById('sp1').className = 'step-pill done';
-        document.getElementById('sp2').className = 'step-pill active';
+      const res = await api('/api/me', undefined, { retries: 2, timeout: 15000 });
+      if (res.status === 401 || res.status === 403) {
+        stD.textContent = 'Giriş gerekli';
+        stD.className = 'pill wait';
+        txD.textContent = 'Discord hesabınla giriş yaparak doğrulamayı başlat.';
+        btnD.textContent = 'Discord ile Giriş Yap';
+        btnD.className = 'btn discord';
+        $('card-discord').classList.remove('done-card');
+        $('sp1').className = 'step-pill active';
+        btnS.disabled = true;
+        return;
+      }
+      if (!res.ok) {
+        stD.textContent = 'Bağlantı sorunu';
+        stD.className = 'pill wait';
+        txD.textContent = 'Durum alınamadı. Birkaç saniye içinde yeniden denenecek.';
+        setTimeout(refreshMe, 4000);
+        return;
+      }
+      const me = res.j || {};
+      stD.textContent = 'Doğrulandı ✓';
+      stD.className = 'pill ok';
+      txD.textContent = 'Discord: ' + (me.username || me.discordId || 'bağlı');
+      btnD.textContent = 'Farklı hesapla giriş yap';
+      btnD.className = 'btn secondary';
+      $('card-discord').classList.add('done-card');
+      $('sp1').className = 'step-pill done';
+      $('sp2').className = 'step-pill active';
 
-        if (me.robloxId) {
-          stR.textContent = 'Doğrulandı ✓';
-          stR.className = 'pill ok';
-          txR.textContent = 'Roblox: ' + (me.robloxUsername || '') + ' (ID: ' + me.robloxId + ')';
-          document.getElementById('card-roblox').classList.add('done-card');
-          document.getElementById('sp2').className = 'step-pill done';
-          stS.textContent = 'Hazır';
-          stS.className = 'pill ok';
-          btnS.disabled = false;
-          if (!autoSyncedOnce) {
-            autoSyncedOnce = true;
-            await runRoleSync(true);
-          }
-        } else {
-          stR.textContent = 'Doğrulanmadı';
-          stR.className = 'pill wait';
-          stS.textContent = 'Önce Roblox doğrula';
-          stS.className = 'pill wait';
-          btnS.disabled = true;
+      if (me.robloxId) {
+        stR.textContent = 'Doğrulandı ✓';
+        stR.className = 'pill ok';
+        txR.textContent = 'Roblox: ' + (me.robloxUsername || '') + ' (ID: ' + me.robloxId + ')';
+        $('card-roblox').classList.add('done-card');
+        $('sp2').className = 'step-pill done';
+        stS.textContent = 'Hazır';
+        stS.className = 'pill ok';
+        btnS.disabled = false;
+        if (!autoSyncedOnce) {
+          autoSyncedOnce = true;
+          await busy(btnS, () => runRoleSync(true));
         }
-      } catch (e) {
-        stD.textContent = 'Hata';
-        txD.textContent = 'Durum alınamadı, sayfayı yenile.';
+      } else {
+        stR.textContent = 'Doğrulanmadı';
+        stR.className = 'pill wait';
+        stS.textContent = 'Önce Roblox doğrula';
+        stS.className = 'pill wait';
+        btnS.disabled = true;
       }
     }
 
-    document.getElementById('btn-friend-start').addEventListener('click', async () => {
-      const u = document.getElementById('inp-rbx-user').value.trim();
-      const m = document.getElementById('msg-friend');
+    async function afterRobloxVerified(m) {
+      showMsg(m, 'Roblox hesabın doğrulandı. Rollerin eşitleniyor…', true);
+      autoSyncedOnce = false;
+      await refreshMe();
+    }
+
+    $('btn-friend-start').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
+      const inp = $('inp-rbx-user');
+      const u = cleanName(inp.value);
+      inp.value = u;
+      const m = $('msg-friend');
       m.className = 'msg';
       if (!u) return showMsg(m, 'Lütfen Roblox kullanıcı adını yaz.', false);
-      try {
-        const r = await fetch('/api/roblox/verify/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ username: u, method: 'friend' }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.success) return showMsg(m, j.error || 'İşlem başarısız', false);
-        lastVerifyRobloxId = j.robloxId;
-        if (j.botProfileUrl) {
-          document.getElementById('btn-bot-profile').href = j.botProfileUrl;
-        }
-        document.getElementById('btn-friend-check').disabled = false;
-        showMsg(m, 'Harika! Şimdi "2. yildiznqt Profilini Aç" butonuna tıklayıp arkadaşlık isteği gönder, ardından "3. Arkadaşlığı Doğrula" butonuna bas.', true);
-      } catch (e) {
-        showMsg(m, 'İstek hatası: ' + e.message, false);
-      }
-    });
+      if (!validName(u)) return showMsg(m, 'Kullanıcı adı 3-20 karakter olmalı; yalnızca harf, rakam ve _ içerebilir (görünen ad değil).', false);
+      const res = await api('/api/roblox/verify/start', { username: u, method: 'friend' }, { retries: 1 });
+      if (!res.ok || !res.j.success) return showMsg(m, res.j.error || 'İşlem başarısız. Tekrar dene.', false);
+      lastVerifyRobloxId = res.j.robloxId;
+      if (res.j.botProfileUrl) $('btn-bot-profile').href = res.j.botProfileUrl;
+      $('btn-friend-check').disabled = false;
+      showMsg(m, (res.j.username || u) + ' bulundu. Şimdi "2. yildiznqt Profilini Aç" ile arkadaşlık isteği gönder, ardından "3. Arkadaşlığı Doğrula" butonuna bas.', true);
+    }));
+    $('inp-rbx-user').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-friend-start').click(); });
 
-    document.getElementById('btn-friend-check').addEventListener('click', async () => {
-      const m = document.getElementById('msg-friend');
+    $('btn-friend-check').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
+      const m = $('msg-friend');
       m.className = 'msg';
       if (!lastVerifyRobloxId) return showMsg(m, 'Önce "1. Kullanıcıyı Kontrol Et" adımını tamamla.', false);
-      try {
-        const r = await fetch('/api/roblox/verify/check', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ robloxId: lastVerifyRobloxId, method: 'friend' }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.verified) return showMsg(m, j.error || 'Arkadaşlık isteği henüz görünmüyor. yildiznqt profiline istek gönderip tekrar dene.', false);
-        showMsg(m, '🎉 Roblox hesabın doğrulandı! Rollerin eşitleniyor…', true);
-        autoSyncedOnce = false;
-        await refreshMe();
-      } catch (e) {
-        showMsg(m, 'Doğrulama hatası: ' + e.message, false);
-      }
-    });
+      const res = await api('/api/roblox/verify/check', { robloxId: lastVerifyRobloxId, method: 'friend' }, { retries: 1, timeout: 40000 });
+      if (!res.ok || !res.j.verified) return showMsg(m, res.j.error || 'Arkadaşlık isteği henüz görünmüyor. İsteği gönderip birkaç saniye sonra tekrar dene.', false);
+      await afterRobloxVerified(m);
+    }));
 
-    document.getElementById('btn-bio-start').addEventListener('click', async () => {
-      const u = document.getElementById('inp-bio-user').value.trim();
-      const m = document.getElementById('msg-bio');
+    $('btn-bio-start').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
+      const inp = $('inp-bio-user');
+      const u = cleanName(inp.value);
+      inp.value = u;
+      const m = $('msg-bio');
       m.className = 'msg';
-      if (!u) return showMsg(m, 'Kullanıcı adı gir.', false);
-      try {
-        const r = await fetch('/api/roblox/verify/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ username: u, method: 'bio' }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.success) return showMsg(m, j.error || 'Başarısız', false);
-        bioRobloxId = j.robloxId;
-        document.getElementById('bio-code').textContent = j.code || '';
-        document.getElementById('bio-code-box').style.display = 'block';
-        document.getElementById('btn-bio-check').disabled = false;
-        showMsg(m, 'Kodu Roblox profil açıklamana (About) kaydedip "Açıklamayı Doğrula"ya bas.', true);
-      } catch (e) {
-        showMsg(m, e.message, false);
+      if (!u) return showMsg(m, 'Lütfen Roblox kullanıcı adını yaz.', false);
+      if (!validName(u)) return showMsg(m, 'Kullanıcı adı 3-20 karakter olmalı; yalnızca harf, rakam ve _ içerebilir (görünen ad değil).', false);
+      const res = await api('/api/roblox/verify/start', { username: u, method: 'bio' }, { retries: 1 });
+      if (!res.ok || !res.j.success) return showMsg(m, res.j.error || 'İşlem başarısız. Tekrar dene.', false);
+      bioRobloxId = res.j.robloxId;
+      $('bio-code').textContent = res.j.code || '';
+      $('bio-code-box').style.display = 'block';
+      $('btn-bio-check').disabled = false;
+      showMsg(m, 'Kodu Roblox profilinin "About / Hakkında" kısmına yapıştırıp kaydet, sonra "Açıklamayı Doğrula"ya bas.', true);
+    }));
+    $('inp-bio-user').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-bio-start').click(); });
+
+    $('btn-copy').addEventListener('click', () => {
+      const code = $('bio-code').textContent;
+      const done = () => { $('btn-copy').textContent = 'Kopyalandı'; setTimeout(() => { $('btn-copy').textContent = 'Kopyala'; }, 1500); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, () => {});
+      else {
+        const r = document.createRange(); r.selectNodeContents($('bio-code'));
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        try { document.execCommand('copy'); done(); } catch (_) {}
       }
     });
 
-    document.getElementById('btn-bio-check').addEventListener('click', async () => {
-      const m = document.getElementById('msg-bio');
+    $('btn-bio-check').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
+      const m = $('msg-bio');
       m.className = 'msg';
       if (!bioRobloxId) return showMsg(m, 'Önce kod oluştur.', false);
-      try {
-        const r = await fetch('/api/roblox/verify/check', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ robloxId: bioRobloxId, method: 'bio' }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.verified) return showMsg(m, j.error || 'Kod profil açıklamanda bulunamadı.', false);
-        showMsg(m, '🎉 Roblox hesabın doğrulandı! Rollerin eşitleniyor…', true);
-        autoSyncedOnce = false;
-        await refreshMe();
-      } catch (e) {
-        showMsg(m, e.message, false);
-      }
-    });
+      const res = await api('/api/roblox/verify/check', { robloxId: bioRobloxId, method: 'bio' }, { retries: 1 });
+      if (!res.ok || !res.j.verified) return showMsg(m, res.j.error || 'Kod profil açıklamanda bulunamadı.', false);
+      await afterRobloxVerified(m);
+    }));
 
-    document.getElementById('btn-sync').addEventListener('click', () => runRoleSync(false));
+    $('btn-sync').addEventListener('click', (ev) => busy(ev.currentTarget, () => runRoleSync(false)));
+
+    // Sekme geri açıldığında (ör. Roblox girişinden dönünce) durumu tazele
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshMe(); });
 
     refreshMe();
   </script>
