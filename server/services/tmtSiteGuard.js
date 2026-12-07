@@ -28,8 +28,23 @@ setInterval(() => {
   for (const [k, until] of jailed) if (until < now) jailed.delete(k);
 }, 60 * 1000).unref();
 
+// Render, isteği Cloudflare üzerinden iletir: gerçek ziyaretçi IP'si bu başlıklardadır.
+// (req.ip burada çoğu zaman Cloudflare/Render kenar sunucusunun IP'si olur ve herkes aynı IP'yi paylaşır.)
 function clientIp(req) {
+  const h = req.headers || {};
+  const direct = String(h['cf-connecting-ip'] || h['true-client-ip'] || '').trim();
+  if (direct && direct.length <= 64) return direct;
+  const xff = String(h['x-forwarded-for'] || '').split(',')[0].trim();
+  if (xff && xff.length <= 64) return xff;
   return String(req.ip || req.socket?.remoteAddress || 'bilinmiyor');
+}
+
+// Bağlantı önizlemesi çeken botlar (Discord, WhatsApp, X…): sayfa ve önizleme görseli için
+// sınırlanmaz, ceza kutusuna girmez. Yalnızca GET/HEAD isteklerine uygulanır.
+const PREVIEW_BOT = /discordbot|twitterbot|whatsapp|telegrambot|facebookexternalhit|facebookcatalog|slackbot|linkedinbot|skypeuripreview|embedly|redditbot|applebot|googlebot|bingbot/i;
+function isPreviewBot(req) {
+  return (req.method === 'GET' || req.method === 'HEAD') && PREVIEW_BOT.test(String(req.headers?.['user-agent'] || ''))
+    && !String(req.path || '').startsWith('/api/');
 }
 
 function hit(key, max, windowMs) {
@@ -68,6 +83,10 @@ function isJailed(ip) {
 
 /** Tüm TMT site isteklerinin önünde: ceza kutusu + genel IP limiti. */
 function guardAll(req, res, next) {
+  if (isPreviewBot(req)) {
+    const r = hit(`bot|${String(req.headers['user-agent']).slice(0, 40)}`, 1200, 60 * 1000);
+    return r.ok ? next() : res.status(429).end();
+  }
   const ip = clientIp(req);
   if (isJailed(ip)) {
     res.set('Retry-After', String(Math.ceil(JAIL_MS / 1000)));
@@ -89,6 +108,7 @@ function guardAll(req, res, next) {
  */
 function limit(name, max, windowMs, by = 'ip') {
   return (req, res, next) => {
+    if (isPreviewBot(req)) return next();
     const ip = clientIp(req);
     const who = by === 'user' && req.user?.discordId ? `u:${req.user.discordId}` : `ip:${ip}`;
     const r = hit(`${name}|${who}`, max, windowMs);
@@ -125,4 +145,4 @@ function securityHeaders(req, res, next) {
   next();
 }
 
-module.exports = { guardAll, limit, securityHeaders, clientIp };
+module.exports = { guardAll, limit, securityHeaders, clientIp, isPreviewBot };
