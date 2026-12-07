@@ -502,9 +502,9 @@
     }).catch(function (e) { toast(e.message, 'bad'); });
   }
   function postRow(p) {
-    return h('div', { class: 'post-row' },
+    return h('div', { class: 'post-row' + (p.cover ? ' has-cover' : '') },
       h('div', { class: 'ico', 'aria-hidden': 'true', text: p.pinned ? '📌' : '📄' }),
-      h('div', null,
+      h('div', { class: 'post-row-body' },
         h('div', { class: 'chips' },
           p.category ? h('span', { class: 'badge', text: p.category }) : null,
           p.status === 'draft' ? h('span', { class: 'badge warn', text: 'Taslak' }) : null),
@@ -514,7 +514,9 @@
           link('/profil/' + p.authorId, null, p.authorName), h('span', { text: '·' }),
           h('span', { text: fmtDate(p.updatedAt) }), h('span', { text: '·' }),
           h('span', { text: '💬 ' + (p.commentCount || 0) }))),
-      link('/wiki/' + p.id, { class: 'go' }, 'Yazıyı Oku →'));
+      p.cover
+        ? link('/wiki/' + p.id, { class: 'post-thumb', 'aria-label': p.title }, h('img', { src: p.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: function () { this.parentNode.remove(); } }))
+        : link('/wiki/' + p.id, { class: 'go' }, 'Yazıyı Oku →'));
   }
 
   function pagePost(id) {
@@ -564,6 +566,7 @@
         h('div', { class: 'page-head toolbar' }, h('h1', { text: p.title }), link('/wiki', { class: 'btn' }, '← Wiki’ye Dön')),
         h('div', { class: 'post-layout' },
           h('aside', { class: 'card' },
+            p.cover ? h('img', { class: 'aside-cover', src: p.cover, alt: p.title, referrerpolicy: 'no-referrer', onerror: function () { this.remove(); } }) : null,
             h('h3', { text: 'Yazı Bilgileri' }),
             h('div', { class: 'chips' },
               p.category ? h('span', { class: 'badge', text: p.category }) : null,
@@ -587,7 +590,6 @@
               } })) : null),
           h('article', null,
             h('div', { class: 'card pad-lg' },
-              p.cover ? h('img', { class: 'cover-img', src: p.cover, alt: '', referrerpolicy: 'no-referrer' }) : null,
               renderMarkdown(p.content)),
             h('div', { class: 'card pad-lg section-gap' }, h('h2', { text: 'Yorumlar' }), form, comments))));
     });
