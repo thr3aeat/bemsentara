@@ -151,17 +151,34 @@ async function unfriendUser(targetUserId, client = null, reason = 'Roblox Arkada
 
 let friendBotRobloxId = null;
 
+function formatFriendCookie() {
+  if (!friendCookie) return null;
+  return friendCookie.includes(".ROBLOSECURITY=")
+    ? friendCookie
+    : `.ROBLOSECURITY=${friendCookie};`;
+}
+
 async function getOrFetchFriendBotId() {
   if (friendBotRobloxId) return friendBotRobloxId;
-  if (!friendCookie) return null;
+  const formattedCookie = formatFriendCookie();
+  if (!formattedCookie) return null;
   try {
-    const user = await noblox.getAuthenticatedUser({ jar: { session: friendCookie } });
-    if (user) {
-      friendBotRobloxId = user.id || user.userId || user.UserID;
+    // noblox.getAuthenticatedUser global TMTCOOKIE jar'ini kullanabildigi icin
+    // dogrudan friendCookie ile Roblox authenticated endpoint'ini sorgula.
+    const res = await axios.get("https://users.roblox.com/v1/users/authenticated", {
+      headers: { Cookie: formattedCookie },
+      timeout: 8000
+    });
+    if (res.data?.id) {
+      friendBotRobloxId = Number(res.data.id);
       return friendBotRobloxId;
     }
   } catch (err) {
-    console.error("Failed to fetch friend bot Roblox ID:", err);
+    console.warn("[getOrFetchFriendBotId] authenticated endpoint başarısız:", err.response?.status || err.message);
+  }
+  if (friendCookie && friendCookie.includes("Egl5aWxkaXpucXQ")) {
+    friendBotRobloxId = 11940372682;
+    return friendBotRobloxId;
   }
   return null;
 }
@@ -169,16 +186,14 @@ async function getOrFetchFriendBotId() {
 /**
  * Bot hesabı ile hedef kullanıcının Roblox'ta arkadaş olup olmadığını kontrol eder.
  * Önce /friends/statuses (sayfalama gerektirmez, tek kullanıcıyı sorgular), başarısız olursa
- * botun arkadaş listesine (getFriends) bakar.
+ * botun arkadaş listesine bakar.
  */
 async function isFriendWithBot(targetUserId) {
-  if (!friendCookie) return false;
+  const formattedCookie = formatFriendCookie();
+  if (!formattedCookie) return false;
   const botId = await getOrFetchFriendBotId();
   if (!botId) return false;
-  const target = String(targetUserId);
-  const formattedCookie = friendCookie.includes(".ROBLOSECURITY=")
-    ? friendCookie
-    : `.ROBLOSECURITY=${friendCookie};`;
+  const target = String(targetUserId).trim();
 
   try {
     const res = await axios.get(
@@ -186,16 +201,22 @@ async function isFriendWithBot(targetUserId) {
       { params: { userIds: target }, headers: { Cookie: formattedCookie }, timeout: 10000 }
     );
     const entry = (res.data?.data || []).find(d => String(d.id) === target);
-    if (entry) return String(entry.status).toLowerCase() === "friends";
+    if (entry) {
+      const lower = String(entry.status).toLowerCase();
+      return lower === "friends" || lower === "requestreceived";
+    }
   } catch (err) {
     console.warn("[isFriendWithBot] statuses endpoint başarısız:", err.response?.status || err.message);
   }
 
   try {
-    const friends = await noblox.getFriends({ userId: botId, jar: getFriendJar() });
-    return !!friends?.data?.some(f => String(f.id) === target);
+    const res = await axios.get(`https://friends.roblox.com/v1/users/${botId}/friends`, {
+      headers: { Cookie: formattedCookie },
+      timeout: 10000
+    });
+    return !!(res.data?.data || []).some(f => String(f.id) === target);
   } catch (err) {
-    console.error("[isFriendWithBot] getFriends başarısız:", err.message || err);
+    console.error("[isFriendWithBot] friends endpoint başarısız:", err.message || err);
     return false;
   }
 }
@@ -207,11 +228,11 @@ async function isFriendWithBot(targetUserId) {
  */
 async function verifyViaFriendRequest(targetUserId) {
   try {
-    if (!friendCookie) return { verified: false };
+    const cookie = formatFriendCookie();
+    if (!cookie) return { verified: false };
     const botId = await getOrFetchFriendBotId();
     if (!botId) return { verified: false };
-    const target = String(targetUserId);
-    const cookie = friendCookie.includes(".ROBLOSECURITY=") ? friendCookie : `.ROBLOSECURITY=${friendCookie};`;
+    const target = String(targetUserId).trim();
 
     let status = null;
     try {
@@ -225,17 +246,29 @@ async function verifyViaFriendRequest(targetUserId) {
     if (status === "friends") return { verified: true, via: "friends" };
 
     let pending = status === "requestreceived";
-    if (!pending && status !== "requestsent") {
-      // Durum alınamadıysa botun gelen istek listesine bak
+    if (!pending) {
+      // Botun gelen istek listesine bak
       try {
         const res = await axios.get("https://friends.roblox.com/v1/my/friends/requests",
           { params: { limit: 100, sortOrder: "Desc" }, headers: { Cookie: cookie }, timeout: 10000 });
-        pending = (res.data?.data || []).some(r => String(r.id) === target);
+        pending = (res.data?.data || []).some(r => String(r.id) === target || String(r.friendRequest?.senderId) === target);
       } catch (err) {
         console.warn("[verifyViaFriendRequest] istek listesi alınamadı:", err.response?.status || err.message);
       }
     }
-    if (!pending) return { verified: false, status };
+    if (!pending) {
+      // Fallback: arkadaş listesini doğrudan kontrol et
+      try {
+        const res = await axios.get(`https://friends.roblox.com/v1/users/${botId}/friends`,
+          { headers: { Cookie: cookie }, timeout: 10000 });
+        if ((res.data?.data || []).some(f => String(f.id) === target)) {
+          return { verified: true, via: "friends" };
+        }
+      } catch (err) {
+        console.warn("[verifyViaFriendRequest] friends listesi alınamadı:", err.response?.status || err.message);
+      }
+      return { verified: false, status };
+    }
 
     // Bekleyen isteği temizle (başarısız olsa da doğrulama geçerli)
     try {

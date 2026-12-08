@@ -187,7 +187,9 @@ router.post('/api/roblox/verify/check', async (req, res) => {
         const profile = await axios.get(`https://users.roblox.com/v1/users/${encodeURIComponent(robloxId)}`, { timeout: 8000 }).catch(() => null);
         resolvedUsername = profile?.data?.name || `Roblox_${robloxId}`;
       }
-      await unfriendUser(Number(robloxId)).catch(() => {});
+      if (viaReq?.via !== 'request') {
+        await unfriendUser(Number(robloxId)).catch(() => {});
+      }
     }
 
     const User = require('../../models/User');
