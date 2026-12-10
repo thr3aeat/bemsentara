@@ -1902,6 +1902,13 @@ function initializeDiscordHandlers(client) {
       if (eggHandled) return;
     } catch (_) {}
 
+    // ── Eko uzun süre aktif değil: Eko'yu etiketleyenlere bilgi ver (Yöneticiler muaf) ──
+    try {
+      await require('../services/ekoAwayService').handleEkoMention(message);
+    } catch (err) {
+      console.error('[EkoAway] hata:', err.message);
+    }
+
     // ── Günlük Sunucu Analizi (RobloxLand & EkoYıldız Mesaj & Aktiflik Takibi) ──
     try {
       if (message.guild?.id) {
