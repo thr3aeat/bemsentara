@@ -540,6 +540,15 @@ apiRouter.get('/istatistik', readLimit, wrap(async (req, res) => {
   res.json(await getStats());
 }));
 
+// Discord CDN görselleri: süresi dolmuş ek linklerini yenileyip yönlendirir (herkes görebilsin).
+apiRouter.get('/discord-gorsel', guard.limit('discord-gorsel', 200, 60 * 1000), wrap(async (req, res) => {
+  const raw = str(req.query.u, 1200);
+  if (!discord.isDiscordCdnUrl(raw)) return res.status(400).json({ error: 'Geçersiz görsel bağlantısı.' });
+  const fresh = await discord.freshDiscordCdnUrl(raw);
+  res.set('Cache-Control', 'public, max-age=1800');
+  res.redirect(302, fresh || raw);
+}));
+
 // ── Yasal metinler ───────────────────────────────────────────────────────
 apiRouter.get('/yasal', readLimit, (req, res) => {
   const legal = require('../services/tmtLegal');

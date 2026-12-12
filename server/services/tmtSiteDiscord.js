@@ -74,4 +74,60 @@ async function getGuildCounts() {
   return g ? { members: g.approximate_member_count || null, online: g.approximate_presence_count || null, name: g.name } : null;
 }
 
-module.exports = { getMemberInfo, getGuildCounts, cached };
+// ── Discord CDN ek linklerini yenileme ───────────────────────────────────────
+// Discord ek (attachment) linkleri imzalıdır ve ~24 saatte süresi dolar (?ex=&is=&hm=).
+// Görseli ekleyen kişi tarayıcı önbelleğinden görmeye devam eder, diğerleri 404 alır.
+// Bot token'ıyla /attachments/refresh-urls çağrılarak taze imzalı link alınır.
+const CDN_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
+const refreshCache = new Map(); // origin+path -> { url, until }
+
+function parseDiscordCdn(raw) {
+  let u;
+  try { u = new URL(String(raw || '')); } catch (_) { return null; }
+  if (u.protocol !== 'https:' || !CDN_HOSTS.has(u.hostname.toLowerCase())) return null;
+  return u;
+}
+function isDiscordCdnUrl(raw) { return !!parseDiscordCdn(raw); }
+
+function expiryMs(u) {
+  const ex = parseInt(u.searchParams.get('ex') || '', 16);
+  return Number.isFinite(ex) && ex > 0 ? ex * 1000 : 0;
+}
+
+/** Discord CDN linkini geçerli (süresi dolmamış) hale getirir. Discord dışı linkte null döner. */
+async function freshDiscordCdnUrl(raw) {
+  const u = parseDiscordCdn(raw);
+  if (!u) return null;
+  // Avatar, emoji, ikon vb. süresi dolmaz; yalnızca ekler imzalıdır
+  if (!/^\/(?:ephemeral-)?attachments\//.test(u.pathname)) return u.toString();
+  const key = `${u.hostname}${u.pathname}`;
+  const hit = refreshCache.get(key);
+  if (hit && hit.until > Date.now()) return hit.url;
+
+  const remember = (url, exp) => {
+    if (refreshCache.size > 5000) refreshCache.clear();
+    const until = exp ? Math.min(exp - 10 * 60 * 1000, Date.now() + 12 * 60 * 60 * 1000) : Date.now() + 30 * 60 * 1000;
+    refreshCache.set(key, { url, until: Math.max(until, Date.now() + 60 * 1000) });
+    return url;
+  };
+
+  const exp = expiryMs(u);
+  if (exp && exp - Date.now() > 30 * 60 * 1000) return remember(u.toString(), exp);
+
+  const cdn = new URL(u.toString());
+  cdn.hostname = 'cdn.discordapp.com';
+  try {
+    const res = await api().post('/attachments/refresh-urls', { body: { attachment_urls: [cdn.toString()] } });
+    const fresh = res?.refreshed_urls?.[0]?.refreshed;
+    if (fresh) {
+      const fu = new URL(fresh);
+      if (u.hostname === 'media.discordapp.net') fu.hostname = 'media.discordapp.net';
+      return remember(fu.toString(), expiryMs(fu));
+    }
+  } catch (err) {
+    console.warn('[TMTSite] Discord görsel linki yenilenemedi:', err.message);
+  }
+  return u.toString();
+}
+
+module.exports = { getMemberInfo, getGuildCounts, cached, isDiscordCdnUrl, freshDiscordCdnUrl };

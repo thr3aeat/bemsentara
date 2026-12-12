@@ -44,6 +44,11 @@ async function loadLocal(file) {
 async function loadRemote(url) {
   if (!/^https:\/\//.test(String(url || ''))) return null;
   try {
+    // Süresi dolmuş Discord ek linklerini önce yenile
+    try {
+      const fresh = await require('./tmtSiteDiscord').freshDiscordCdnUrl(url);
+      if (fresh) url = fresh;
+    } catch (_) {}
     const r = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'follow' });
     if (!r.ok) return null;
     const len = Number(r.headers.get('content-length') || 0);

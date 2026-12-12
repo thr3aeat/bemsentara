@@ -11,6 +11,37 @@
   var state = { session: null, content: null, stats: null };
   var timers = [];
 
+  // ── Discord CDN görselleri ──────────────────────────────────────────────────────────
+  // Discord ek linklerinin imzası ~24 saatte dolar; görseli ekleyen kişi önbellekten görür, diğerleri göremez.
+  // Tüm Discord ek linkleri sunucudaki yenileyici üzerinden yüklenir (herkes için taze link).
+  var DISCORD_ATTACH_RE = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:ephemeral-)?attachments\//i;
+  function discordProxyUrl(u) {
+    return DISCORD_ATTACH_RE.test(String(u || '')) ? BASE + '/api/discord-gorsel?u=' + encodeURIComponent(u) : u;
+  }
+  function fixDiscordEl(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (el.tagName === 'IMG') {
+      var src = el.getAttribute('src') || '';
+      if (DISCORD_ATTACH_RE.test(src)) { el.setAttribute('data-src-orig', src); el.setAttribute('src', discordProxyUrl(src)); }
+    } else if (el.tagName === 'A') {
+      var href = el.getAttribute('href') || '';
+      if (DISCORD_ATTACH_RE.test(href)) { el.setAttribute('data-href-orig', href); el.setAttribute('href', discordProxyUrl(href)); }
+    }
+  }
+  function fixDiscordTree(node) {
+    if (!node || node.nodeType !== 1) return;
+    fixDiscordEl(node);
+    if (node.querySelectorAll) node.querySelectorAll('img[src], a[href]').forEach(fixDiscordEl);
+  }
+  if (window.MutationObserver) {
+    new MutationObserver(function (list) {
+      list.forEach(function (m) {
+        if (m.type === 'attributes') fixDiscordEl(m.target);
+        else m.addedNodes.forEach(fixDiscordTree);
+      });
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href'] });
+  }
+
   // ── Yardımcılar ──────────────────────────────────────────────────────────
   function h(tag, attrs) {
     var el = document.createElement(tag);

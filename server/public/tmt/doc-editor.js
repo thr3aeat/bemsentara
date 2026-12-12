@@ -404,6 +404,12 @@
   /** Editör DOM'unu CSP-güvenli, satır içi style özniteliği olmayan temiz HTML olarak dışa aktarır. */
   function serializeDocHtml(root) {
     var clone = root.cloneNode(true);
+    // Discord görsel yenileyici (proxy) linklerini orijinal Discord linkine geri çevir
+    clone.querySelectorAll('img[data-src-orig]').forEach(function (el) { el.setAttribute('src', el.getAttribute('data-src-orig')); el.removeAttribute('data-src-orig'); });
+    clone.querySelectorAll('a[data-href-orig]').forEach(function (el) {
+      if ((el.getAttribute('href') || '').indexOf('/api/discord-gorsel?') >= 0) el.setAttribute('href', el.getAttribute('data-href-orig'));
+      el.removeAttribute('data-href-orig');
+    });
     // Editör içi geçici öğeleri ve style özniteliklerini temizle
     clone.querySelectorAll('.gdoc-selected-img').forEach(function (el) { el.classList.remove('gdoc-selected-img'); });
     clone.querySelectorAll('[data-yt]').forEach(function (el) {
@@ -526,8 +532,8 @@
         var lang = node.getAttribute('data-lang') || '';
         return '\n```' + lang + '\n' + (node.textContent || '') + '\n```\n\n';
       }
-      if (tag === 'a') return '[' + children() + '](' + (node.getAttribute('href') || '') + ')';
-      if (tag === 'img') return '![' + (node.getAttribute('alt') || '') + '](' + (node.getAttribute('src') || '') + ')';
+      if (tag === 'a') return '[' + children() + '](' + (node.getAttribute('data-href-orig') || node.getAttribute('href') || '') + ')';
+      if (tag === 'img') return '![' + (node.getAttribute('alt') || '') + '](' + (node.getAttribute('data-src-orig') || node.getAttribute('src') || '') + ')';
       if (node.getAttribute('data-yt')) return '\nhttps://youtu.be/' + node.getAttribute('data-yt') + '\n\n';
       if (tag === 'h1' || node.getAttribute('data-block') === 'title') return '\n# ' + children().trim() + '\n\n';
       if (tag === 'h2') return '\n## ' + children().trim() + '\n\n';
@@ -1183,7 +1189,7 @@
       saveSelection();
       var curImg = existingFigure ? existingFigure.querySelector('img') : null;
       var curCap = existingFigure ? existingFigure.querySelector('figcaption') : null;
-      var urlInp = h('input', { class: 'input', type: 'url', placeholder: 'https://… veya /public/…', value: curImg ? curImg.getAttribute('src') : '' });
+      var urlInp = h('input', { class: 'input', type: 'url', placeholder: 'https://… veya /public/…', value: curImg ? (curImg.getAttribute('data-src-orig') || curImg.getAttribute('src')) : '' });
       var altInp = h('input', { class: 'input', type: 'text', placeholder: 'Görsel açıklaması (alt metin)', value: curImg ? curImg.getAttribute('alt') : '' });
       var capInp = h('input', { class: 'input', type: 'text', placeholder: 'Alt yazı (isteğe bağlı)', value: curCap ? curCap.textContent : '' });
       var widthSel = h('select', { class: 'input' },
@@ -1216,6 +1222,7 @@
             if (!u) { toast('Geçerli bir https:// görsel bağlantısı gir.', 'bad'); return false; }
             pushHistory();
             if (existingFigure && curImg) {
+              curImg.removeAttribute('data-src-orig');
               curImg.setAttribute('src', u);
               curImg.setAttribute('alt', altInp.value.trim());
               curImg.setAttribute('data-width', widthSel.value);
@@ -1241,7 +1248,7 @@
       saveSelection();
       var selText = existingLink ? existingLink.textContent : (ui.savedRange ? ui.savedRange.toString() : '');
       var textInp = h('input', { class: 'input', type: 'text', placeholder: 'Görünen metin', value: selText });
-      var urlInp = h('input', { class: 'input', type: 'text', placeholder: 'https://… veya /wiki/…', value: existingLink ? existingLink.getAttribute('href') : '' });
+      var urlInp = h('input', { class: 'input', type: 'text', placeholder: 'https://… veya /wiki/…', value: existingLink ? (existingLink.getAttribute('data-href-orig') || existingLink.getAttribute('href')) : '' });
       openModal(existingLink ? 'Bağlantıyı Düzenle' : 'Bağlantı Ekle', h('div', null,
         wrapField('Metin', textInp),
         wrapField('Bağlantı (URL)', urlInp, 'Dış bağlantılar için https://, site içi için /wiki/... yazabilirsin.')), [
@@ -1254,6 +1261,7 @@
             if (!u) { toast('Geçerli bir bağlantı gir.', 'bad'); return false; }
             pushHistory();
             if (existingLink) {
+              existingLink.removeAttribute('data-href-orig');
               existingLink.setAttribute('href', u);
               if (textInp.value.trim()) existingLink.textContent = textInp.value.trim();
             } else {
