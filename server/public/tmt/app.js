@@ -593,7 +593,9 @@
               } })) : null),
           h('article', null,
             h('div', { class: 'card pad-lg' },
-              renderMarkdown(p.content)),
+              p.contentFormat === 'doc' && window.TMTDocEditor
+                ? window.TMTDocEditor.renderDoc(p.content, p.docSettings, { videoBox: videoBox, base: BASE })
+                : renderMarkdown(p.content)),
             h('div', { class: 'card pad-lg section-gap' }, h('h2', { text: 'Yorumlar' }), form, comments))));
     });
   }
@@ -612,6 +614,25 @@
     var load = id ? api('GET', '/wiki/' + encodeURIComponent(id)) : Promise.resolve({ title: '', summary: '', category: '', cover: '', content: '', status: 'published' });
     return load.then(function (p) {
       setTitle(id ? 'Yazıyı Düzenle' : 'Yeni Yazı');
+      if (window.TMTDocEditor && typeof window.TMTDocEditor.createEditor === 'function') {
+        return window.TMTDocEditor.createEditor({
+          post: p,
+          postId: id || null,
+          isEdit: !!id,
+          isAdmin: !!s.access.admin,
+          categories: state.content.wikiCategories || [],
+          toast: toast,
+          videoBox: videoBox,
+          base: BASE,
+          onCancel: function () { go(id ? '/wiki/' + id : '/wiki'); },
+          onSubmit: function (body) {
+            return (id ? api('PUT', '/wiki/' + id, body) : api('POST', '/wiki', body)).then(function (r) {
+              toast('Kaydedildi.', 'ok');
+              go('/wiki/' + r.id);
+            });
+          },
+        });
+      }
       var f = {
         title: h('input', { class: 'input', maxlength: '120', value: p.title, required: true }),
         summary: h('input', { class: 'input', maxlength: '240', value: p.summary || '' }),

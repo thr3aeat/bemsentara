@@ -1,0 +1,1408 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   TMT Wiki — Google Docs Düzenleyici & Zengin Belge Stilleri
+   TMT'nin mevcut tema değişkenlerini (--bg, --card, --accent, --grad vb.)
+   hem koyu hem açık temada birebir korur; mevcut sınıfları bozmaz.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Editör kabuğu ──────────────────────────────────────────────────────── */
+.gdoc-shell [hidden] { display: none !important; }
+.gdoc-shell {
+  display: flex;
+  flex-direction: column;
+  width: min(1440px, calc(100% - 24px));
+  margin: 14px auto 28px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  box-shadow: var(--shadow);
+  overflow: visible;
+  position: relative;
+}
+.gdoc-shell.focus-mode {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  width: 100%;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  height: 100vh;
+  overflow: hidden;
+}
+.gdoc-shell.focus-mode .gdoc-workspace {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.gdoc-shell.focus-mode .gdoc-canvas {
+  max-height: none;
+  height: 100%;
+}
+
+/* ── Üst belge başlığı + menü çubuğu (Google Docs stili) ────────────────── */
+.gdoc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px 8px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) 0 0;
+  flex-wrap: wrap;
+}
+.gdoc-shell.focus-mode .gdoc-header { border-radius: 0; }
+
+.gdoc-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 420px;
+}
+.gdoc-doc-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--grad);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 1.15rem;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.gdoc-title-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.gdoc-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gdoc-title-input {
+  flex: 1 1 240px;
+  min-width: 160px;
+  max-width: 540px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -.015em;
+  outline: none;
+  transition: border-color .15s, background .15s;
+}
+.gdoc-title-input:hover {
+  border-color: var(--line-2);
+  background: var(--bg-2);
+}
+.gdoc-title-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-2);
+}
+.gdoc-save-state {
+  font-size: .78rem;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.gdoc-save-state.saved { color: var(--ok); }
+.gdoc-save-state.dirty { color: var(--warn); }
+
+.gdoc-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Menü çubuğu (Dosya, Düzenle, Görünüm, Ekle, Biçim, Araçlar, Yardım) ── */
+.gdoc-menubar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  margin-left: -4px;
+}
+.gdoc-menu-wrap {
+  position: relative;
+}
+.gdoc-menu-trigger {
+  background: transparent;
+  border: 0;
+  color: var(--soft);
+  font-size: .84rem;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.gdoc-menu-trigger:hover,
+.gdoc-menu-trigger.open {
+  background: var(--card-2);
+  color: var(--text);
+}
+
+/* ── Açılır menüler ve popover'lar ─────────────────────────────────────── */
+.gdoc-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 85;
+  min-width: 230px;
+  max-height: min(72vh, 520px);
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  padding: 6px;
+}
+.gdoc-pop.align-right {
+  left: auto;
+  right: 0;
+}
+.gdoc-pop-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  font-size: .86rem;
+  font-weight: 500;
+  transition: background .1s;
+}
+.gdoc-pop-item:hover {
+  background: var(--card-2);
+}
+.gdoc-pop-item.active {
+  background: color-mix(in srgb, var(--accent) 18%, var(--card-2));
+  color: var(--text);
+}
+.gdoc-pop-item .ico {
+  width: 18px;
+  text-align: center;
+  font-size: .92rem;
+  color: var(--muted);
+  flex: none;
+}
+.gdoc-pop-item .lbl { flex: 1; }
+.gdoc-pop-item .kbd {
+  font-size: .74rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.gdoc-pop-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 5px 4px;
+}
+.gdoc-pop-head {
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--muted);
+  padding: 6px 10px 3px;
+}
+
+/* ── Wiki Meta Çekmecesi (Mevcut TMT Wiki alanlarının tamamı) ───────────── */
+.gdoc-meta-bar {
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  padding: 14px 18px;
+}
+.gdoc-meta-bar[hidden] { display: none; }
+.gdoc-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+}
+.gdoc-meta-grid .field { margin-bottom: 0; }
+.gdoc-meta-cover-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.gdoc-meta-cover-thumb {
+  width: 58px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--line-2);
+  background: var(--card-2);
+  flex: none;
+}
+.gdoc-meta-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+/* ── Ana Biçimlendirme Araç Çubuğu (Google Docs hap çubuk) ──────────────── */
+.gdoc-toolbar-wrap {
+  position: sticky;
+  top: 68px;
+  z-index: 35;
+  padding: 8px 14px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+}
+.gdoc-shell.focus-mode .gdoc-toolbar-wrap {
+  top: 0;
+}
+.gdoc-toolbar-wrap.collapsed {
+  padding: 4px 14px;
+}
+.gdoc-toolbar-wrap.collapsed .gdoc-toolbar {
+  display: none;
+}
+.gdoc-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: 22px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .08);
+}
+.gdoc-tb-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--line-2);
+  margin: 0 4px;
+  flex: none;
+}
+.gdoc-tb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--soft);
+  font-size: .86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .1s, color .1s, border-color .1s;
+  white-space: nowrap;
+}
+.gdoc-tb-btn:hover {
+  background: var(--card-2);
+  color: var(--text);
+}
+.gdoc-tb-btn.active {
+  background: color-mix(in srgb, var(--accent) 22%, var(--card-2));
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.gdoc-tb-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.gdoc-tb-btn .caret {
+  font-size: .62rem;
+  opacity: .75;
+  margin-left: 1px;
+}
+.gdoc-tb-btn.tb-select {
+  padding: 0 8px;
+  max-width: 132px;
+  justify-content: space-between;
+}
+.gdoc-tb-btn.tb-select .sel-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gdoc-color-btn {
+  position: relative;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 1px;
+}
+.gdoc-color-bar {
+  width: 15px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* Yazı boyutu - [11] + grubu (Google Docs birebir) */
+.gdoc-size-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-2);
+  height: 28px;
+}
+.gdoc-size-btn {
+  width: 22px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.gdoc-size-btn:hover { background: var(--card-2); color: var(--text); }
+.gdoc-size-input {
+  width: 34px;
+  height: 100%;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  text-align: center;
+  font-size: .8rem;
+  font-weight: 600;
+  outline: none;
+}
+
+.gdoc-tb-spacer { flex: 1; min-width: 4px; }
+
+/* ── Renk paleti (Google Docs 10x8 renk ızgarası) ───────────────────────── */
+.gdoc-color-pop {
+  min-width: 248px;
+  padding: 10px;
+}
+.gdoc-color-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 20px);
+  gap: 3px;
+  margin: 6px 0 10px;
+}
+.gdoc-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  cursor: pointer;
+  padding: 0;
+  transition: transform .1s, box-shadow .1s;
+}
+.gdoc-swatch:hover {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 2px var(--accent);
+  z-index: 1;
+}
+.gdoc-color-custom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.gdoc-color-native {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* ── Tablo boyut seçici (10x8 ızgara) ──────────────────────────────────── */
+.gdoc-table-pop {
+  min-width: 230px;
+  padding: 10px;
+}
+.gdoc-table-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 18px);
+  gap: 3px;
+  margin: 6px 0;
+}
+.gdoc-table-cell {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  cursor: pointer;
+  padding: 0;
+}
+.gdoc-table-cell.hi {
+  background: color-mix(in srgb, var(--accent) 40%, var(--card));
+  border-color: var(--accent);
+}
+.gdoc-table-dim {
+  text-align: center;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--soft);
+  margin-top: 4px;
+}
+
+/* ── Özel karakter / Emoji seçici ──────────────────────────────────────── */
+.gdoc-char-pop {
+  width: 310px;
+  padding: 10px;
+}
+.gdoc-char-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.gdoc-char-tab {
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: .75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.gdoc-char-tab.active {
+  background: var(--text);
+  color: var(--bg);
+  border-color: transparent;
+}
+.gdoc-char-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.gdoc-char-btn {
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 1rem;
+  display: grid;
+  place-items: center;
+}
+.gdoc-char-btn:hover {
+  border-color: var(--accent);
+  background: var(--card-2);
+}
+
+/* ── Üst Cetvel (Google Docs Ruler) ────────────────────────────────────── */
+.gdoc-ruler-wrap {
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  height: 26px;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  user-select: none;
+}
+.gdoc-ruler-wrap[hidden] { display: none; }
+.gdoc-ruler {
+  width: 816px;
+  max-width: 100%;
+  height: 24px;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: var(--bg-2);
+}
+.gdoc-ruler.landscape { width: 1056px; }
+.gdoc-ruler.pageless { width: calc(100% - 48px); }
+.gdoc-ruler-margin-l,
+.gdoc-ruler-margin-r {
+  height: 100%;
+  background: color-mix(in srgb, var(--accent) 10%, var(--card-2));
+  flex: none;
+  position: relative;
+}
+.gdoc-ruler-margin-l::after,
+.gdoc-ruler-margin-r::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 7px solid var(--accent);
+}
+.gdoc-ruler-margin-l::after { right: -5px; }
+.gdoc-ruler-margin-r::before { left: -5px; }
+.gdoc-ruler-ticks {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 2px;
+  font-size: .64rem;
+  color: var(--muted);
+}
+.gdoc-ruler-tick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  gap: 2px;
+}
+.gdoc-ruler-tick i {
+  display: block;
+  width: 1px;
+  height: 6px;
+  background: var(--line-2);
+}
+.gdoc-ruler-tick.major i {
+  height: 9px;
+  background: var(--muted);
+}
+
+/* ── Çalışma Alanı (Sol Anahat + Orta Sayfa Tuvali) ────────────────────── */
+.gdoc-workspace {
+  display: flex;
+  min-height: 680px;
+  position: relative;
+  background: var(--bg-2);
+}
+
+/* Sol Belge Anahattı (Document Outline) */
+.gdoc-outline {
+  width: 244px;
+  flex: none;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+  padding: 14px 12px;
+  overflow-y: auto;
+  max-height: 78vh;
+}
+.gdoc-outline[hidden] { display: none; }
+.gdoc-outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.gdoc-outline-head b {
+  font-size: .82rem;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.gdoc-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gdoc-outline-item {
+  border: 0;
+  background: transparent;
+  color: var(--soft);
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: .84rem;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background .1s, color .1s;
+}
+.gdoc-outline-item:hover {
+  background: var(--card-2);
+  color: var(--text);
+}
+.gdoc-outline-item.lvl-0 { font-weight: 700; color: var(--text); }
+.gdoc-outline-item.lvl-1 { font-weight: 600; padding-left: 10px; }
+.gdoc-outline-item.lvl-2 { padding-left: 20px; font-size: .81rem; }
+.gdoc-outline-item.lvl-3 { padding-left: 30px; font-size: .78rem; color: var(--muted); }
+.gdoc-outline-item.lvl-4 { padding-left: 40px; font-size: .76rem; color: var(--muted); }
+.gdoc-outline-empty {
+  font-size: .82rem;
+  color: var(--muted);
+  line-height: 1.5;
+  padding: 6px 4px;
+}
+
+/* Orta Tuval & Sayfa Kağıdı */
+.gdoc-canvas {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 28px 24px 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+.gdoc-zoom-stage {
+  transform-origin: top center;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+.gdoc-page {
+  width: 816px;
+  max-width: 100%;
+  min-height: 980px;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 64px 72px;
+  outline: none;
+  position: relative;
+  transition: width .2s ease, padding .2s ease, background .2s ease;
+}
+.gdoc-page.landscape { width: 1056px; }
+.gdoc-page.pageless {
+  width: min(1120px, 100%);
+  min-height: 760px;
+  border-radius: var(--radius-sm);
+  padding: 36px 48px;
+}
+.gdoc-page.margin-narrow { padding: 36px 40px; }
+.gdoc-page.margin-wide { padding: 76px 96px; }
+.gdoc-page.tint-warm {
+  background: color-mix(in srgb, #f5a85e 7%, var(--card));
+}
+.gdoc-page.tint-cool {
+  background: color-mix(in srgb, #6e86d8 8%, var(--card));
+}
+.gdoc-page.tint-contrast {
+  background: var(--bg);
+}
+.gdoc-page.show-blocks p,
+.gdoc-page.show-blocks h1,
+.gdoc-page.show-blocks h2,
+.gdoc-page.show-blocks h3,
+.gdoc-page.show-blocks h4,
+.gdoc-page.show-blocks blockquote,
+.gdoc-page.show-blocks ul,
+.gdoc-page.show-blocks ol {
+  outline: 1px dashed var(--line-2);
+  outline-offset: 2px;
+}
+.gdoc-page.readonly {
+  cursor: default;
+}
+
+/* Boş belge placeholder */
+.gdoc-page:empty::before,
+.gdoc-page.is-empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+  position: absolute;
+  opacity: .75;
+}
+
+/* Önizleme & Markdown Kaynak panelleri */
+.gdoc-alt-pane {
+  width: min(920px, 100%);
+}
+.gdoc-alt-pane[hidden] { display: none; }
+.gdoc-md-source {
+  width: 100%;
+  min-height: 680px;
+  padding: 20px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--card);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .9rem;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.gdoc-md-source:focus { border-color: var(--accent); }
+
+/* ── Yüzen Çubuklar (Bul & Değiştir, Tablo, Görsel, Bağlantı, Slash) ──── */
+.gdoc-findbar {
+  position: sticky;
+  top: 0;
+  align-self: flex-end;
+  z-index: 40;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(440px, 100%);
+}
+.gdoc-findbar[hidden] { display: none; }
+.gdoc-find-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gdoc-find-row .input {
+  padding: 6px 10px;
+  font-size: .85rem;
+  border-radius: 8px;
+}
+.gdoc-find-count {
+  font-size: .78rem;
+  color: var(--muted);
+  white-space: nowrap;
+  min-width: 44px;
+  text-align: center;
+}
+
+.gdoc-context-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 38;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  margin-bottom: 12px;
+  background: var(--card);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.gdoc-context-bar[hidden] { display: none; }
+.gdoc-context-label {
+  font-size: .76rem;
+  font-weight: 700;
+  color: var(--accent);
+  padding: 0 6px;
+}
+
+/* Slash (/) Hızlı Ekleme Menüsü */
+.gdoc-slash-pop {
+  position: fixed;
+  z-index: 95;
+  width: 270px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  padding: 6px;
+}
+.gdoc-slash-pop[hidden] { display: none; }
+
+/* ── Alt Durum Çubuğu ──────────────────────────────────────────────────── */
+.gdoc-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  font-size: .8rem;
+  color: var(--muted);
+}
+.gdoc-shell.focus-mode .gdoc-statusbar { border-radius: 0; }
+.gdoc-status-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.gdoc-status-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: .8rem;
+}
+.gdoc-status-btn:hover { background: var(--card-2); color: var(--text); }
+
+/* ── Modal iç düzeni ───────────────────────────────────────────────────── */
+.gdoc-modal-title {
+  margin: 0 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gdoc-shortcut-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 16px;
+  font-size: .88rem;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.gdoc-kbd {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--card-2);
+  border: 1px solid var(--line-2);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .78rem;
+  color: var(--text);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ZENGİN BELGE İÇERİK STİLLERİ (.doc-content)
+   Hem editör sayfasında hem yayınlanmış Wiki okuma sayfasında (pagePost)
+   birebir aynı görünümü verir.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.doc-content {
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.doc-content p { margin: 0 0 .85em; }
+.doc-content > :last-child { margin-bottom: 0; }
+
+/* Başlık hiyerarşisi (Google Docs stilleri) */
+.doc-content [data-block="title"] {
+  font-size: clamp(1.9rem, 3.2vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -.025em;
+  margin: 0 0 .4em;
+  color: var(--text);
+}
+.doc-content [data-block="subtitle"] {
+  font-size: 1.18rem;
+  font-weight: 500;
+  color: var(--muted);
+  margin: 0 0 1.2em;
+  line-height: 1.45;
+}
+.doc-content h1 {
+  font-size: 1.85rem;
+  font-weight: 700;
+  margin: 1.25em 0 .45em;
+  color: var(--text);
+  letter-spacing: -.02em;
+  line-height: 1.2;
+}
+.doc-content h2 {
+  font-size: 1.45rem;
+  font-weight: 700;
+  margin: 1.15em 0 .42em;
+  color: var(--text);
+  letter-spacing: -.015em;
+  line-height: 1.25;
+}
+.doc-content h3 {
+  font-size: 1.18rem;
+  font-weight: 600;
+  margin: 1em 0 .35em;
+  color: var(--text);
+}
+.doc-content h4 {
+  font-size: 1.02rem;
+  font-weight: 600;
+  margin: .9em 0 .3em;
+  color: var(--soft);
+}
+.doc-content h1:first-child,
+.doc-content h2:first-child,
+.doc-content h3:first-child { margin-top: 0; }
+
+/* Yazı tipleri (data-font) */
+.doc-content [data-font="default"] { font-family: var(--font); }
+.doc-content [data-font="arial"] { font-family: Arial, Helvetica, sans-serif; }
+.doc-content [data-font="georgia"] { font-family: Georgia, "Times New Roman", serif; }
+.doc-content [data-font="times"] { font-family: "Times New Roman", Times, serif; }
+.doc-content [data-font="verdana"] { font-family: Verdana, Geneva, sans-serif; }
+.doc-content [data-font="trebuchet"] { font-family: "Trebuchet MS", Helvetica, sans-serif; }
+.doc-content [data-font="tahoma"] { font-family: Tahoma, Geneva, sans-serif; }
+.doc-content [data-font="courier"] { font-family: "Courier New", Courier, monospace; }
+.doc-content [data-font="consolas"] { font-family: Consolas, ui-monospace, SFMono-Regular, monospace; }
+.doc-content [data-font="palatino"] { font-family: "Palatino Linotype", "Book Antiqua", Palatino, serif; }
+.doc-content [data-font="garamond"] { font-family: Garamond, Georgia, serif; }
+.doc-content [data-font="impact"] { font-family: Impact, Charcoal, sans-serif; }
+.doc-content [data-font="comic"] { font-family: "Comic Sans MS", cursive, sans-serif; }
+.doc-content [data-font="serif"] { font-family: ui-serif, Georgia, serif; }
+.doc-content [data-font="mono"] { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+/* Hizalama (data-align) */
+.doc-content [data-align="left"] { text-align: left; }
+.doc-content [data-align="center"] { text-align: center; }
+.doc-content [data-align="right"] { text-align: right; }
+.doc-content [data-align="justify"] { text-align: justify; }
+
+/* Satır aralığı (data-lh) */
+.doc-content [data-lh="1"] { line-height: 1.15; }
+.doc-content [data-lh="1.15"] { line-height: 1.32; }
+.doc-content [data-lh="1.5"] { line-height: 1.65; }
+.doc-content [data-lh="2"] { line-height: 2.1; }
+
+/* Paragraf boşluğu (data-space) */
+.doc-content [data-space="compact"] { margin-top: 0; margin-bottom: .25em; }
+.doc-content [data-space="before"] { margin-top: 1.25em; }
+.doc-content [data-space="after"] { margin-bottom: 1.5em; }
+.doc-content [data-space="both"] { margin-top: 1.25em; margin-bottom: 1.5em; }
+
+/* Girintiler (data-indent) */
+.doc-content [data-indent="1"] { padding-left: 2em; }
+.doc-content [data-indent="2"] { padding-left: 4em; }
+.doc-content [data-indent="3"] { padding-left: 6em; }
+.doc-content [data-indent="4"] { padding-left: 8em; }
+.doc-content [data-indent="5"] { padding-left: 10em; }
+.doc-content [data-indent="6"] { padding-left: 12em; }
+.doc-content [data-indent="7"] { padding-left: 14em; }
+.doc-content [data-indent="8"] { padding-left: 16em; }
+
+/* Paragraf kenarlığı */
+.doc-content [data-border="accent"] {
+  border-left: 3px solid var(--accent);
+  padding: 10px 14px;
+  border-radius: 0 10px 10px 0;
+  background: var(--card-2);
+}
+.doc-content [data-border="line"] {
+  border: 1px solid var(--line-2);
+  padding: 12px 16px;
+  border-radius: 10px;
+}
+
+/* Bağlantılar, kod, alıntı, ayırıcı */
+.doc-content a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.doc-content a:hover { color: var(--accent-2); }
+.doc-content code {
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .88em;
+}
+.doc-content pre {
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  margin: 1em 0;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .88rem;
+  line-height: 1.55;
+  position: relative;
+}
+.doc-content pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.doc-content pre[data-lang]::before {
+  content: attr(data-lang);
+  display: block;
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--accent);
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.doc-content blockquote {
+  margin: 1em 0;
+  padding: 10px 18px;
+  border-left: 4px solid var(--accent);
+  background: var(--card-2);
+  border-radius: 0 12px 12px 0;
+  color: var(--soft);
+}
+.doc-content hr {
+  border: 0;
+  border-top: 1px solid var(--line-2);
+  margin: 1.8em 0;
+}
+
+/* Listeler & Liste stilleri */
+.doc-content ul,
+.doc-content ol {
+  padding-left: 1.6em;
+  margin: .4em 0 1em;
+}
+.doc-content li { margin: .25em 0; }
+.doc-content ul[data-list-style="disc"] { list-style-type: disc; }
+.doc-content ul[data-list-style="circle"] { list-style-type: circle; }
+.doc-content ul[data-list-style="square"] { list-style-type: square; }
+.doc-content ol[data-list-style="decimal"] { list-style-type: decimal; }
+.doc-content ol[data-list-style="lower-alpha"] { list-style-type: lower-alpha; }
+.doc-content ol[data-list-style="upper-alpha"] { list-style-type: upper-alpha; }
+.doc-content ol[data-list-style="lower-roman"] { list-style-type: lower-roman; }
+.doc-content ol[data-list-style="upper-roman"] { list-style-type: upper-roman; }
+
+/* Kontrol Listesi (Checklist) */
+.doc-content ul[data-block="checklist"] {
+  list-style: none;
+  padding-left: .4em;
+}
+.doc-content ul[data-block="checklist"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: .35em 0;
+}
+.doc-content ul[data-block="checklist"] input[type="checkbox"] {
+  margin-top: .32em;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex: none;
+  cursor: pointer;
+}
+.doc-content ul[data-block="checklist"] li[data-checked="1"] > span {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+/* Bilgi / Uyarı Kutuları (Callouts) */
+.doc-content [data-block="callout"] {
+  margin: 1.1em 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  border-left-width: 4px;
+  background: var(--card-2);
+}
+.doc-content [data-callout="info"] {
+  border-left-color: #6e86d8;
+  background: color-mix(in srgb, #6e86d8 10%, var(--card-2));
+}
+.doc-content [data-callout="tip"] {
+  border-left-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--card-2));
+}
+.doc-content [data-callout="warn"] {
+  border-left-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--card-2));
+}
+.doc-content [data-callout="danger"] {
+  border-left-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, var(--card-2));
+}
+.doc-content [data-callout="note"] {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card-2));
+}
+
+/* Tablolar (Google Docs stili) */
+.doc-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.2em 0;
+  table-layout: fixed;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.doc-content th,
+.doc-content td {
+  border: 1px solid var(--line-2);
+  padding: 9px 12px;
+  vertical-align: top;
+  min-width: 48px;
+  overflow-wrap: anywhere;
+}
+.doc-content th {
+  background: var(--card-2);
+  font-weight: 700;
+  color: var(--text);
+  text-align: left;
+}
+.doc-content [data-cell-align="center"] { text-align: center; }
+.doc-content [data-cell-align="right"] { text-align: right; }
+.doc-content [data-cell-align="left"] { text-align: left; }
+
+/* Görseller ve Figure */
+.doc-content figure[data-block="figure"] {
+  margin: 1.2em 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.doc-content figure[data-block="figure"][data-img-align="left"] { align-items: flex-start; }
+.doc-content figure[data-block="figure"][data-img-align="right"] { align-items: flex-end; }
+.doc-content figure[data-block="figure"] img,
+.doc-content img {
+  border-radius: var(--radius-sm);
+  max-width: 100%;
+  height: auto;
+}
+.doc-content figure[data-block="figure"] figcaption {
+  font-size: .84rem;
+  color: var(--muted);
+  margin-top: 6px;
+  text-align: center;
+}
+.gdoc-page img.gdoc-selected-img,
+.gdoc-page figure.gdoc-selected-img img {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Çoklu Sütun Düzeni */
+.doc-content [data-block="columns"] {
+  display: grid;
+  gap: 18px;
+  margin: 1.2em 0;
+}
+.doc-content [data-block="columns"][data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.doc-content [data-block="columns"][data-cols="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.doc-content [data-block="col"] {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card-2) 55%, transparent);
+}
+@media (max-width: 720px) {
+  .doc-content [data-block="columns"][data-cols="2"],
+  .doc-content [data-block="columns"][data-cols="3"] {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* İçindekiler Tablosu (TOC bloğu) */
+.doc-content [data-block="toc"] {
+  margin: 1.2em 0;
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--card-2);
+}
+.doc-content .doc-toc-title {
+  font-size: .82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.doc-content .doc-toc-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.doc-content .doc-toc-item-2 { padding-left: 14px; }
+.doc-content .doc-toc-item-3 { padding-left: 28px; }
+.doc-content .doc-toc-item-4 { padding-left: 42px; }
+
+/* Açılır / Kapanır Bölüm (Spoiler / Details) */
+.doc-content details {
+  margin: 1em 0;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: var(--card-2);
+}
+.doc-content summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+  list-style: disclosure-closed;
+}
+.doc-content details[open] summary {
+  list-style: disclosure-open;
+  margin-bottom: 8px;
+}
+
+/* Sayfa Sonu */
+.doc-content [data-page-break="1"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2em 0;
+  color: var(--muted);
+  font-size: .74rem;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  user-select: none;
+}
+.doc-content [data-page-break="1"]::before,
+.doc-content [data-page-break="1"]::after {
+  content: "";
+  flex: 1;
+  border-top: 2px dashed var(--line-2);
+}
+
+/* YouTube bloğu */
+.doc-content [data-block="yt"] {
+  margin: 1.2em 0;
+}
+.doc-yt-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--card-2);
+}
+.doc-yt-placeholder img {
+  width: 140px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 8px;
+  flex: none;
+}
+
+/* Dipnot */
+.doc-content [data-block="footnote"] {
+  margin-top: 1.4em;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: .86rem;
+  color: var(--muted);
+}
+
+/* Yayınlanan yazıda sayfa ayarları desteği */
+.doc-published.tint-warm {
+  background: color-mix(in srgb, #f5a85e 6%, var(--card));
+}
+.doc-published.tint-cool {
+  background: color-mix(in srgb, #6e86d8 7%, var(--card));
+}
+.doc-published.tint-contrast {
+  background: var(--bg);
+}
+
+/* ── Responsive uyumluluk ──────────────────────────────────────────────── */
+@media (max-width: 980px) {
+  .gdoc-outline {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 42;
+    box-shadow: var(--shadow);
+  }
+  .gdoc-page {
+    padding: 36px 28px;
+  }
+  .gdoc-page.margin-wide { padding: 44px 36px; }
+}
+@media (max-width: 640px) {
+  .gdoc-shell {
+    width: calc(100% - 12px);
+    margin: 8px auto 20px;
+  }
+  .gdoc-toolbar {
+    border-radius: 14px;
+  }
+  .gdoc-canvas {
+    padding: 14px 8px 36px;
+  }
+  .gdoc-page {
+    padding: 24px 18px;
+    min-height: 540px;
+  }
+  .gdoc-ruler-wrap { display: none; }
+}
+
+/* ── Yazdır / PDF olarak kaydet (@media print) ─────────────────────────── */
+@media print {
+  .topbar,
+  .footer,
+  .toasts,
+  .gdoc-header,
+  .gdoc-meta-bar,
+  .gdoc-toolbar-wrap,
+  .gdoc-ruler-wrap,
+  .gdoc-outline,
+  .gdoc-statusbar,
+  .gdoc-findbar,
+  .gdoc-context-bar,
+  .gdoc-slash-pop {
+    display: none !important;
+  }
+  body { background: #fff !important; color: #111 !important; }
+  .gdoc-shell,
+  .gdoc-workspace,
+  .gdoc-canvas,
+  .gdoc-zoom-stage {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    transform: none !important;
+  }
+  .gdoc-page {
+    width: 100% !important;
+    min-height: auto !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+  .doc-content [data-page-break="1"] {
+    page-break-after: always;
+    break-after: page;
+    visibility: hidden;
+    margin: 0;
+  }
+}

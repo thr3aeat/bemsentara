@@ -20,6 +20,7 @@ const config = require('../../config');
 const { isEnvAdmin } = require('../../utils/adminCheck');
 const guard = require('../services/tmtSiteGuard');
 const discord = require('../services/tmtSiteDiscord');
+const wikiSanitizer = require('../services/tmtWikiSanitizer');
 
 const router = express.Router();
 const site = express.Router();
@@ -598,8 +599,18 @@ async function sanitizePost(body, a) {
   const content = await getContent();
   const title = str(body?.title, 120);
   if (title.length < 3) throw httpError(400, 'Başlık en az 3 karakter olmalı.');
-  const text = str(body?.content, 60000);
-  if (text.length < 10) throw httpError(400, 'İçerik çok kısa.');
+  const contentFormat = oneOf(body?.contentFormat, ['doc', 'markdown'], 'markdown');
+  let text;
+  if (contentFormat === 'doc') {
+    text = wikiSanitizer.sanitizeDocHtml(body?.content, 200000);
+    const plain = wikiSanitizer.extractPlainText(text);
+    if (plain.length < 10 && !wikiSanitizer.hasRichMedia(text)) {
+      throw httpError(400, 'İçerik çok kısa.');
+    }
+  } else {
+    text = str(body?.content, 60000);
+    if (text.length < 10) throw httpError(400, 'İçerik çok kısa.');
+  }
   const category = str(body?.category, 40);
   return {
     title,
@@ -607,6 +618,8 @@ async function sanitizePost(body, a) {
     category: content.wikiCategories.includes(category) ? category : '',
     cover: imageUrl(body?.cover),
     content: text,
+    contentFormat,
+    docSettings: contentFormat === 'doc' ? wikiSanitizer.sanitizeDocSettings(body?.docSettings) : null,
     status: oneOf(body?.status, ['published', 'draft'], 'published'),
     pinned: a.admin ? !!body?.pinned : undefined,
   };
@@ -635,6 +648,8 @@ apiRouter.get('/wiki/:id', readLimit, wrap(async (req, res) => {
   res.json({
     ...listPost(post),
     content: post.content,
+    contentFormat: post.contentFormat || 'markdown',
+    docSettings: post.docSettings || null,
     canEdit: !!(a.admin || (own && a.writer)),
     comments: comments.map((c) => ({
       id: c._id, userId: c.userId, userName: c.userName, avatar: c.avatar, text: c.text, createdAt: c.createdAt,
