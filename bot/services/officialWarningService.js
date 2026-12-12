@@ -330,7 +330,7 @@ async function createOfficialWarningMeeting({
 
   // Send to channel
   await channel.send({
-    content: `📢 <@${targetUserId}> <@${FOUNDER_ID}> <@${interaction.user.id}> **EKOYILDIZ RESMİ DİSİPLİN MAHKEMESİ TOPLANDI**`,
+    content: `📢 <@${targetUserId}> <@${interaction.user.id}> **EKOYILDIZ RESMİ DİSİPLİN MAHKEMESİ TOPLANDI**`,
     embeds: [initialEmbed],
     components: [initialRow]
   });
@@ -651,7 +651,7 @@ async function handleOfficialWarningSigned({ client, warning, signatureBuffer, s
 
     if (channel) {
       await channel.send({
-        content: `🚨 <@${warning.targetUserId}> <@${warning.creatorId}> <@${FOUNDER_ID}> **RESMİ UYARI BELGESİ BAŞARIYLA İMZALANDI VE SİCİLE İŞLENDİ!**`,
+        content: `🚨 <@${warning.targetUserId}> <@${warning.creatorId}> **RESMİ UYARI BELGESİ BAŞARIYLA İMZALANDI VE SİCİLE İŞLENDİ!**`,
         embeds: [sealedEmbed],
         files: [attachment],
         components: [archiveRow]

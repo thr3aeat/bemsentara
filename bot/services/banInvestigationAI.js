@@ -330,7 +330,7 @@ async function onInvestigationGuildJoin(member, session, mainClient) {
         SendMessages: true,
         ReadMessageHistory: true,
       }).catch(() => { });
-      await investigationChannel.send(`<@${ekoyildiz__USER_ID}> Avukat olarak atandiniz. Lutfen sanigi savunun.`).catch(() => { });
+      await investigationChannel.send('**ekoyildiz_** avukat olarak atandi.').catch(() => { });
     }
   }
 

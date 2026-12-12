@@ -1568,7 +1568,7 @@ async function handleReklamDiscountRequest(interaction, ticketId) {
 }
 
 /**
- * Handles net price approval and tags ekoyildiz_
+ * Handles net price approval and notifies ekoyildiz_ by DM (kanalda etiketlenmez)
  */
 async function handleReklamPriceApproval(interaction, ticketId) {
   const ticket = await Ticket.findOne({ ticketId });
@@ -1589,7 +1589,7 @@ async function handleReklamPriceApproval(interaction, ticketId) {
       `💳 **Ödeme Yolu:** SADECE İTEMSATIŞ\n` +
       `📅 **Tarih:** <t:${Math.floor(Date.now() / 1000)}:F>\n\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `⚡ <@${ekoyildiz__ID}> (**ekoyildiz_**) ve reklam departmanı yetkilileri etiketlendi!\n` +
+      `⚡ **ekoyildiz_** bilgilendirildi!\n` +
       `• En kısa sürede İtemSatış ödeme linki ve sipariş detayları bu kanala iletilecektir.\n` +
       `• Müşterimizle buradan doğrudan görüşmeye devam edebilirsiniz.`
     )
@@ -1614,7 +1614,7 @@ async function handleReklamPriceApproval(interaction, ticketId) {
   );
 
   await interaction.reply({
-    content: `🔔 <@${ekoyildiz__ID}> **DİKKAT: Müşteri reklam fiyatını ONAYLADI!**`,
+    content: `🔔 **DİKKAT: Müşteri reklam fiyatını ONAYLADI!**`,
     embeds: [approvedEmbed],
     components: [approvalRow]
   });
@@ -2672,16 +2672,48 @@ async function handlePurchaseSelection(interaction) {
   ticket.transferState = "pending_transfer";
   await ticket.save();
 
-  // Send ping message in channel
-  const managerPing = `<@1031620522406072350>`;
+  // Sipariş talebini kanala bildir
   if (interaction.channel) {
     await interaction.channel.send({
-      content: `🚨 **Yeni İtemSatış Siparişi Talebi!**\n<@${ticket.userId}> kullanıcısı **${packageName}** paketini İtemSatış üzerinden almak istiyor.\n💳 **Tutar:** ${matchedPkg?.price || ''} / ${matchedPkg?.robuxPrice || ''}\nLütfen ilgilenin: ${managerPing}`
+      content: `🚨 **Yeni İtemSatış Siparişi Talebi!**\n<@${ticket.userId}> kullanıcısı **${packageName}** paketini İtemSatış üzerinden almak istiyor.\n💳 **Tutar:** ${matchedPkg?.price || ''} / ${matchedPkg?.robuxPrice || ''}\nReklam ekibi en kısa sürede ilgilenecektir.`
     });
   }
 
+  // Eko'ya DM ile haber ver; modal 3 sn içinde açılmalı, bu yüzden beklenmez
+  notifyEkoOfOrder(interaction, ticket, packageName).catch(() => { });
+
   // Open modal for detailed checkout notes
   return triggerReklamModal(interaction, packageName, ticketId);
+}
+
+/**
+ * Yeni İtemSatış siparişini Eko'ya DM ile bildirir (kanalda etiketlenmez).
+ */
+async function notifyEkoOfOrder(interaction, ticket, packageName) {
+  const channelId = ticket.channelId || interaction.channelId;
+  const guildId = ticket.guildId || interaction.guildId || GUILD2_ID;
+  const embed = new EmbedBuilder()
+    .setTitle('🛒 Yeni İtemSatış Siparişi Talebi!')
+    .setDescription(
+      `👤 **Müşteri:** <@${ticket.userId}> (\`${ticket.userName || interaction.user.username}\`)\n` +
+      `📦 **Paket:** ${packageName}\n` +
+      `📍 **Kanal:** <#${channelId}>`
+    )
+    .setColor(0x2ECC71)
+    .setTimestamp();
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setLabel('🚀 Kanala Git')
+      .setStyle(ButtonStyle.Link)
+      .setURL(`https://discord.com/channels/${guildId}/${channelId}`)
+  );
+
+  try {
+    const ekoUser = await interaction.client.users.fetch(ekoyildiz__ID);
+    await ekoUser.send({ embeds: [embed], components: [row] });
+  } catch (err) {
+    console.warn('[reklamTicketService] Sipariş DM\'i Eko\'ya gönderilemedi:', err.message);
+  }
 }
 
 /**
