@@ -95,10 +95,17 @@
     document.getElementById('toasts').appendChild(t);
     setTimeout(function () { t.remove(); }, 4200);
   }
+  // Açılıştaki yükleyicinin görseli ve dönüş açısı devralınır; yükleyici yeniden çizildiğinde kare başa sarmaz.
+  var bootLogo = document.querySelector('.loader-mark img');
+  var bootSpin = bootLogo && bootLogo.getAnimations ? bootLogo.getAnimations()[0] : null;
+  var spinStart = performance.now();
+  if (bootSpin) bootSpin.ready.then(function (a) { if (a.startTime !== null) spinStart = Number(a.startTime); }).catch(function () { /* önemsiz */ });
+  var loaderLogo = bootLogo ? bootLogo.getAttribute('src') : '/public/tmt/logo.webp';
   function spinner() {
+    var img = h('img', { src: loaderLogo, alt: '', width: '84', height: '84' });
+    img.style.setProperty('--spin-delay', (spinStart - performance.now()) + 'ms');
     return h('div', { class: 'loader', role: 'status', 'aria-label': 'Yükleniyor' },
-      h('div', { class: 'loader-mark' }, h('span', { class: 'loader-ring' }), h('span', { class: 'loader-glow' }), h('img', { src: '/public/tmt/logo.webp', alt: '' })),
-      h('div', { class: 'loader-bar' }, h('span')));
+      h('div', { class: 'loader-mark' }, h('span', { class: 'loader-glow' }), img));
   }
   function setTitle(t) { document.title = t ? t + ' — TMT' : 'TMT'; }
   function youtubeId(url) {
