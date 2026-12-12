@@ -6345,9 +6345,11 @@ async function handleButtonInteraction(interaction) {
 
     if (!ticket) return interaction.reply({ content: "❌ Ticket bulunamadı.", ephemeral: true });
 
+    const { isTicketStaff } = require("../services/ticketPanelService");
     const canClose =
       ticket.userId === interaction.user.id ||
-      interaction.member.permissions.has(PermissionFlagsBits.ManageMessages);
+      ticket.claimedBy === interaction.user.id ||
+      isTicketStaff(interaction.member, interaction.channel, ticket);
 
     if (!canClose) return interaction.reply({ content: "❌ Bunu yapmaya yetkili değilsiniz.", ephemeral: true });
 
@@ -6371,7 +6373,8 @@ async function handleButtonInteraction(interaction) {
 
     if (!ticket) return interaction.reply({ content: "❌ Ticket bulunamadı", ephemeral: true });
     if (ticket.status === "open") return interaction.reply({ content: "❌ Bu ticket zaten açık", ephemeral: true });
-    const isStaff = Boolean(interaction.member?.permissions?.has?.(PermissionFlagsBits.ManageMessages));
+    const { isTicketStaff } = require("../services/ticketPanelService");
+    const isStaff = isTicketStaff(interaction.member, interaction.channel, ticket);
     const { canReopenTicket, ensureTicketOwnerAccess } = require("../services/ticketOwnerPermissions");
     if (!canReopenTicket(ticket, interaction.user.id, isStaff)) {
       return interaction.reply({ content: "❌ Bu ticket'ı yeniden açma yetkiniz yok", ephemeral: true });
@@ -7608,8 +7611,11 @@ async function handleTicketUserPanelAction(interaction, dependencies = {}) {
     return true;
   }
 
+  const { isTicketStaff } = require('../services/ticketPanelService');
   const isOwner = ticket.userId === interaction.user.id;
-  const isStaff = Boolean(interaction.member?.permissions?.has?.(PermissionFlagsBits.ManageMessages));
+  const isStaff =
+    ticket.claimedBy === interaction.user.id ||
+    isTicketStaff(interaction.member, interaction.channel, ticket);
   if (!isOwner && !isStaff) {
     await interaction.reply({ content: '❌ Bu ticket işlemi için yetkiniz yok.', ephemeral: true });
     return true;
@@ -7662,7 +7668,8 @@ async function handleTicketStaffActionAuthorization(interaction) {
   const customId = interaction?.customId || '';
   if (!TICKET_STAFF_ACTION_PREFIXES.some((prefix) => customId.startsWith(prefix))) return false;
 
-  const isStaff = Boolean(interaction.member?.permissions?.has?.(PermissionFlagsBits.ManageMessages));
+  const { isTicketStaff } = require('../services/ticketPanelService');
+  const isStaff = isTicketStaff(interaction.member, interaction.channel);
   if (isStaff) return false;
 
   await interaction.reply({ content: '❌ Bu işlem yalnızca yetkili ekip tarafından kullanılabilir.', ephemeral: true });

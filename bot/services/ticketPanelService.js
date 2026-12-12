@@ -86,18 +86,38 @@ function buildStaffPanelReply(ticket) {
   };
 }
 
-/** Yetkili mi? Yönetici/mesaj yönetimi/üye susturma izni ya da ticket kanalında izinli bir role sahip olmak. */
+/** Yetkili mi? Yönetici/moderasyon izni, sunucu sahibi, ticketı üstlenen kişi ya da ticket kanalında izinli bir role sahip olmak. */
 function isTicketStaff(member, channel, ticket) {
   const { PermissionFlagsBits, OverwriteType } = require('discord.js');
   if (!member) return false;
-  if (ticket && member.id === ticket.userId) return false;
+  if (ticket && member.id && member.id === ticket.userId) return false;
+  if (ticket && ticket.claimedBy && member.id && member.id === ticket.claimedBy) return true;
   const p = member.permissions;
-  if (p?.has?.(PermissionFlagsBits.Administrator) || p?.has?.(PermissionFlagsBits.ManageMessages) || p?.has?.(PermissionFlagsBits.ModerateMembers)) return true;
+  if (
+    p?.has?.(PermissionFlagsBits.Administrator) ||
+    p?.has?.(PermissionFlagsBits.ManageMessages) ||
+    p?.has?.(PermissionFlagsBits.ModerateMembers) ||
+    p?.has?.(PermissionFlagsBits.KickMembers) ||
+    p?.has?.(PermissionFlagsBits.BanMembers)
+  ) return true;
+  if (channel?.guild?.ownerId && member.id && member.id === channel.guild.ownerId) return true;
   const overwrites = channel?.permissionOverwrites?.cache;
-  if (!overwrites) return false;
-  return [...overwrites.values()].some((ow) =>
-    ow.type === OverwriteType.Role && ow.id !== channel.guild?.id && ow.allow.has(PermissionFlagsBits.ViewChannel) && member.roles.cache.has(ow.id)
-  );
+  if (overwrites) {
+    const allowedByRole = [...overwrites.values()].some((ow) =>
+      ow.type === OverwriteType.Role &&
+      ow.id !== channel.guild?.id &&
+      ow.allow?.has?.(PermissionFlagsBits.ViewChannel) &&
+      member.roles?.cache?.has?.(ow.id)
+    );
+    if (allowedByRole) return true;
+  }
+  if (ticket) {
+    try {
+      const tmt = require('./tmtTicketConfig');
+      if (tmt.isTmtTicket(ticket) && tmt.isTransferTicket(ticket) && tmt.isTransferOfficer(member)) return true;
+    } catch (_) {}
+  }
+  return false;
 }
 
 function buildTicketPanelForMessage(ticket, message) {
