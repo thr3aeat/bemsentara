@@ -464,7 +464,9 @@ router.get('/baglan/:guild', (req, res) => {
         <p class="hint">Resmi Roblox giriş sayfası üzerinden tek tıkla güvenli bağlan.</p>
         <div class="row">
           <a id="btn-roblox-oauth" class="btn roblox" href="${robloxOAuthUrl}">Roblox ile Doğrula</a>
+          <button type="button" class="btn secondary" onclick="document.querySelector('.tab[data-tab=friend]')?.click()">Arkadaşlık İsteği ile Doğrula</button>
         </div>
+        <p class="hint">⚠️ Roblox sayfasında <strong>"rate limit / yavaşlayın"</strong> hatası alırsan VPN IP'sinden kaynaklıdır; <strong>Arkadaşlık İsteği</strong> veya <strong>Profil Açıklaması</strong> sekmesinden beklemeden doğrulayabilirsin.</p>
       </div>
       <div id="panel-bio" class="panel${tabCls('bio')}">
         <p class="hint">Roblox kullanıcı adını gir, verilen kodu Roblox profil <strong>About / Açıklama</strong> kısmına yapıştır ve doğrula.</p>
