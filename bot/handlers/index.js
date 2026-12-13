@@ -253,6 +253,12 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMT SubVerify] hata:", err.message));
     }, 12000);
 
+    // Süresi dolan davetler rehberde ölü link olarak kalmasın
+    setInterval(() => {
+      require("../services/tmtServerGuideService").ensureTmtServerGuide(client)
+        .catch(err => console.error("[TMT ServerGuide] hata:", err.message));
+    }, 12 * 60 * 60 * 1000).unref();
+
     // Yeni bir TMT alt sunucusuna katıldığında doğrulama-yardım panelini otomatik kur
     client.on("guildCreate", (guild) => {
       try {
@@ -262,6 +268,9 @@ function initializeDiscordHandlers(client) {
           require("../services/tmtSubServerSyncService")
             .ensureVerifyPanelForSubServer(client, sub)
             .catch(err => console.warn("[TMT SubVerify] guildCreate hatası:", err.message));
+          // Bot artık bu sunucuda kalıcı davet oluşturabilir; rehberdeki linki yenile
+          require("../services/tmtServerGuideService").ensureTmtServerGuide(client)
+            .catch(err => console.warn("[TMT ServerGuide] guildCreate hatası:", err.message));
         }
       } catch (_) {}
     });

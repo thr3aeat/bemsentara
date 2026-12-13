@@ -246,6 +246,7 @@ const TMT_SUB_SERVERS = [
     robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
     verifyChannelId: '1566560184526970932',
     inviteUrl: 'https://discord.gg/aP5CD7AZU',
+    hideFromGuide: true, // GİB herkese açık rehberde listelenmez
   },
   {
     guildId: '1577366937724522698',
