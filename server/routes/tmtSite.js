@@ -63,10 +63,12 @@ async function ensureIndexes() {
       col('tmt_wiki_posts').createIndex({ status: 1, updatedAt: -1 }),
       col('tmt_wiki_posts').createIndex({ authorId: 1, updatedAt: -1 }),
       col('tmt_wiki_comments').createIndex({ postId: 1, createdAt: -1 }),
+      col('tmt_forms').createIndex({ status: 1, pinned: -1, updatedAt: -1 }),
       col('tmt_forms').createIndex({ status: 1, updatedAt: -1 }),
       col('tmt_forms').createIndex({ authorId: 1, updatedAt: -1 }),
       col('tmt_form_responses').createIndex({ formId: 1, createdAt: -1 }),
-      col('tmt_form_responses').createIndex({ formId: 1, userId: 1 }),
+      col('tmt_form_responses').createIndex({ formId: 1, userId: 1, createdAt: -1 }),
+      col('tmt_form_responses').createIndex({ formId: 1, ipHash: 1 }),
       col('tmt_site_reports').createIndex({ resolved: 1, createdAt: -1 }),
       col('tmt_sso_nonces').createIndex({ at: 1 }, { expireAfterSeconds: 600 }),
       col('tmt_support_msgs').createIndex({ ticketId: 1 }),
@@ -823,25 +825,66 @@ function ipHashForForm(req, formId) {
   return crypto.createHmac('sha256', SSO_SECRET).update(`form:${formId}:${guard.clientIp(req)}`).digest('hex').slice(0, 32);
 }
 
+let publicFormsCache = null; // { value, until }
+function invalidateFormsCache() { publicFormsCache = null; }
+async function getPublishedFormsCached() {
+  if (publicFormsCache && publicFormsCache.until > Date.now()) return publicFormsCache.value;
+  const forms = await col('tmt_forms')
+    .find({ status: 'published' }, { projection: { questions: 0 } })
+    .sort({ pinned: -1, updatedAt: -1 })
+    .limit(100)
+    .toArray();
+  publicFormsCache = { value: forms, until: Date.now() + 15 * 1000 };
+  return forms;
+}
+
 apiRouter.get('/formlar', readLimit, wrap(async (req, res) => {
-  const a = await access(req);
-  const uid = a.loggedIn ? String(req.user.discordId) : null;
-  const q = { status: 'published' };
-  if (req.query.tum === '1' && a.admin) delete q.status;
-  if (req.query.benim === '1' && a.loggedIn) { delete q.status; q.authorId = uid; }
+  const wantsAll = req.query.tum === '1';
+  const wantsMine = req.query.benim === '1';
   const kategori = str(req.query.kategori, 40);
-  if (kategori === '__yok') q.category = '';
-  else if (kategori) q.category = kategori;
   const search = str(req.query.q, 60);
-  if (search) q.$or = [{ title: { $regex: escapeRegex(search), $options: 'i' } }, { description: { $regex: escapeRegex(search), $options: 'i' } }];
-  const forms = await col('tmt_forms').find(q, { projection: { questions: 0 } }).sort({ pinned: -1, updatedAt: -1 }).limit(100).toArray();
+  const isDefaultPublic = !wantsAll && !wantsMine && !kategori && !search;
+
+  let a;
+  let forms;
+  if (isDefaultPublic) {
+    [a, forms] = await Promise.all([access(req), getPublishedFormsCached()]);
+  } else if (!wantsAll && !wantsMine) {
+    const q = { status: 'published' };
+    if (kategori === '__yok') q.category = '';
+    else if (kategori) q.category = kategori;
+    if (search) q.$or = [{ title: { $regex: escapeRegex(search), $options: 'i' } }, { description: { $regex: escapeRegex(search), $options: 'i' } }];
+    [a, forms] = await Promise.all([
+      access(req),
+      col('tmt_forms').find(q, { projection: { questions: 0 } }).sort({ pinned: -1, updatedAt: -1 }).limit(100).toArray(),
+    ]);
+  } else {
+    a = await access(req);
+    const uid = a.loggedIn ? String(req.user.discordId) : null;
+    const q = { status: 'published' };
+    if (wantsAll && a.admin) delete q.status;
+    if (wantsMine && a.loggedIn) { delete q.status; q.authorId = uid; }
+    if (kategori === '__yok') q.category = '';
+    else if (kategori) q.category = kategori;
+    if (search) q.$or = [{ title: { $regex: escapeRegex(search), $options: 'i' } }, { description: { $regex: escapeRegex(search), $options: 'i' } }];
+    forms = await col('tmt_forms').find(q, { projection: { questions: 0 } }).sort({ pinned: -1, updatedAt: -1 }).limit(100).toArray();
+  }
+
+  const uid = a.loggedIn ? String(req.user.discordId) : null;
   res.json(forms.map((f) => listForm(f, a, uid)));
 }));
 
 apiRouter.get('/formlar/:id', readLimit, wrap(async (req, res) => {
-  const a = await access(req);
+  const formId = str(req.params.id, 64);
+  const reqUid = req.user?.discordId ? String(req.user.discordId) : null;
+  const [a, form, existingByUser] = await Promise.all([
+    access(req),
+    col('tmt_forms').findOne({ _id: formId }),
+    reqUid
+      ? col('tmt_form_responses').findOne({ formId, userId: reqUid }, { sort: { createdAt: -1 } }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
   const uid = a.loggedIn ? String(req.user.discordId) : null;
-  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
   const own = form && uid && form.authorId === uid;
   const canEdit = !!(form && (a.admin || (own && a.writer)));
   if (!form || (form.status !== 'published' && !canEdit)) throw httpError(404, 'Form bulunamadı.');
@@ -856,7 +899,7 @@ apiRouter.get('/formlar/:id', readLimit, wrap(async (req, res) => {
 
   let myResponse = null;
   if (uid) {
-    const existing = await col('tmt_form_responses').findOne({ formId: form._id, userId: uid }, { sort: { createdAt: -1 } });
+    const existing = existingByUser;
     if (existing) {
       myResponse = { id: existing._id, answers: existing.answers || {}, score: existing.score || null, status: existing.status || 'new', createdAt: existing.createdAt, updatedAt: existing.updatedAt };
     }
@@ -892,6 +935,7 @@ apiRouter.post('/formlar', needWriter, guard.limit('form-yaz', 12, 60 * 60 * 100
     responseCount: 0,
   };
   await col('tmt_forms').insertOne(doc);
+  invalidateFormsCache();
   res.json({ ok: true, id: doc._id });
 }));
 
@@ -907,6 +951,7 @@ apiRouter.put('/formlar/:id', needWriter, writeLimit, wrap(async (req, res) => {
     { _id: form._id },
     { $set: { ...data, updatedAt: new Date(), lastEditorId: String(req.user.discordId) } },
   );
+  invalidateFormsCache();
   res.json({ ok: true, id: form._id });
 }));
 
@@ -917,6 +962,7 @@ apiRouter.delete('/formlar/:id', needWriter, writeLimit, wrap(async (req, res) =
   if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu formu silme yetkin yok.');
   await col('tmt_forms').deleteOne({ _id: form._id });
   await col('tmt_form_responses').deleteMany({ formId: form._id });
+  invalidateFormsCache();
   res.json({ ok: true });
 }));
 
@@ -998,6 +1044,7 @@ apiRouter.post('/formlar/:id/gonder',
     };
     await col('tmt_form_responses').insertOne(doc);
     await col('tmt_forms').updateOne({ _id: form._id }, { $inc: { responseCount: 1 } });
+    invalidateFormsCache();
 
     discord.sendFormResponseNotification({
       form,
@@ -1018,16 +1065,14 @@ apiRouter.post('/formlar/:id/gonder',
   }));
 
 apiRouter.get('/formlar/:id/yanitlar', needWriter, readLimit, wrap(async (req, res) => {
-  const a = await access(req);
-  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+  const formId = str(req.params.id, 64);
+  const [a, form, responses] = await Promise.all([
+    access(req),
+    col('tmt_forms').findOne({ _id: formId }),
+    col('tmt_form_responses').find({ formId }).sort({ createdAt: -1 }).limit(500).toArray(),
+  ]);
   if (!form) throw httpError(404, 'Form bulunamadı.');
   if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu formun yanıtlarını görme yetkin yok.');
-
-  const responses = await col('tmt_form_responses')
-    .find({ formId: form._id })
-    .sort({ createdAt: -1 })
-    .limit(500)
-    .toArray();
 
   const analytics = formValidator.buildFormAnalytics(form, responses);
   res.json({
@@ -1075,6 +1120,7 @@ apiRouter.delete('/formlar/:id/yanitlar/:rid', needWriter, writeLimit, wrap(asyn
   const del = await col('tmt_form_responses').deleteOne({ _id: str(req.params.rid, 64), formId: form._id });
   if (!del.deletedCount) throw httpError(404, 'Yanıt bulunamadı.');
   await col('tmt_forms').updateOne({ _id: form._id, responseCount: { $gt: 0 } }, { $inc: { responseCount: -1 } });
+  invalidateFormsCache();
   res.json({ ok: true });
 }));
 

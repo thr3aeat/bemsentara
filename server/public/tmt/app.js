@@ -161,19 +161,47 @@
     return h('a', { class: 'social brand-' + type + (extra ? ' ' + extra : ''), href: url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': label, title: label }, icon(type), label ? h('span', { text: label }) : null);
   }
 
+  var prefetchedGets = {};
   function api(method, path, body) {
-    var opts = { method: method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
-    if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-    return fetch(BASE + '/api' + path, opts).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) {
-          var err = new Error(data.error || ('İstek başarısız (' + r.status + ')'));
-          err.status = r.status; err.data = data;
-          throw err;
+    if (method === 'GET' && prefetchedGets[path]) {
+      var hit = prefetchedGets[path];
+      delete prefetchedGets[path];
+      return hit;
+    }
+    var timeoutMs = method === 'GET' ? 12000 : 20000;
+    function run(attempt) {
+      var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs) : null;
+      var opts = { method: method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+      if (ctrl) opts.signal = ctrl.signal;
+      if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+      return fetch(BASE + '/api' + path, opts).then(function (r) {
+        if (timer) clearTimeout(timer);
+        if (method === 'GET' && attempt < 1 && (r.status === 502 || r.status === 503 || r.status === 504)) {
+          return new Promise(function (res) { setTimeout(res, 600); }).then(function () { return run(attempt + 1); });
         }
-        return data;
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) {
+            var err = new Error(data.error || ('İstek başarısız (' + r.status + ')'));
+            err.status = r.status; err.data = data;
+            throw err;
+          }
+          return data;
+        });
+      }, function (err) {
+        if (timer) clearTimeout(timer);
+        if (method === 'GET' && attempt < 1) {
+          return new Promise(function (res) { setTimeout(res, 500); }).then(function () { return run(attempt + 1); });
+        }
+        if (err && err.name === 'AbortError') {
+          var te = new Error('Sunucu zamanında yanıt vermedi. Lütfen tekrar dene.');
+          te.status = 504;
+          throw te;
+        }
+        throw err;
       });
-    });
+    }
+    return run(0);
   }
 
   // ── Güvenli Markdown alt kümesi ──────────────────────────────────────────
@@ -1475,6 +1503,26 @@
   }
 
   // ── Başlat ───────────────────────────────────────────────────────────────
+  (function prefetchInitialRoute() {
+    var p = currentPath();
+    if (/^\/formlar\/?$/.test(p)) {
+      var qs = new URLSearchParams(location.search);
+      var clean = new URLSearchParams();
+      if (qs.get('kategori')) clean.set('kategori', qs.get('kategori'));
+      if (qs.get('q')) clean.set('q', qs.get('q'));
+      var key = '/formlar?' + clean.toString();
+      prefetchedGets[key] = api('GET', key);
+      prefetchedGets[key].catch(function () {});
+    } else {
+      var mForm = p.match(/^\/formlar\/([\w-]+)\/?$/);
+      if (mForm && mForm[1] !== 'olustur') {
+        var fKey = '/formlar/' + encodeURIComponent(mForm[1]);
+        prefetchedGets[fKey] = api('GET', fKey);
+        prefetchedGets[fKey].catch(function () {});
+      }
+    }
+  })();
+
   Promise.all([
     api('GET', '/oturum').catch(function () { return { user: null, access: {} }; }),
     api('GET', '/icerik'),

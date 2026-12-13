@@ -11,42 +11,80 @@ const config = require('../../config');
 const GUILD_ID = () => config.TMT_GUILD_ID;
 let rest = null;
 function api() {
-  if (!rest) rest = new REST({ version: '10' }).setToken(config.TOKEN || '');
+  if (!rest) rest = new REST({ version: '10', timeout: 3500, retries: 0 }).setToken(config.TOKEN || '');
   return rest;
 }
 
-const cache = new Map(); // key -> { value, until }
-async function cached(key, ttlMs, fn) {
+const DISCORD_CALL_TIMEOUT_MS = 2500;
+const cache = new Map(); // key -> { value, until, staleUntil }
+const inflight = new Map(); // key -> Promise
+
+function withTimeout(promise, ms, fallback) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+      if (timer.unref) timer.unref();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function cached(key, ttlMs, fn, { staleMs = ttlMs * 3, timeoutMs = 0, fallback } = {}) {
+  const now = Date.now();
   const c = cache.get(key);
-  if (c && c.until > Date.now()) return c.value;
-  const value = await fn();
-  if (cache.size > 20000) cache.clear();
-  cache.set(key, { value, until: Date.now() + ttlMs });
-  return value;
+  if (c && c.until > now) return c.value;
+
+  const startRefresh = () => {
+    if (inflight.has(key)) return inflight.get(key);
+    const p = Promise.resolve()
+      .then(() => fn())
+      .then((value) => {
+        if (cache.size > 20000) cache.clear();
+        const ts = Date.now();
+        cache.set(key, { value, until: ts + ttlMs, staleUntil: ts + Math.max(ttlMs, staleMs) });
+        return value;
+      })
+      .finally(() => { inflight.delete(key); });
+    inflight.set(key, p);
+    return p;
+  };
+
+  // Süresi yeni dolmuş ama bayat pencerede olan değeri anında dön, arka planda tazele.
+  if (c && c.staleUntil > now) {
+    startRefresh().catch(() => {});
+    return c.value;
+  }
+
+  const pending = startRefresh();
+  if (timeoutMs > 0) {
+    return withTimeout(pending, timeoutMs, c ? c.value : fallback);
+  }
+  return pending;
 }
 
 async function getGuild() {
-  return cached('guild', 5 * 60 * 1000, async () => {
+  return cached('guild', 10 * 60 * 1000, async () => {
     try {
       return await api().get(Routes.guild(GUILD_ID()), { query: new URLSearchParams({ with_counts: 'true' }) });
     } catch (err) {
       console.warn('[TMTSite] Discord sunucu bilgisi alınamadı:', err.message);
       return null;
     }
-  });
+  }, { staleMs: 30 * 60 * 1000, timeoutMs: DISCORD_CALL_TIMEOUT_MS, fallback: null });
 }
 
 async function getRoles() {
-  return cached('roles', 5 * 60 * 1000, async () => {
+  return cached('roles', 10 * 60 * 1000, async () => {
     try { return await api().get(Routes.guildRoles(GUILD_ID())); } catch (_) { return []; }
-  });
+  }, { staleMs: 30 * 60 * 1000, timeoutMs: DISCORD_CALL_TIMEOUT_MS, fallback: [] });
 }
 
 async function getMember(discordId) {
   if (!/^\d{15,22}$/.test(String(discordId || ''))) return null;
-  return cached(`member:${discordId}`, 60 * 1000, async () => {
+  return cached(`member:${discordId}`, 3 * 60 * 1000, async () => {
     try { return await api().get(Routes.guildMember(GUILD_ID(), String(discordId))); } catch (_) { return null; }
-  });
+  }, { staleMs: 15 * 60 * 1000, timeoutMs: DISCORD_CALL_TIMEOUT_MS, fallback: null });
 }
 
 const norm = (s) => String(s || '').toLocaleLowerCase('tr').trim();

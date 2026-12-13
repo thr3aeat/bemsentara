@@ -294,22 +294,40 @@
       listBox.appendChild(grid);
     }
 
+    var loadSeq = 0;
+    function renderRetry(msg, retryFn) {
+      clear(listBox).appendChild(h('div', { class: 'card empty' },
+        h('p', { text: msg }),
+        h('button', { class: 'btn sm', type: 'button', text: 'Tekrar Dene', onclick: retryFn })));
+    }
+
     function load() {
+      var mySeq = ++loadSeq;
       var qs = new URLSearchParams();
       if (kategori) qs.set('kategori', kategori);
       if (q) qs.set('q', q);
       history.replaceState(null, '', ctx.base + '/formlar' + (qs.toString() ? '?' + qs : ''));
       clear(listBox).appendChild(ctx.spinner());
       ctx.api('GET', '/formlar?' + qs).then(function (forms) {
+        if (mySeq !== loadSeq) return;
         renderGrid(forms);
-      }).catch(function (e) { clear(listBox).appendChild(h('div', { class: 'card empty', text: e.message })); });
+      }).catch(function (e) {
+        if (mySeq !== loadSeq) return;
+        renderRetry(e.message || 'Formlar yüklenemedi.', load);
+      });
     }
 
     function loadMine() {
+      var mySeq = ++loadSeq;
       clear(listBox).appendChild(ctx.spinner());
       ctx.api('GET', '/formlar?benim=1').then(function (forms) {
+        if (mySeq !== loadSeq) return;
         renderGrid(forms, 'Oluşturduğum Formlar (taslaklar dahil)');
-      }).catch(function (e) { ctx.toast(e.message, 'bad'); });
+      }).catch(function (e) {
+        if (mySeq !== loadSeq) return;
+        ctx.toast(e.message, 'bad');
+        renderRetry(e.message || 'Formların yüklenemedi.', loadMine);
+      });
     }
 
     renderChips();
@@ -367,8 +385,14 @@
         h('p', { class: 'muted', text: 'Form oluşturmak için Wiki Yazarı veya Yönetici yetkisine sahip olmalısın.' }));
     }
 
+    var preloadedResponsesData = null;
     var load = id
-      ? ctx.api('GET', '/formlar/' + encodeURIComponent(id))
+      ? (initialTab === 'responses'
+        ? ctx.api('GET', '/formlar/' + encodeURIComponent(id) + '/yanitlar').then(function (data) {
+          preloadedResponsesData = data;
+          return data.form;
+        })
+        : ctx.api('GET', '/formlar/' + encodeURIComponent(id)))
       : Promise.resolve({
         title: '',
         description: '',
@@ -932,7 +956,11 @@
           return;
         }
         bodyWrap.appendChild(ctx.spinner());
-        ctx.api('GET', '/formlar/' + encodeURIComponent(model.id) + '/yanitlar').then(function (data) {
+        var reqData = preloadedResponsesData
+          ? Promise.resolve(preloadedResponsesData)
+          : ctx.api('GET', '/formlar/' + encodeURIComponent(model.id) + '/yanitlar');
+        preloadedResponsesData = null;
+        reqData.then(function (data) {
           clear(bodyWrap);
           var responses = data.responses || [];
           var analytics = data.analytics || { totalResponses: 0, summary: [] };
