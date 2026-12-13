@@ -18,9 +18,16 @@ describe('TMT SSO login origin resolution', () => {
     );
   });
 
-  it('skips suspended ekoyildiz.duckdns.org BASE_URL and falls back to RENDER_EXTERNAL_URL or eko.hs.vc', () => {
+  it('never redirects to any duckdns domain even if set in BASE_URL, TMT_LOGIN_ORIGIN, or RENDER_EXTERNAL_URL', () => {
     assert.equal(
-      resolveLoginOrigin({ env: {}, baseUrl: 'https://ekoyildiz.duckdns.org', hosts: ['tmt.my.to'] }),
+      resolveLoginOrigin({
+        env: {
+          TMT_LOGIN_ORIGIN: 'https://ekoyildiz.duckdns.org',
+          RENDER_EXTERNAL_URL: 'https://other.duckdns.org',
+        },
+        baseUrl: 'https://ekoyildiz.duckdns.org',
+        hosts: ['tmt.my.to'],
+      }),
       DEFAULT_LOGIN_ORIGIN
     );
     assert.equal(
@@ -44,7 +51,7 @@ describe('TMT SSO login origin resolution', () => {
     );
   });
 
-  it('respects explicit TMT_LOGIN_ORIGIN override when set to a non-TMT host', () => {
+  it('respects explicit non-duckdns TMT_LOGIN_ORIGIN override', () => {
     assert.equal(
       resolveLoginOrigin({
         env: { TMT_LOGIN_ORIGIN: 'https://custom-auth.example.com/' },
@@ -76,10 +83,9 @@ describe('TMT SSO login origin resolution', () => {
     );
   });
 
-  it('tmtSite.js no longer hardcodes suspended ekoyildiz.duckdns.org as LOGIN_ORIGIN', () => {
+  it('tmtSite.js has zero duckdns references', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'tmtSite.js'), 'utf8');
     assert.ok(src.includes("require('../services/tmtLoginOrigin')"));
-    assert.ok(!src.includes("'https://ekoyildiz.duckdns.org'"));
-    assert.ok(!src.includes('"https://ekoyildiz.duckdns.org"'));
+    assert.ok(!/duckdns/i.test(src));
   });
 });

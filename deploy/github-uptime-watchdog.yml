@@ -1,7 +1,7 @@
 # DIŞ İZLEYİCİ: VDS tamamen kapansa bile çalışır, çünkü GitHub'ın sunucularında koşar.
 # Kullanım: bu dosyayı .github/workflows/uptime-watchdog.yml olarak kopyala.
 # Gerekli repo gizli değişkenleri (Settings → Secrets and variables → Actions):
-#   HEALTH_URL          örn. https://ekoyildiz.duckdns.org/api/health
+#   HEALTH_URL          örn. https://eko.hs.vc/api/health
 #   ALERT_WEBHOOK_URL   Discord kanal webhook adresi (bildirim için)
 name: uptime-watchdog
 on:

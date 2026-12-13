@@ -406,7 +406,7 @@ async function start() {
             logger.warn(`[FollowerLevelScheduler] Başlatma uyarısı: ${followerErr && followerErr.message}`);
           }
 
-          // ── EkoYıldız DuckDNS Domain & Donanım Sistemleri Sağlık İzleme Servisi ──
+          // ── EkoYıldız Ana Domain & Donanım Sistemleri Sağlık İzleme Servisi ──
           try {
             const { startEkoDomainMonitor } = require("./bot/services/ekoDomainMonitorService");
             startEkoDomainMonitor(discordBot);

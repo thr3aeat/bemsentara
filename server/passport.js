@@ -176,7 +176,7 @@ const rawRobloxClientSecret = String(
 ).trim();
 
 // 8037156514842682566 numaralı uygulama Roblox incelemesinde (isInReview: true) kilitli olduğu için
-// ekoyildiz.duckdns.org redirect URI'sini reddediyor (RedirectUriMismatch).
+// özel alan adı redirect URI'sini reddediyor (RedirectUriMismatch).
 // Tüm domainlerin kayıtlı olduğu aktif BEM Sentara OAuth uygulaması (6748474744887863615) kullanılır.
 const useActiveSentaraOAuth =
   !rawRobloxClientId ||

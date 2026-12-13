@@ -42,7 +42,7 @@ function startServer(client) {
     const healthResults = monitorService.getHealthResults();
     const uptimeStr = monitorService.getUptimeString();
 
-    const duckdns = healthResults.find(r => r.url === config.MAIN_SITE_URL);
+    const mainSite = healthResults.find(r => r.url === config.MAIN_SITE_URL);
     const render = healthResults.find(r => r.url !== config.MAIN_SITE_URL && r.url.includes('render.com'));
 
     const html = `
@@ -282,8 +282,8 @@ function startServer(client) {
           <div class="monitor-name">EkoYıldız Ana Site</div>
           <div class="monitor-url">${config.MAIN_SITE_URL}</div>
         </div>
-        <div class="badge-status ${duckdns ? (duckdns.ok ? 'badge-ok' : 'badge-err') : 'badge-ok'}">
-          ${duckdns ? (duckdns.ok ? `🟢 AKTİF (${duckdns.duration}ms)` : '🔴 HATA') : '🟢 AKTİF'}
+        <div class="badge-status ${mainSite ? (mainSite.ok ? 'badge-ok' : 'badge-err') : 'badge-ok'}">
+          ${mainSite ? (mainSite.ok ? `🟢 AKTİF (${mainSite.duration}ms)` : '🔴 HATA') : '🟢 AKTİF'}
         </div>
       </div>
       <div class="monitor-item">

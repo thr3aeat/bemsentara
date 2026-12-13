@@ -2,7 +2,8 @@ require("dotenv").config();
 
 const PORT = process.env.PORT || 3000;
 // Boşluk / satır sonu / sondaki "/" temizlenir: OAuth redirect URI'leri birebir eşleşmeli.
-const BASE_URL = String(process.env.BASE_URL || "http://localhost:3000").trim().replace(/\/+$/, "");
+const RAW_BASE_URL = String(process.env.BASE_URL || "http://localhost:3000").trim().replace(/\/+$/, "");
+const BASE_URL = /\.duckdns\.org\b/i.test(RAW_BASE_URL) ? "https://eko.hs.vc" : RAW_BASE_URL;
 // Kullanıcılara gönderilen linkler için herkese açık site adresi: BASE_URL (yerelde çalışırken ana alan adı)
 const PUBLIC_SITE_URL = /localhost|127\.0\.0\.1/i.test(BASE_URL) ? "https://eko.hs.vc" : BASE_URL;
 const SESSION_SECRET = process.env.SESSION_SECRET || require("crypto").randomBytes(32).toString("hex");
@@ -131,7 +132,7 @@ const RESTORE_ROLES_ON_START = process.env.RESTORE_ROLES_ON_START === "true";
 /** Yeni açılan hesaplar için otomatik güvenlik / karantina / ban kalkanı. Varsayılan kapalı. */
 const ENABLE_NEW_ACCOUNT_SECURITY = process.env.ENABLE_NEW_ACCOUNT_SECURITY === "true";
 
-// ── Google reCAPTCHA v2 Anahtarları (ekoyildiz.duckdns.org) ─────────────────
+// ── Google reCAPTCHA v2 Anahtarları (eko.hs.vc) ─────────────────
 const RECAPTCHA_SITE_KEY = "6LeNZYQtAAAAAOe0UXQYO_oU_wwUeQBxr4KMHy8x";
 const RECAPTCHA_SECRET_KEY = "6LeNZYQtAAAAAFFgURxsR8kugaDSdqkz0HudOqiD";
 

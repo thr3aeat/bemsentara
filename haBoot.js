@@ -107,10 +107,8 @@ async function runHa() {
     setInterval(() => { fetch(pingUrl, { signal: AbortSignal.timeout(20000) }).catch(() => {}); }, 10 * 60 * 1000).unref();
   }
 
-  // Lider alan adını (DuckDNS + Render özel alan adı) kendine yönlendirir.
-  const claimDomain = () => {
-    try { require('./bot/services/domainFailoverService').startDomainFailover({ log }); } catch (err) { log(`Alan adı devri başlatılamadı: ${err.message}`); }
-  };
+  // Alan adı yönlendirmesi (eko.hs.vc) statik DNS üzerinden yönetilir.
+  const claimDomain = () => {};
 
   // 1) Yedek modda sağlık ucu YALNIZCA Render'da: Render bir port dinlenmesini bekler. Aynı makinede
   //    (VDS) portu tutarsa lider süreç siteyi açamaz, bu yüzden orada port tutulmaz.
@@ -118,7 +116,10 @@ async function runHa() {
   const primaryBaseUrl = (() => {
     try {
       const raw = String(process.env.BASE_URL || '').trim().replace(/\/+$/, '');
-      return raw && /^https?:\/\//i.test(raw) ? new URL(raw) : null;
+      if (!raw || !/^https?:\/\//i.test(raw)) return null;
+      const parsed = new URL(raw);
+      if (parsed.hostname.toLowerCase().endsWith('.duckdns.org')) return new URL('https://eko.hs.vc');
+      return parsed;
     } catch (_) { return null; }
   })();
   const standby = !bindStandbyPort ? null : http.createServer((req, res) => {
@@ -134,7 +135,7 @@ async function runHa() {
     const isApi = reqUrl.startsWith('/api/') || String(req.headers.accept || '').includes('application/json');
 
     // Kullanıcı yedek Render adresine (*.onrender.com) girdiyse ve BASE_URL farklı bir alan adıysa
-    // (ör. ekoyildiz.duckdns.org), aktif düğüme yönlendir.
+    // (ör. eko.hs.vc), aktif düğüme yönlendir.
     if (!isApi && primaryBaseUrl && reqHost && reqHost !== primaryBaseUrl.hostname.toLowerCase()) {
       res.statusCode = 302;
       res.setHeader('Location', `${primaryBaseUrl.origin}${reqUrl}`);

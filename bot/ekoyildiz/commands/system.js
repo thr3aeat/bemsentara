@@ -6,7 +6,7 @@ module.exports = [
     name: 'sistemler',
     aliases: ['durum', 'status', 'uptime'],
     category: 'Sistem',
-    description: 'EkoYıldız sistemlerinin (DuckDNS ve Render) aktiflik ve uptime durumunu gösterir.',
+    description: 'EkoYıldız sistemlerinin (Ana Site ve Render) aktiflik ve uptime durumunu gösterir.',
     userPermissions: [],
     botPermissions: [],
     async execute(message, args, context) {

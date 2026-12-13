@@ -1,7 +1,11 @@
 'use strict';
 
 const DEFAULT_LOGIN_ORIGIN = 'https://eko.hs.vc';
-const SUSPENDED_LOGIN_HOSTS = new Set(['ekoyildiz.duckdns.org']);
+
+function isBlockedDomain(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return h === 'duckdns.org' || h.endsWith('.duckdns.org');
+}
 
 function normalizeOrigin(raw) {
   const s = String(raw || '').trim().replace(/\/+$/, '');
@@ -20,6 +24,7 @@ function isUsableLoginOrigin(origin, excludedHosts = []) {
   try {
     const h = new URL(origin).hostname.toLowerCase();
     if (!h || h === 'localhost' || h === '127.0.0.1') return false;
+    if (isBlockedDomain(h)) return false;
     if (excludedHosts.includes(h)) return false;
     return true;
   } catch (_) {
@@ -33,16 +38,16 @@ function resolveLoginOrigin({ env = process.env, baseUrl = '', hosts = ['tmt.my.
   const explicit = normalizeOrigin(env.TMT_LOGIN_ORIGIN);
   if (explicit) {
     const h = new URL(explicit).hostname.toLowerCase();
-    if (!excluded.includes(h)) return explicit;
+    if (!excluded.includes(h) && !isBlockedDomain(h)) return explicit;
   }
 
   const fromBase = normalizeOrigin(baseUrl || env.BASE_URL);
-  if (isUsableLoginOrigin(fromBase, excluded) && !SUSPENDED_LOGIN_HOSTS.has(new URL(fromBase).hostname.toLowerCase())) {
+  if (isUsableLoginOrigin(fromBase, excluded)) {
     return fromBase;
   }
 
   const fromRender = normalizeOrigin(env.RENDER_EXTERNAL_URL);
-  if (isUsableLoginOrigin(fromRender, excluded) && !SUSPENDED_LOGIN_HOSTS.has(new URL(fromRender).hostname.toLowerCase())) {
+  if (isUsableLoginOrigin(fromRender, excluded)) {
     return fromRender;
   }
 
@@ -60,7 +65,7 @@ function resolveAuthOriginForRequest({ reqHostname = '', env = process.env, base
 
 module.exports = {
   DEFAULT_LOGIN_ORIGIN,
-  SUSPENDED_LOGIN_HOSTS,
+  isBlockedDomain,
   normalizeOrigin,
   isUsableLoginOrigin,
   resolveLoginOrigin,

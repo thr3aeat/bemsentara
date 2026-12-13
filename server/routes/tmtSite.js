@@ -382,7 +382,7 @@ async function localUser(discordId, info = {}) {
 }
 const ssoLimit = guard.limit('sso', 20, 60 * 1000);
 
-// duckdns: Discord girişinden sonra tmt.my.to'ya giriş jetonu ile dön
+// ana alan adı: Discord girişinden sonra tmt.my.to'ya giriş jetonu ile dön
 router.get('/tmt-sso/devam', ssoLimit, wrap(async (req, res) => {
   if (!req.user) return res.redirect('/auth/discord?next=/tmt-sso/devam');
   const k = await putSsoToken({
@@ -392,7 +392,7 @@ router.get('/tmt-sso/devam', ssoLimit, wrap(async (req, res) => {
   res.redirect(`https://${PRIMARY_HOST}/giris/tamam?k=${k}`);
 }));
 
-// duckdns: tmt.my.to'dan gelen kullanıcıyla Roblox bağlamayı başlat
+// ana alan adı: tmt.my.to'dan gelen kullanıcıyla Roblox bağlamayı başlat
 router.get('/tmt-sso/roblox', ssoLimit, wrap(async (req, res) => {
   const back = `https://${PRIMARY_HOST}/hesap`;
   const tok = await takeSsoToken(req.query.k, 'roblox-start');
@@ -405,7 +405,7 @@ router.get('/tmt-sso/roblox', ssoLimit, wrap(async (req, res) => {
   });
 }));
 
-// duckdns: Roblox bağlandı → bilgiyi jetonla tmt.my.to'ya taşı
+// ana alan adı: Roblox bağlandı → bilgiyi jetonla tmt.my.to'ya taşı
 router.get('/tmt-sso/roblox-bitti', ssoLimit, wrap(async (req, res) => {
   const back = `https://${PRIMARY_HOST}/hesap`;
   if (!req.user || !req.user.robloxId) return res.redirect(`${back}?hata=roblox`);

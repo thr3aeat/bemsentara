@@ -19,7 +19,7 @@ const CATEGORIES = {
     emoji: '👑',
     minRole: 'owner',
     commands: [
-      { name: `${PREFIX}sistemler / ${PREFIX}durum`, desc: 'DuckDNS, Render ve altyapı servislerinin canlı durumunu gösterir.' },
+      { name: `${PREFIX}sistemler / ${PREFIX}durum`, desc: 'Ana site, Render ve altyapı servislerinin canlı durumunu gösterir.' },
       { name: `${PREFIX}botbilgi`, desc: 'Bot uptime, RAM, Node.js sürümü ve sistem kaynaklarını gösterir.' },
       { name: `${PREFIX}topluluk-elcisi`, desc: 'Topluluk elçiliği ve personel ayın elemanları panelini tetikler.' },
       { name: `${PREFIX}sayim`, desc: 'Tüm yetkililer için anlık aktiflik yoklaması başlatır.' },
