@@ -955,10 +955,19 @@ apiRouter.post('/formlar/:id/gonder',
     const me = a.loggedIn ? publicUser(req.user) : null;
 
     if (canUpdateExisting) {
+      const updatedUserName = me?.name || existing.userName;
+      const updatedAvatar = me?.avatar || existing.avatar;
       await col('tmt_form_responses').updateOne(
         { _id: existing._id },
-        { $set: { answers, score, updatedAt: now, userName: me?.name || existing.userName, avatar: me?.avatar || existing.avatar } },
+        { $set: { answers, score, updatedAt: now, userName: updatedUserName, avatar: updatedAvatar } },
       );
+      discord.sendFormResponseNotification({
+        form,
+        response: { ...existing, userName: updatedUserName, avatar: updatedAvatar, robloxName: req.user?.robloxUsername || existing.robloxName || null, answers, score, updatedAt: now },
+        updated: true,
+        siteOrigin: origin(req),
+        responseCount: form.responseCount || 1,
+      }).catch(() => {});
       return res.json({
         ok: true,
         id: existing._id,
@@ -986,6 +995,14 @@ apiRouter.post('/formlar/:id/gonder',
     };
     await col('tmt_form_responses').insertOne(doc);
     await col('tmt_forms').updateOne({ _id: form._id }, { $inc: { responseCount: 1 } });
+
+    discord.sendFormResponseNotification({
+      form,
+      response: doc,
+      updated: false,
+      siteOrigin: origin(req),
+      responseCount: (form.responseCount || 0) + 1,
+    }).catch(() => {});
 
     res.json({
       ok: true,

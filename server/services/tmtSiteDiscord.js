@@ -130,4 +130,110 @@ async function freshDiscordCdnUrl(raw) {
   return u.toString();
 }
 
-module.exports = { getMemberInfo, getGuildCounts, cached, isDiscordCdnUrl, freshDiscordCdnUrl };
+// ── Form yanıtlarını Discord kanalına gönderme (REST, gateway gerektirmez) ───
+const FORM_RESPONSE_CHANNEL_ID = String(process.env.TMT_FORM_RESPONSE_CHANNEL_ID || '1579259673536897166').trim();
+const FORM_ACCENT_COLORS = {
+  grad: 0xc46fc0,
+  purple: 0xa855f7,
+  blue: 0x5b8def,
+  rose: 0xec6b93,
+  amber: 0xf5a85e,
+  emerald: 0x3fbf7f,
+};
+const NON_ANSWERABLE_TYPES = new Set(['section', 'title_desc', 'image', 'video']);
+
+function clipText(s, max) {
+  const t = String(s ?? '').trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+
+function formatFormAnswer(val) {
+  if (val === undefined || val === null || val === '') return '—';
+  if (Array.isArray(val)) return val.join(', ') || '—';
+  if (typeof val === 'object') {
+    const lines = Object.entries(val).map(([k, v]) => `• **${k}:** ${Array.isArray(v) ? v.join(', ') : v}`);
+    return lines.join('\n') || '—';
+  }
+  return String(val);
+}
+
+/** Form gönderildiğinde veya güncellendiğinde TMT Discord kanalına @everyone ile yanıt özeti atar. */
+async function sendFormResponseNotification({ form, response, updated = false, siteOrigin = '', responseCount = null } = {}) {
+  if (!FORM_RESPONSE_CHANNEL_ID || !form || !response) return false;
+  const formUrl = siteOrigin ? `${siteOrigin}/formlar/${encodeURIComponent(form._id)}/yanitlar` : '';
+  const formTitle = clipText(form.title || 'TMT Form', 180);
+  const who = response.userId
+    ? `<@${response.userId}> (${clipText(response.userName || 'Kullanıcı', 64)})`
+    : clipText(response.userName || 'Anonim Katılımcı', 64);
+
+  const metaLines = [
+    `**Gönderen:** ${who}`,
+    ...(response.robloxName ? [`**Roblox:** ${clipText(response.robloxName, 64)}`] : []),
+    ...(form.category ? [`**Kategori:** ${clipText(form.category, 50)}`] : []),
+    ...(response.score ? [`**Puan:** ${response.score.earned} / ${response.score.total}`] : []),
+    ...(formUrl ? [`**İncele:** [Yanıtlar Panelini Aç](${formUrl})`] : []),
+  ];
+
+  const fields = [];
+  let charBudget = formTitle.length + metaLines.join('\n').length + 250;
+  const answerable = (form.questions || []).filter((q) => !NON_ANSWERABLE_TYPES.has(q.type));
+  let omitted = 0;
+
+  for (let i = 0; i < answerable.length; i++) {
+    const q = answerable[i];
+    const name = clipText(`${i + 1}. ${q.title || 'Soru'}`, 240);
+    const value = clipText(formatFormAnswer(response.answers?.[q.id]), 900);
+    if (fields.length >= 24 || charBudget + name.length + value.length > 5400) {
+      omitted = answerable.length - i;
+      break;
+    }
+    fields.push({ name, value, inline: false });
+    charBudget += name.length + value.length;
+  }
+  if (omitted > 0) {
+    fields.push({
+      name: 'Diğer sorular',
+      value: formUrl ? `+${omitted} soru daha — [tümünü siteden görüntüle](${formUrl})` : `+${omitted} soru daha (siteden görüntüle)`,
+      inline: false,
+    });
+  }
+
+  const embed = {
+    color: FORM_ACCENT_COLORS[form.accent] || FORM_ACCENT_COLORS.grad,
+    title: clipText(`📋 ${formTitle}`, 250),
+    ...(formUrl ? { url: formUrl } : {}),
+    description: metaLines.join('\n'),
+    fields,
+    ...(response.avatar && /^https:\/\//.test(response.avatar) ? { thumbnail: { url: response.avatar } } : {}),
+    footer: { text: `TMT Formlar${responseCount ? ` · Toplam ${responseCount} yanıt` : ''}` },
+    timestamp: new Date(response.updatedAt || response.createdAt || Date.now()).toISOString(),
+  };
+
+  const content = updated
+    ? `@everyone ✏️ **Form Yanıtı Güncellendi!** — **${formTitle}**`
+    : `@everyone 📋 **Yeni Form Yanıtı!** — **${formTitle}**`;
+
+  try {
+    await api().post(Routes.channelMessages(FORM_RESPONSE_CHANNEL_ID), {
+      body: {
+        content,
+        embeds: [embed],
+        allowed_mentions: { parse: ['everyone'] },
+      },
+    });
+    return true;
+  } catch (err) {
+    console.warn('[TMTSite] Form yanıtı Discord kanalına gönderilemedi:', err.message);
+    return false;
+  }
+}
+
+module.exports = {
+  FORM_RESPONSE_CHANNEL_ID,
+  getMemberInfo,
+  getGuildCounts,
+  cached,
+  isDiscordCdnUrl,
+  freshDiscordCdnUrl,
+  sendFormResponseNotification,
+};
