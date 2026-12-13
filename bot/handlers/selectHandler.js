@@ -70,7 +70,10 @@ async function handleSelectInteraction(interaction) {
 
     // ── MAKSİMUM 1 TİCKET KONTROLÜ ──
     const { canUserOpenTicket, getActiveTicketWarningMessage } = require("../services/ticketLimiter");
-    const limitCheck = await canUserOpenTicket(interaction.user, interaction.guild);
+    const limitCheck = await Promise.race([
+      canUserOpenTicket(interaction.user, interaction.guild).catch(() => ({ allowed: true })),
+      new Promise((r) => setTimeout(() => r({ allowed: true }), 900))
+    ]);
     if (!limitCheck.allowed) {
       return interaction.reply({
         content: getActiveTicketWarningMessage(limitCheck.channel),

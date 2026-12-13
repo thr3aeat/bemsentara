@@ -4387,12 +4387,18 @@ function initializeDiscordHandlers(client) {
                                customId === 'whitelist' || customId === 'kick_user' || customId === 'transfer' ||
                                customId === 'tmt_transfer_open' || customId === 'tmt_support_category' ||
                                customId.startsWith('ticket_user_close_') ||
+                               customId.startsWith('ticket_add_note_') ||
                                customId.startsWith('rate_ticket_');
             
             if (!opensModal) {
               // Kendi gizli (ephemeral) yanıtını veren butonlar: deferUpdate panel mesajının üstüne yazdırır.
               const EPHEMERAL_REPLY_BUTTONS = new Set(['verify_button']);
-              if (interaction.isButton() && EPHEMERAL_REPLY_BUTTONS.has(customId)) {
+              const isEphemeralReplyBtn = EPHEMERAL_REPLY_BUTTONS.has(customId) ||
+                customId.startsWith('ticket_staff_panel_') ||
+                customId.startsWith('guild_support_account_status') ||
+                customId.startsWith('ticket_user_info_') ||
+                customId.startsWith('claim_ticket_');
+              if (interaction.isButton() && isEphemeralReplyBtn) {
                 interaction._deferPromise = interaction.deferReply({ flags: 64 }).catch(() => {}); // 64 = Ephemeral
                 await interaction._deferPromise;
                 interaction._deferSettled = true;
@@ -4413,37 +4419,55 @@ function initializeDiscordHandlers(client) {
     }
 
     try {
-      const StaffProgress = require("../../models/StaffProgress");
-      const p = await StaffProgress.findOne({ userId: interaction.user.id });
-
-      // 1. Karantina (Self-Shutdown) Kontrolü
-      if (global.SPAM_STOPPED) {
-        const isLevel4 = p && p.level >= 6;
-        if (!isLevel4) {
-          if (interaction.isRepliable()) {
-            return interaction.reply({
-              content: "🚨 **SİSTEM KANALLARI GÜVENLİK KARANTİNASI ALTINDADIR (Self-Shutdown)!** Tüm yetki komutları ve işlemleri askıya alınmıştır. Lütfen üst yönetimin talimatlarını bekleyiniz.",
-              ephemeral: true
-            }).catch(() => { });
-          }
-          return;
+      // OHAL durumunu 30sn önbellekte tut; normal çalışmada her etkileşimde DB'ye gitme (3sn Discord timeout'unu önler)
+      if (!global.__ohalStatusCache) global.__ohalStatusCache = new Map();
+      let isOhalActive = false;
+      if (interaction.guildId) {
+        const cached = global.__ohalStatusCache.get(interaction.guildId);
+        if (cached && cached.exp > Date.now()) {
+          isOhalActive = cached.val;
+        } else {
+          const ServerConfig = require("../../models/ServerConfig");
+          const sConf = await Promise.race([
+            ServerConfig.findOne({ guildId: interaction.guildId }).catch(() => null),
+            new Promise((r) => setTimeout(() => r(null), 700))
+          ]);
+          isOhalActive = Boolean(sConf && sConf.isOhalActive);
+          global.__ohalStatusCache.set(interaction.guildId, { val: isOhalActive, exp: Date.now() + 30000 });
         }
       }
 
-      // 2. OHAL (Olağanüstü Hal) Kontrolü
-      const ServerConfig = require("../../models/ServerConfig");
-      const sConf = await ServerConfig.findOne({ guildId: interaction.guildId });
-      if (sConf && sConf.isOhalActive) {
-        const isLevel3 = p && p.level >= 3;
-        if (!isLevel3 && (interaction.isCommand() || interaction.isButton() || interaction.isStringSelectMenu())) {
-          if (interaction.customId !== 'staff_accept_nightshift') {
+      if (global.SPAM_STOPPED || isOhalActive) {
+        const StaffProgress = require("../../models/StaffProgress");
+        const p = await StaffProgress.findOne({ userId: interaction.user.id }).catch(() => null);
+
+        // 1. Karantina (Self-Shutdown) Kontrolü
+        if (global.SPAM_STOPPED) {
+          const isLevel4 = p && p.level >= 6;
+          if (!isLevel4) {
             if (interaction.isRepliable()) {
               return interaction.reply({
-                content: "⚠️ **Sunucuda Olağanüstü Hal (OHAL) / Kriz Vardiyası Etkindir!** Standart yetki komutları geçici olarak kilitlenmiştir. Sadece yönetim komutları aktiftir.",
+                content: "🚨 **SİSTEM KANALLARI GÜVENLİK KARANTİNASI ALTINDADIR (Self-Shutdown)!** Tüm yetki komutları ve işlemleri askıya alınmıştır. Lütfen üst yönetimin talimatlarını bekleyiniz.",
                 ephemeral: true
               }).catch(() => { });
             }
             return;
+          }
+        }
+
+        // 2. OHAL (Olağanüstü Hal) Kontrolü
+        if (isOhalActive) {
+          const isLevel3 = p && p.level >= 3;
+          if (!isLevel3 && (interaction.isCommand() || interaction.isButton() || interaction.isStringSelectMenu())) {
+            if (interaction.customId !== 'staff_accept_nightshift') {
+              if (interaction.isRepliable()) {
+                return interaction.reply({
+                  content: "⚠️ **Sunucuda Olağanüstü Hal (OHAL) / Kriz Vardiyası Etkindir!** Standart yetki komutları geçici olarak kilitlenmiştir. Sadece yönetim komutları aktiftir.",
+                  ephemeral: true
+                }).catch(() => { });
+              }
+              return;
+            }
           }
         }
       }

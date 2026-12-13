@@ -416,14 +416,24 @@ async function handleButtonInteraction(interaction) {
   // ── Yetkili Paneli: yalnızca yetkiliye, sadece kendisinin göreceği şekilde açılır ──
   if (customId.startsWith("ticket_staff_panel_")) {
     const ticketId = customId.replace("ticket_staff_panel_", "");
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.deferReply({ ephemeral: true }).catch(() => {});
+    }
+    const send = (payload) => {
+      if (interaction.deferred || interaction.replied) {
+        const { ephemeral, ...rest } = payload;
+        return interaction.editReply(rest);
+      }
+      return interaction.reply(payload);
+    };
     const Ticket = require("../../models/Ticket");
     const ticket = await Ticket.findOne({ ticketId });
-    if (!ticket) return interaction.reply({ content: "❌ Ticket bulunamadı.", ephemeral: true });
+    if (!ticket) return send({ content: "❌ Ticket bulunamadı.", ephemeral: true });
     const { isTicketStaff, buildStaffPanelReply } = require("../services/ticketPanelService");
     if (!isTicketStaff(interaction.member, interaction.channel, ticket)) {
-      return interaction.reply({ content: "🔒 Bu panel yalnızca yetkililere açıktır.", ephemeral: true });
+      return send({ content: "🔒 Bu panel yalnızca yetkililere açıktır.", ephemeral: true });
     }
-    return interaction.reply(buildStaffPanelReply(ticket));
+    return send(buildStaffPanelReply(ticket));
   }
 
   // ── Destek Talebi Tür / Kategori Değiştirme Butonu ──
@@ -476,9 +486,12 @@ async function handleButtonInteraction(interaction) {
   // ── Moderatör Kullanıcı Sicili / Bilgi Sorgusu ───────────────────────────
   if (customId.startsWith("ticket_user_info_")) {
     const ticketId = customId.replace("ticket_user_info_", "");
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.deferReply({ ephemeral: true }).catch(() => {});
+    }
     const Ticket = require("../../models/Ticket");
     const ticket = await Ticket.findOne({ ticketId });
-    if (!ticket) return interaction.reply({ content: "❌ Destek talebi bulunamadı.", ephemeral: true });
+    if (!ticket) return interaction.editReply({ content: "❌ Destek talebi bulunamadı." });
 
     const targetUserId = ticket.userId;
     const targetUser = await interaction.client.users.fetch(targetUserId).catch(() => null);
@@ -509,7 +522,7 @@ async function handleButtonInteraction(interaction) {
       .setFooter({ text: "Sentara Mod Audit Service" })
       .setTimestamp();
 
-    return interaction.reply({ embeds: [infoEmbed], ephemeral: true });
+    return interaction.editReply({ embeds: [infoEmbed] });
   }
 
   // ── Moderatör Yetkili Notu Bırakma (Modal Tetikleme) ─────────────────────

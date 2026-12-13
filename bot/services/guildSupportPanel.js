@@ -118,6 +118,9 @@ async function ensureTMTSupportPanel(client) {
 }
 
 async function handleAccountStatusButton(interaction) {
+  if (!interaction.deferred && !interaction.replied) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
+  }
   const key = interaction.customId.split(':')[1] === 'tmt' ? 'tmt' : 'bem';
   const { findUserByDiscordId, hasRobloxLink } = require('../../utils/userLink');
   const Ticket = require('../../models/Ticket');
@@ -141,6 +144,9 @@ async function handleAccountStatusButton(interaction) {
       new ButtonBuilder().setURL(linkUrl).setLabel(robloxOk ? 'Rollerimi Güncelle' : 'Hesabımı Bağla').setStyle(ButtonStyle.Link)
     ));
 
+  if (interaction.deferred || interaction.replied) {
+    return interaction.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
+  }
   return interaction.reply({ components: [container], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
 }
 
