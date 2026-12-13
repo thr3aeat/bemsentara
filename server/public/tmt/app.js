@@ -255,12 +255,27 @@
   });
   window.addEventListener('popstate', render);
 
+  function formsCtx() {
+    return {
+      api: api, link: link, go: go, toast: toast, spinner: spinner, setTitle: setTitle,
+      fmtDate: fmtDate, avatarImg: avatarImg, videoBox: videoBox, loginCard: loginCard,
+      session: state.session || { user: null, access: {} },
+      categories: (state.content && state.content.wikiCategories) || [],
+      base: BASE,
+    };
+  }
+
   var routes = [
     [/^\/$/, pageHome],
     [/^\/wiki\/?$/, pageWiki],
     [/^\/wiki\/yaz\/?$/, function () { return pageEditor(null); }],
     [/^\/wiki\/([\w-]+)\/duzenle\/?$/, function (m) { return pageEditor(m[1]); }],
     [/^\/wiki\/([\w-]+)\/?$/, function (m) { return pagePost(m[1]); }],
+    [/^\/formlar\/?$/, function () { return window.TMTForms.pageFormsList(formsCtx()); }],
+    [/^\/formlar\/olustur\/?$/, function () { return window.TMTForms.pageFormBuilder(formsCtx(), null, 'questions'); }],
+    [/^\/formlar\/([\w-]+)\/duzenle\/?$/, function (m) { return window.TMTForms.pageFormBuilder(formsCtx(), m[1], 'questions'); }],
+    [/^\/formlar\/([\w-]+)\/yanitlar\/?$/, function (m) { return window.TMTForms.pageFormBuilder(formsCtx(), m[1], 'responses'); }],
+    [/^\/formlar\/([\w-]+)\/?$/, function (m) { return window.TMTForms.pageFormFill(formsCtx(), m[1]); }],
     [/^\/hesap\/?$/, pageAccount],
     [/^\/profil\/(\d+)\/?$/, function (m) { return pageProfile(m[1]); }],
     [/^\/canli-destek\/?$/, pageSupport],
@@ -310,6 +325,7 @@
     var nav = h('nav', { class: 'nav', id: 'nav', 'aria-label': 'Ana menü' },
       navLink('/', 'Ana Sayfa', path === '/'),
       navLink('/wiki', 'Wiki', path.indexOf('/wiki') === 0),
+      navLink('/formlar', 'Formlar', path.indexOf('/formlar') === 0),
       navLink('/canli-destek', 'Canlı Destek', path.indexOf('/canli-destek') === 0),
       s.access && s.access.admin ? navLink('/yonetim', 'Yönetim', path.indexOf('/yonetim') === 0) : null,
       state.content && state.content.discordInvite ? brandBtn('discord', state.content.discordInvite, '', 'icon-only') : null,
@@ -336,7 +352,7 @@
       h('div', null,
         h('div', { class: 'brand' }, h('img', { src: '/public/tmt/logo.webp', alt: '' }), h('span', { text: 'TMT' })),
         h('p', { class: 'muted small', text: c.footerText || '' }),
-        h('div', { class: 'footer-links' }, link('/wiki', null, 'Wiki'), link('/canli-destek', null, 'Canlı Destek'), link('/hesap', null, 'Hesabım')),
+        h('div', { class: 'footer-links' }, link('/wiki', null, 'Wiki'), link('/formlar', null, 'Formlar'), link('/canli-destek', null, 'Canlı Destek'), link('/hesap', null, 'Hesabım')),
         h('div', { class: 'footer-links legal' }, link('/yasal/hizmet-sartlari', null, 'Hizmet Şartları'), link('/yasal/gizlilik', null, 'Gizlilik'), link('/yasal/kvkk', null, 'KVKK'), link('/yasal/cerez-politikasi', null, 'Çerezler'), link('/yasal/topluluk-kurallari', null, 'Topluluk Kuralları'), link('/yasal/cocuk-guvenligi', null, 'Çocuk Güvenliği'))),
       h('div', null,
         h('p', { class: 'small muted', text: 'Bizi takip edin' }),
@@ -529,6 +545,7 @@
         h('h1', { text: 'Wiki' }),
         s.access.writer ? h('div', { class: 'btn-row' },
           h('button', { class: 'btn', type: 'button', text: 'Yazılarım', onclick: function () { myPosts(listBox); } }),
+          link('/formlar/olustur', { class: 'btn' }, '+ Form Ekle'),
           link('/wiki/yaz', { class: 'btn grad' }, '+ Yeni Yazı')) : null),
       h('div', { class: 'toolbar' }, chipBox, search),
       listBox);
@@ -763,6 +780,7 @@
           !u.inGuild && state.content.discordInvite ? h('a', { class: 'btn grad block section-gap', href: state.content.discordInvite, target: '_blank', rel: 'noopener noreferrer', text: 'TMT Discord Sunucusuna Katıl' }) : null,
           h('div', { class: 'btn-row section-gap' },
             s.access.writer ? link('/wiki/yaz', { class: 'btn' }, 'Wiki Yazısı Yaz') : null,
+            s.access.writer ? link('/formlar/olustur', { class: 'btn' }, 'Form Ekle') : null,
             s.access.admin ? link('/yonetim', { class: 'btn' }, 'Yönetim Paneli') : null,
             h('button', { class: 'btn danger', type: 'button', text: 'Çıkış Yap', onclick: function () {
               api('POST', '/cikis').then(function () { state.session = { user: null, access: {} }; go('/'); });
@@ -932,6 +950,7 @@
     var tabs = [
       ['icerik', 'Site İçeriği', adminContent],
       ['wiki', 'Wiki Yazıları', adminWiki],
+      ['formlar', 'Formlar', function () { return window.TMTForms.adminForms(formsCtx()); }],
       ['yorumlar', 'Yorumlar', adminComments],
       ['raporlar', 'Bildirimler', adminReports],
       ['yetkiler', 'Yetkiler & Kısıtlamalar', adminRoles],

@@ -21,6 +21,7 @@ const { isEnvAdmin } = require('../../utils/adminCheck');
 const guard = require('../services/tmtSiteGuard');
 const discord = require('../services/tmtSiteDiscord');
 const wikiSanitizer = require('../services/tmtWikiSanitizer');
+const formValidator = require('../services/tmtFormValidator');
 
 const router = express.Router();
 const site = express.Router();
@@ -62,6 +63,10 @@ async function ensureIndexes() {
       col('tmt_wiki_posts').createIndex({ status: 1, updatedAt: -1 }),
       col('tmt_wiki_posts').createIndex({ authorId: 1, updatedAt: -1 }),
       col('tmt_wiki_comments').createIndex({ postId: 1, createdAt: -1 }),
+      col('tmt_forms').createIndex({ status: 1, updatedAt: -1 }),
+      col('tmt_forms').createIndex({ authorId: 1, updatedAt: -1 }),
+      col('tmt_form_responses').createIndex({ formId: 1, createdAt: -1 }),
+      col('tmt_form_responses').createIndex({ formId: 1, userId: 1 }),
       col('tmt_site_reports').createIndex({ resolved: 1, createdAt: -1 }),
       col('tmt_sso_nonces').createIndex({ at: 1 }, { expireAfterSeconds: 600 }),
       col('tmt_support_msgs').createIndex({ ticketId: 1 }),
@@ -724,7 +729,7 @@ apiRouter.delete('/yorum/:id', needLogin, writeLimit, wrap(async (req, res) => {
 }));
 
 apiRouter.post('/bildir', needLogin, guard.limit('bildir', 5, 10 * 60 * 1000, 'user'), wrap(async (req, res) => {
-  const type = oneOf(req.body?.type, ['post', 'comment', 'profile'], null);
+  const type = oneOf(req.body?.type, ['post', 'comment', 'profile', 'form'], null);
   const targetId = str(req.body?.id, 64);
   if (!type || !targetId) throw httpError(400, 'Geçersiz bildirim.');
   await col('tmt_site_reports').insertOne({
@@ -732,6 +737,275 @@ apiRouter.post('/bildir', needLogin, guard.limit('bildir', 5, 10 * 60 * 1000, 'u
     reason: str(req.body?.reason, 300), reporterId: String(req.user.discordId), reporterName: publicUser(req.user).name,
     createdAt: new Date(), resolved: false,
   });
+  res.json({ ok: true });
+}));
+
+// ── Formlar (Google Forms benzeri anket / başvuru / sınav sistemi) ───────
+function listForm(f, a, userId) {
+  const own = userId && f.authorId === userId;
+  const closedByDate = f.settings?.closeAt && new Date(f.settings.closeAt).getTime() <= Date.now();
+  const closedByLimit = f.settings?.maxResponses && (f.responseCount || 0) >= f.settings.maxResponses;
+  return {
+    id: f._id,
+    title: f.title,
+    description: f.description || '',
+    category: f.category || '',
+    cover: f.cover || '',
+    accent: f.accent || 'grad',
+    status: f.status,
+    acceptingResponses: f.acceptingResponses !== false && !closedByDate && !closedByLimit,
+    pinned: !!f.pinned,
+    isQuiz: !!f.settings?.isQuiz,
+    requireLogin: f.settings?.requireLogin !== false,
+    questionCount: f.questionCount || 0,
+    responseCount: f.responseCount || 0,
+    authorId: f.authorId,
+    authorName: f.authorName,
+    createdAt: f.createdAt,
+    updatedAt: f.updatedAt,
+    canEdit: !!(a && (a.admin || (own && a.writer))),
+  };
+}
+
+function ipHashForForm(req, formId) {
+  return crypto.createHmac('sha256', SSO_SECRET).update(`form:${formId}:${guard.clientIp(req)}`).digest('hex').slice(0, 32);
+}
+
+apiRouter.get('/formlar', readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const uid = a.loggedIn ? String(req.user.discordId) : null;
+  const q = { status: 'published' };
+  if (req.query.tum === '1' && a.admin) delete q.status;
+  if (req.query.benim === '1' && a.loggedIn) { delete q.status; q.authorId = uid; }
+  const kategori = str(req.query.kategori, 40);
+  if (kategori === '__yok') q.category = '';
+  else if (kategori) q.category = kategori;
+  const search = str(req.query.q, 60);
+  if (search) q.$or = [{ title: { $regex: escapeRegex(search), $options: 'i' } }, { description: { $regex: escapeRegex(search), $options: 'i' } }];
+  const forms = await col('tmt_forms').find(q, { projection: { questions: 0 } }).sort({ pinned: -1, updatedAt: -1 }).limit(100).toArray();
+  res.json(forms.map((f) => listForm(f, a, uid)));
+}));
+
+apiRouter.get('/formlar/:id', readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const uid = a.loggedIn ? String(req.user.discordId) : null;
+  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+  const own = form && uid && form.authorId === uid;
+  const canEdit = !!(form && (a.admin || (own && a.writer)));
+  if (!form || (form.status !== 'published' && !canEdit)) throw httpError(404, 'Form bulunamadı.');
+
+  const closedByDate = form.settings?.closeAt && new Date(form.settings.closeAt).getTime() <= Date.now();
+  const closedByLimit = form.settings?.maxResponses && (form.responseCount || 0) >= form.settings.maxResponses;
+  let closedReason = null;
+  if (form.status !== 'published') closedReason = 'Bu form henüz taslak durumunda.';
+  else if (form.acceptingResponses === false) closedReason = 'Bu form şu an yeni yanıt kabul etmiyor.';
+  else if (closedByDate) closedReason = 'Bu formun son başvuru/doldurma süresi doldu.';
+  else if (closedByLimit) closedReason = 'Bu form maksimum yanıt kotasına ulaştı.';
+
+  let myResponse = null;
+  if (uid) {
+    const existing = await col('tmt_form_responses').findOne({ formId: form._id, userId: uid }, { sort: { createdAt: -1 } });
+    if (existing) {
+      myResponse = { id: existing._id, answers: existing.answers || {}, score: existing.score || null, status: existing.status || 'new', createdAt: existing.createdAt, updatedAt: existing.updatedAt };
+    }
+  } else if (form.settings?.limitOneResponse) {
+    const existingAnon = await col('tmt_form_responses').findOne({ formId: form._id, ipHash: ipHashForForm(req, form._id) });
+    if (existingAnon) myResponse = { id: existingAnon._id, createdAt: existingAnon.createdAt };
+  }
+
+  const outForm = canEdit ? form : formValidator.stripCorrectAnswers(form);
+  res.json({
+    ...listForm(form, a, uid),
+    settings: outForm.settings || {},
+    questions: outForm.questions || [],
+    closedReason,
+    myResponse,
+  });
+}));
+
+apiRouter.post('/formlar', needWriter, guard.limit('form-yaz', 12, 60 * 60 * 1000, 'user'), wrap(async (req, res) => {
+  const a = await access(req);
+  const content = await getContent();
+  const data = formValidator.sanitizeForm(req.body, { categories: content.wikiCategories || [], isAdmin: a.admin });
+  const now = new Date();
+  const me = publicUser(req.user);
+  const doc = {
+    _id: crypto.randomUUID(),
+    ...data,
+    pinned: !!data.pinned,
+    authorId: me.id,
+    authorName: me.name,
+    createdAt: now,
+    updatedAt: now,
+    responseCount: 0,
+  };
+  await col('tmt_forms').insertOne(doc);
+  res.json({ ok: true, id: doc._id });
+}));
+
+apiRouter.put('/formlar/:id', needWriter, writeLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+  if (!form) throw httpError(404, 'Form bulunamadı.');
+  if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu formu düzenleme yetkin yok.');
+  const content = await getContent();
+  const data = formValidator.sanitizeForm(req.body, { categories: content.wikiCategories || [], isAdmin: a.admin });
+  if (data.pinned === undefined) delete data.pinned;
+  await col('tmt_forms').updateOne(
+    { _id: form._id },
+    { $set: { ...data, updatedAt: new Date(), lastEditorId: String(req.user.discordId) } },
+  );
+  res.json({ ok: true, id: form._id });
+}));
+
+apiRouter.delete('/formlar/:id', needWriter, writeLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+  if (!form) throw httpError(404, 'Form bulunamadı.');
+  if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu formu silme yetkin yok.');
+  await col('tmt_forms').deleteOne({ _id: form._id });
+  await col('tmt_form_responses').deleteMany({ formId: form._id });
+  res.json({ ok: true });
+}));
+
+apiRouter.post('/formlar/:id/gonder',
+  guard.limit('form-gonder', 8, 10 * 60 * 1000, 'user'),
+  wrap(async (req, res) => {
+    const a = await access(req);
+    const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+    if (!form || form.status !== 'published') throw httpError(404, 'Form bulunamadı veya yayında değil.');
+    if (form.acceptingResponses === false) throw httpError(400, 'Bu form artık yeni yanıt kabul etmiyor.');
+    if (form.settings?.closeAt && new Date(form.settings.closeAt).getTime() <= Date.now()) {
+      throw httpError(400, 'Bu formun son doldurma süresi doldu.');
+    }
+
+    const requireLogin = form.settings?.requireLogin !== false;
+    if (requireLogin && !a.loggedIn) throw httpError(401, 'Bu formu doldurmak için Discord hesabınla giriş yapmalısın.');
+    if (a.loggedIn && a.banned) throw httpError(403, `Hesabın TMT sitesinde kısıtlandı${a.banReason ? `: ${a.banReason}` : '.'}`);
+
+    const uid = a.loggedIn ? String(req.user.discordId) : null;
+    const ipHash = ipHashForForm(req, form._id);
+
+    let existing = null;
+    if (form.settings?.limitOneResponse || form.settings?.allowEditResponse) {
+      existing = uid
+        ? await col('tmt_form_responses').findOne({ formId: form._id, userId: uid }, { sort: { createdAt: -1 } })
+        : await col('tmt_form_responses').findOne({ formId: form._id, ipHash });
+    }
+
+    const canUpdateExisting = Boolean(existing && uid && form.settings?.allowEditResponse);
+    if (existing && form.settings?.limitOneResponse && !canUpdateExisting) {
+      throw httpError(409, 'Bu formu daha önce doldurdun (kişi başı 1 yanıt).');
+    }
+    if (!canUpdateExisting && form.settings?.maxResponses && (form.responseCount || 0) >= form.settings.maxResponses) {
+      throw httpError(400, 'Bu form maksimum yanıt kotasına ulaştı.');
+    }
+
+    const { answers, score, grading } = formValidator.validateAndGradeSubmission(form, req.body?.answers);
+    const now = new Date();
+    const me = a.loggedIn ? publicUser(req.user) : null;
+
+    if (canUpdateExisting) {
+      await col('tmt_form_responses').updateOne(
+        { _id: existing._id },
+        { $set: { answers, score, updatedAt: now, userName: me?.name || existing.userName, avatar: me?.avatar || existing.avatar } },
+      );
+      return res.json({
+        ok: true,
+        id: existing._id,
+        updated: true,
+        confirmationMessage: form.settings?.confirmationMessage || 'Yanıtınız güncellendi.',
+        score: form.settings?.showScoreAfterSubmit ? score : null,
+        grading: form.settings?.showScoreAfterSubmit ? grading : null,
+      });
+    }
+
+    const doc = {
+      _id: crypto.randomUUID(),
+      formId: form._id,
+      userId: me ? me.id : null,
+      userName: me ? me.name : 'Anonim Katılımcı',
+      avatar: me ? me.avatar : null,
+      robloxName: req.user?.robloxUsername || null,
+      ipHash,
+      answers,
+      score,
+      status: 'new',
+      reviewNote: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await col('tmt_form_responses').insertOne(doc);
+    await col('tmt_forms').updateOne({ _id: form._id }, { $inc: { responseCount: 1 } });
+
+    res.json({
+      ok: true,
+      id: doc._id,
+      updated: false,
+      confirmationMessage: form.settings?.confirmationMessage || 'Yanıtınız kaydedildi. Teşekkürler!',
+      score: form.settings?.showScoreAfterSubmit ? score : null,
+      grading: form.settings?.showScoreAfterSubmit ? grading : null,
+    });
+  }));
+
+apiRouter.get('/formlar/:id/yanitlar', needWriter, readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+  if (!form) throw httpError(404, 'Form bulunamadı.');
+  if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu formun yanıtlarını görme yetkin yok.');
+
+  const responses = await col('tmt_form_responses')
+    .find({ formId: form._id })
+    .sort({ createdAt: -1 })
+    .limit(500)
+    .toArray();
+
+  const analytics = formValidator.buildFormAnalytics(form, responses);
+  res.json({
+    form: {
+      ...listForm(form, a, String(req.user.discordId)),
+      settings: form.settings || {},
+      questions: form.questions || [],
+    },
+    analytics,
+    responses: responses.map((r) => ({
+      id: r._id,
+      userId: r.userId,
+      userName: r.userName,
+      avatar: r.avatar,
+      robloxName: r.robloxName || null,
+      answers: r.answers || {},
+      score: r.score || null,
+      status: r.status || 'new',
+      reviewNote: r.reviewNote || '',
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    })),
+  });
+}));
+
+apiRouter.patch('/formlar/:id/yanitlar/:rid', needWriter, writeLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+  if (!form) throw httpError(404, 'Form bulunamadı.');
+  if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu yanıtı inceleme yetkin yok.');
+  const { status, reviewNote } = formValidator.sanitizeReviewUpdate(req.body);
+  const r = await col('tmt_form_responses').updateOne(
+    { _id: str(req.params.rid, 64), formId: form._id },
+    { $set: { status, reviewNote, reviewedBy: String(req.user.discordId), reviewedAt: new Date() } },
+  );
+  if (!r.matchedCount) throw httpError(404, 'Yanıt bulunamadı.');
+  res.json({ ok: true, status, reviewNote });
+}));
+
+apiRouter.delete('/formlar/:id/yanitlar/:rid', needWriter, writeLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const form = await col('tmt_forms').findOne({ _id: str(req.params.id, 64) });
+  if (!form) throw httpError(404, 'Form bulunamadı.');
+  if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu yanıtı silme yetkin yok.');
+  const del = await col('tmt_form_responses').deleteOne({ _id: str(req.params.rid, 64), formId: form._id });
+  if (!del.deletedCount) throw httpError(404, 'Yanıt bulunamadı.');
+  await col('tmt_forms').updateOne({ _id: form._id, responseCount: { $gt: 0 } }, { $inc: { responseCount: -1 } });
   res.json({ ok: true });
 }));
 
@@ -1108,6 +1382,22 @@ async function pageMeta(req) {
       m.title = 'TMT Wiki';
       m.siteName = 'TMT Wiki';
       m.description = 'Bu yazı bulunamadı veya henüz yayımlanmadı.';
+    }
+  } else if (p === '/formlar') {
+    m.title = 'TMT Formlar';
+    m.siteName = 'TMT Formlar';
+    m.description = 'TMT topluluğu başvuruları, anketleri, etkinlik kayıtları ve bilgi sınavları.';
+  } else if ((mm = p.match(/^\/formlar\/([A-Za-z0-9_-]{1,64})$/)) && mm[1] !== 'olustur') {
+    const form = await col('tmt_forms').findOne({ _id: mm[1], status: 'published' }, { projection: { questions: 0 } }).catch(() => null);
+    if (form) {
+      m.title = form.title;
+      m.siteName = `TMT Formlar${form.category ? ` · ${form.category}` : ''}`;
+      m.description = form.description || `${form.authorName || 'TMT'} tarafından oluşturulan form.`;
+      if (form.cover && /^https:\/\//.test(form.cover)) m.image = form.cover;
+    } else {
+      m.title = 'TMT Formlar';
+      m.siteName = 'TMT Formlar';
+      m.description = 'Bu form bulunamadı veya henüz yayımlanmadı.';
     }
   } else if ((mm = p.match(/^\/profil\/(\d{5,22})$/))) {
     const prof = await col('tmt_profiles').findOne({ _id: mm[1] }).catch(() => null);
