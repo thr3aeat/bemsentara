@@ -86,6 +86,43 @@ function escapeHtml(s) {
 }
 
 // ── Backend API Endpoints for /baglan/:guild ────────────────────────────────
+router.get('/api/me', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.user) {
+    return res.status(401).json({ authenticated: false, error: 'Giriş yapılmadı.' });
+  }
+  try {
+    const User = require('../../models/User');
+    let dbUser = null;
+    if (req.user._id) {
+      dbUser = await User.findById(req.user._id).catch(() => null);
+    }
+    if (!dbUser && req.user.discordId) {
+      dbUser = await User.findOne({ discordId: String(req.user.discordId) }).catch(() => null);
+    }
+    const u = dbUser || req.user;
+    return res.json({
+      authenticated: true,
+      discordId: u.discordId ? String(u.discordId) : null,
+      username: u.discordUsername || u.username || u.displayName || null,
+      avatar: u.discordAvatar || u.avatar || null,
+      robloxId: u.robloxId ? String(u.robloxId) : null,
+      robloxUsername: u.robloxUsername || null,
+      isAuthorized: Boolean(u.isAuthorized || u.robloxId),
+    });
+  } catch (err) {
+    console.error('[baglan] /api/me:', err?.message);
+    return res.json({
+      authenticated: true,
+      discordId: req.user.discordId ? String(req.user.discordId) : null,
+      username: req.user.discordUsername || req.user.username || null,
+      robloxId: req.user.robloxId ? String(req.user.robloxId) : null,
+      robloxUsername: req.user.robloxUsername || null,
+      isAuthorized: Boolean(req.user.isAuthorized || req.user.robloxId),
+    });
+  }
+});
+
 router.post('/api/roblox/verify/start', async (req, res) => {
   if (!req.user) return res.status(401).json({ success: false, error: 'Önce 1. Adımdan Discord hesabınla giriş yapmalısın.' });
   const username = cleanRobloxUsername(req.body?.username);

@@ -415,6 +415,15 @@ router.get('/tmt-sso/roblox-bitti', ssoLimit, wrap(async (req, res) => {
 
 router.use((req, res, next) => {
   if (isTmtHost(req)) {
+    if (
+      req.path === '/api/me' ||
+      req.path === '/baglan' ||
+      req.path.startsWith('/baglan/') ||
+      req.path.startsWith('/api/roblox/verify') ||
+      req.path === '/api/verify/sync-roles'
+    ) {
+      return next();
+    }
     req.tmtBase = '';
     return site(req, res, next);
   }
