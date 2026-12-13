@@ -25,7 +25,7 @@ const rawBotToken = process.env.BOTTOKEN ||
 const BOT_TOKEN = sanitizeToken(rawBotToken);
 
 // Ana site, sitenin gerçekten yayında olduğu adresten (BASE_URL) izlenir; alan adı taşınınca izleme de taşınır.
-const MAIN_SITE_URL = `${String(process.env.BASE_URL || 'https://ekoyildiz.duckdns.org').trim().replace(/\/+$/, '')}/`;
+const MAIN_SITE_URL = `${String(process.env.BASE_URL || 'https://eko.hs.vc').trim().replace(/\/+$/, '')}/`;
 
 module.exports = {
   // Server Port

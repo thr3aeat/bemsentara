@@ -6,6 +6,8 @@ const express = require('express');
 const axios = require('axios');
 const router = express.Router();
 const { BASE_URL, TMT_GUILD_ID, TARGET_GUILD_ID, ALLIED_GUILD_ID } = require('../../config');
+const { resolveAuthOriginForRequest } = require('../services/tmtLoginOrigin');
+const TMT_HOSTS = String(process.env.TMT_SITE_HOSTS || 'tmt.my.to').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
 
 const pendingWebBioCodes = new Map();
 
@@ -332,8 +334,13 @@ router.get('/baglan/:guild', (req, res) => {
   const meta = GUILD_META[g] || GUILD_META.tmt;
 
   const returnPath = `/baglan/${meta.key}`;
-  const discordLoginUrl = `/auth/discord?returnTo=${encodeURIComponent(returnPath)}`;
-  const robloxOAuthUrl = `/auth/roblox?returnTo=${encodeURIComponent(returnPath)}`;
+  const authOrigin = resolveAuthOriginForRequest({
+    reqHostname: req.hostname,
+    baseUrl: BASE_URL,
+    hosts: TMT_HOSTS,
+  });
+  const discordLoginUrl = `${authOrigin}/auth/discord?returnTo=${encodeURIComponent(returnPath)}`;
+  const robloxOAuthUrl = `${authOrigin}/auth/roblox?returnTo=${encodeURIComponent(returnPath)}`;
   const dashUrl = `${BASE_URL || ''}/dashboard`;
   const standalone = Boolean(meta.standalone) && g === 'tmt';
   const defaultTab = (standalone && meta.defaultTab) || 'friend';

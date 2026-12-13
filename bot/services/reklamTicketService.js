@@ -16,7 +16,7 @@ const { ROLES } = require('./staffSystem');
 function getAdvertisingLandingUrl(baseUrl = BASE_URL) {
   const configured = String(baseUrl || '').trim();
   const origin = !configured || /localhost|127\.0\.0\.1/i.test(configured)
-    ? 'https://ekoyildiz.duckdns.org'
+    ? 'https://eko.hs.vc'
     : configured.replace(/\/+$/, '');
   return `${origin}/reklam/ekoyildiz-ortaklik`;
 }

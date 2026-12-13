@@ -346,10 +346,10 @@ function verifySso(token) {
 }
 
 // ── Giriş köprüsü ────────────────────────────────────────────────────────────
-// Discord girişi ve Roblox bağlama ekoyildiz.duckdns.org'da (OAuth adresleri orada kayıtlı) yapılır.
-// Bilgiler, iki Render servisinin ortak kullandığı MongoDB'deki tek kullanımlık jetonla (5 dk)
-// tmt.my.to'ya taşınır; servislerin gizli anahtarlarının aynı olması gerekmez.
-const LOGIN_ORIGIN = String(process.env.TMT_LOGIN_ORIGIN || 'https://ekoyildiz.duckdns.org').replace(/\/+$/, '');
+// Discord girişi ve Roblox bağlama ana alan adında (BASE_URL / TMT_LOGIN_ORIGIN, varsayılan eko.hs.vc) yapılır.
+// Bilgiler, ortak MongoDB'deki tek kullanımlık jetonla (5 dk) tmt.my.to'ya taşınır.
+const { resolveLoginOrigin } = require('../services/tmtLoginOrigin');
+const LOGIN_ORIGIN = resolveLoginOrigin({ baseUrl: BASE_URL, hosts: HOSTS });
 let ssoIndexReady = false;
 async function putSsoToken(data) {
   const c = col('tmt_sso_tokens');
@@ -401,7 +401,7 @@ router.get('/tmt-sso/roblox', ssoLimit, wrap(async (req, res) => {
   req.login(user, (err) => {
     if (err) return res.redirect(`${back}?hata=roblox`);
     req.session.returnTo = '/tmt-sso/roblox-bitti';
-    req.session.save(() => res.redirect('/auth/roblox'));
+    req.session.save(() => res.redirect('/auth/roblox?next=%2Ftmt-sso%2Froblox-bitti'));
   });
 }));
 
@@ -474,7 +474,7 @@ site.use(wrap(async (req, res, next) => {
 site.use(guard.guardAll);
 site.use(guard.securityHeaders);
 
-// Giriş: Discord OAuth ekoyildiz.duckdns.org'da yapılır, jetonla tmt.my.to'ya dönülür.
+// Giriş: Discord OAuth ana alan adında (LOGIN_ORIGIN) yapılır, jetonla tmt.my.to'ya dönülür.
 const loginLimit = guard.limit('login', 15, 60 * 1000);
 
 site.get('/giris/discord', loginLimit, (req, res) => {
@@ -492,6 +492,9 @@ site.get('/giris/tamam', loginLimit, wrap(async (req, res) => {
   req.login(user, (err) => {
     if (err) return res.redirect(`${base}/hesap?hata=giris`);
     touchProfile(user);
+    if (req.session && typeof req.session.save === 'function') {
+      return req.session.save(() => res.redirect(`${base}/hesap`));
+    }
     res.redirect(`${base}/hesap`);
   });
 }));
@@ -1587,3 +1590,5 @@ site.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 
 module.exports = router;
 module.exports.isTmtHost = isTmtHost;
+module.exports.resolveLoginOrigin = resolveLoginOrigin;
+module.exports.LOGIN_ORIGIN = LOGIN_ORIGIN;

@@ -427,7 +427,7 @@ async function processMessageAutomod(message, client) {
     });
 
     // ── İtiraz Merkezi Bağlantısı & Butonu ──────────────────────────────
-    const baseUrl = process.env.BASE_URL || "https://ekoyildiz.duckdns.org";
+    const baseUrl = process.env.BASE_URL || "https://eko.hs.vc";
     const appealUrl = `${baseUrl}/itiraz?incident=${message.id}&user=${userId}`;
     const appealRow = new ActionRowBuilder().addComponents(
       new ButtonBuilder()

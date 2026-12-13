@@ -25,7 +25,7 @@ const getAnayasaUrl = () => {
   if (BASE_URL && !BASE_URL.includes('localhost')) {
     return `${BASE_URL.replace(/\/+$/, '')}/anayasasi`;
   }
-  return 'http://ekoyildiz.duckdns.org/anayasasi';
+  return 'https://eko.hs.vc/anayasasi';
 };
 const ANAYASA_URL = getAnayasaUrl();
 
@@ -33,7 +33,7 @@ const getTicketsUrl = () => {
   if (BASE_URL && !BASE_URL.includes('localhost')) {
     return `${BASE_URL.replace(/\/+$/, '')}/tickets`;
   }
-  return 'http://ekoyildiz.duckdns.org/tickets';
+  return 'https://eko.hs.vc/tickets';
 };
 const TICKETS_URL = getTicketsUrl();
 

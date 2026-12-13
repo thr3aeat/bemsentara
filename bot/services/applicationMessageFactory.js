@@ -4,7 +4,7 @@ const { ButtonStyle, MessageFlags } = require('discord.js');
 const ComponentsV2Factory = require('../utils/componentsV2Factory');
 
 function sanitizeBaseUrl(baseUrl) {
-  return String(baseUrl || process.env.BASE_URL || 'https://ekoyildiz.duckdns.org').replace(/\/$/, '');
+  return String(baseUrl || process.env.BASE_URL || 'https://eko.hs.vc').replace(/\/$/, '');
 }
 
 function buildApplicationMessage(kind, context = {}) {

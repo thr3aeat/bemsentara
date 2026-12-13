@@ -52,7 +52,7 @@ async function fetchUserRobloxGroups(robloxId) {
  * Alt sunucu için Components V2 doğrulama yardım paneli oluşturur.
  */
 function buildSubServerVerifyContainer(sub) {
-  const quickUrl = `${config.PUBLIC_SITE_URL || config.BASE_URL || 'https://ekoyildiz.duckdns.org'}/baglan/tmt`;
+  const quickUrl = `${config.PUBLIC_SITE_URL || config.BASE_URL || 'https://eko.hs.vc'}/baglan/tmt`;
   const groupInfo = sub.robloxGroupId === MAIN_TMT_ROBLOX_GROUP_ID
     ? `**TMT Ana Grubu** (\`${MAIN_TMT_ROBLOX_GROUP_ID}\`)`
     : `**${sub.name}** (\`${sub.robloxGroupId}\`) + **TMT Ana Grubu** (\`${MAIN_TMT_ROBLOX_GROUP_ID}\`)`;

@@ -142,7 +142,7 @@ async function handleSlashCommand(interaction) {
       // OAuth akışı
       const VerificationCode = require("../../models/VerificationCode");
       const code = VerificationCode.create(interaction.user.id);
-      const verifyUrl = `${BASE_URL || 'https://ekoyildiz.duckdns.org'}/verify?code=${code}`;
+      const verifyUrl = `${BASE_URL || 'https://eko.hs.vc'}/verify?code=${code}`;
 
       const verifyBtn = new ButtonBuilder()
         .setLabel("🔐 Doğrulamak İçin Tıkla")

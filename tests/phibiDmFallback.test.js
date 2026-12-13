@@ -19,7 +19,7 @@ test('Phibi DM fallback converts the staff home action to a public link button',
     type: 2,
     style: 5,
     label: 'Ana Sayfa',
-    url: 'https://ekoyildiz.duckdns.org/staff'
+    url: 'https://eko.hs.vc/staff'
   });
 });
 

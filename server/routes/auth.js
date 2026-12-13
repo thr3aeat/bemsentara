@@ -84,7 +84,7 @@ async function logWebLogin(user, req) {
     const btn = new ButtonBuilder()
       .setLabel('Canlı İzle / Geçmişi Gör')
       .setStyle(ButtonStyle.Link)
-      .setURL(`${process.env.BASE_URL || 'https://ekoyildiz.duckdns.org'}/debug?watch=${user.discordId}`);
+      .setURL(`${process.env.BASE_URL || 'https://eko.hs.vc'}/debug?watch=${user.discordId}`);
 
     const row = new ActionRowBuilder().addComponents(btn);
     await discordLogger.sendLog('web', message, null, 'INFO', row);
@@ -1091,7 +1091,7 @@ router.post("/api/auth/verify-request", async (req, res) => {
       return res.status(404).json({ error: "Discord hesabınıza erişilemedi." });
     }
 
-    const verifyUrl = `${BASE_URL || 'https://ekoyildiz.duckdns.org'}/verify?code=${code}`;
+    const verifyUrl = `${BASE_URL || 'https://eko.hs.vc'}/verify?code=${code}`;
 
     const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
     const button = new ButtonBuilder()

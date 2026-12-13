@@ -11,7 +11,7 @@ function createApplicationApprovalService({
   submissionModel = defaultSubmissionModel,
   signatureService = createSignatureService(),
   notifier = null,
-  baseUrl = process.env.BASE_URL || 'https://ekoyildiz.duckdns.org',
+  baseUrl = process.env.BASE_URL || 'https://eko.hs.vc',
   clock = () => new Date()
 } = {}) {
   return {

@@ -906,7 +906,7 @@ async function handleTrustButtons(interaction) {
     }
     
     if (action === "weblogs" || customId.startsWith("trust_weblogs_")) {
-      const baseUrl = process.env.BASE_URL || "https://ekoyildiz.duckdns.org";
+      const baseUrl = process.env.BASE_URL || "https://eko.hs.vc";
       const userLogsUrl = `${baseUrl}/user-logs/${targetUserId}`;
 
       const embed = new EmbedBuilder()

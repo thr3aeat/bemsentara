@@ -209,7 +209,7 @@ function sign(userId, issuedAt) {
 function buildUnbanUrl(userId) {
   const { BASE_URL } = require('../../config');
   const i = Date.now().toString(36);
-  return `${BASE_URL || 'https://ekoyildiz.duckdns.org'}/honeypot/unban?u=${userId}&i=${i}&s=${sign(userId, i)}`;
+  return `${BASE_URL || 'https://eko.hs.vc'}/honeypot/unban?u=${userId}&i=${i}&s=${sign(userId, i)}`;
 }
 
 /** Linki doğrular. Geçerliyse issuedAt (ms) döner, değilse hata mesajı. */

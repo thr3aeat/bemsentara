@@ -17,7 +17,7 @@ function serialisePayload(payload) {
 function resolvePublicSiteUrl(pathname) {
   const configuredBase = String(process.env.BASE_URL || '').trim();
   const publicBase = !configuredBase || /localhost|127\.0\.0\.1/i.test(configuredBase)
-    ? 'https://ekoyildiz.duckdns.org'
+    ? 'https://eko.hs.vc'
     : configuredBase.replace(/\/+$/, '');
   const safePath = String(pathname || '/').startsWith('/') ? pathname : `/${pathname}`;
   return `${publicBase}${safePath}`;

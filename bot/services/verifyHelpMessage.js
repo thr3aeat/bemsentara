@@ -20,7 +20,7 @@ const { MAIN_GROUP_URL } = require("../config/roleSync");
 const VERIFY_HELP_MARKER = "Sentara-Verify-Help-v1";
 
 function buildVerifyHelpContainer() {
-  const quickUrl = `${BASE_URL || "https://ekoyildiz.duckdns.org"}/baglan/bem`;
+  const quickUrl = `${BASE_URL || "https://eko.hs.vc"}/baglan/bem`;
   return new ContainerBuilder()
     .setAccentColor(0x5865f2)
     .addTextDisplayComponents(

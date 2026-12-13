@@ -11,7 +11,7 @@ const config = require("../../config");
 const { BASE_URL } = config;
 
 function buildTMTVerifyHelpContainer() {
-  const quickUrl = `${BASE_URL || "https://ekoyildiz.duckdns.org"}/baglan/tmt`;
+  const quickUrl = `${BASE_URL || "https://eko.hs.vc"}/baglan/tmt`;
   return new ContainerBuilder()
     .setAccentColor(0xDC143C)
     .addTextDisplayComponents(

@@ -49,7 +49,7 @@ test('advertising landing stays unlisted but has a direct route', () => {
 test('Discord advertising catalog links to the private sales guide', () => {
   assert.equal(
     getAdvertisingLandingUrl('http://localhost:3000'),
-    'https://ekoyildiz.duckdns.org/reklam/ekoyildiz-ortaklik'
+    'https://eko.hs.vc/reklam/ekoyildiz-ortaklik'
   );
 
   const rows = buildPackageBrowserComponents(0, 'REKLAM-LINK-1');

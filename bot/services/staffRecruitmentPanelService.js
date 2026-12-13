@@ -16,7 +16,7 @@ const BADGE_KAPALI = "<:k1:1535976282947453009><:k2:1535976281479319583><:k3:153
 
 const BANNER_IMAGE_URL = "https://i.imgur.com/bSVh4Rl.png";
 
-const RESOLVED_BASE_URL = BASE_URL || "https://ekoyildiz.duckdns.org";
+const RESOLVED_BASE_URL = BASE_URL || "https://eko.hs.vc";
 
 const COMMUNITY_AMBASSADOR_DEADLINE_MS = 1786455128000;
 const COMMUNITY_AMBASSADOR_DEADLINE_SEC = 1786455128;

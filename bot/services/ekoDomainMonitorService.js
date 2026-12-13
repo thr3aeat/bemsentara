@@ -10,7 +10,7 @@ const {
 } = require("discord.js");
 const logger = require("../../utils/logger");
 
-const TARGET_URL = process.env.BASE_URL || "https://ekoyildiz.duckdns.org";
+const TARGET_URL = process.env.BASE_URL || "https://eko.hs.vc";
 const TARGET_CHANNEL_ID = "1518692466860101915";
 const TARGET_GUILD_ID = "1367646464804655104";
 const STATE_FILE = path.join(__dirname, "../../data/domain_monitor_state.json");

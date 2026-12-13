@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULT_SITE_URL = 'https://ekoyildiz.duckdns.org';
+const DEFAULT_SITE_URL = 'https://eko.hs.vc';
 
 const GUIDE_BY_CATEGORY = Object.freeze({
   ban: { slug: 'ceza-ve-itiraz', title: 'Ceza ve itiraz rehberi' },

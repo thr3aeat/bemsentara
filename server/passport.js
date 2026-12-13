@@ -192,7 +192,6 @@ const ROBLOX_CLIENT_SECRET = useActiveSentaraOAuth
   : rawRobloxClientSecret;
 
 const ALLOWED_ROBLOX_CALLBACK_HOSTS = new Set([
-  "ekoyildiz.duckdns.org",
   "eko.hs.vc",
   "bemsentara-render-nlfr.onrender.com",
   "localhost:3000",

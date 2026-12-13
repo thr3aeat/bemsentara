@@ -160,7 +160,7 @@ class ComponentsV2Factory {
   }
 
   /** EkoYıldız yetkili alım duyurusunda kullanılacak sade Components V2 paneli. */
-  static buildCareersPanel(portalUrl = process.env.BASE_URL || 'https://ekoyildiz.duckdns.org') {
+  static buildCareersPanel(portalUrl = process.env.BASE_URL || 'https://eko.hs.vc') {
     const url = `${String(portalUrl).replace(/\/$/, '')}/ekoyildizda-calis`;
     return this.buildPayload([
       ...this.headerBlock("EkoYıldız'da Çalışmak", '✦'),
@@ -173,7 +173,7 @@ class ComponentsV2Factory {
   }
 
   /** Accent kullanmayan, yalnızca DM giriş doğrulaması için V2 mesajı. */
-  static buildDmLoginCode(code, portalUrl = process.env.BASE_URL || 'https://ekoyildiz.duckdns.org') {
+  static buildDmLoginCode(code, portalUrl = process.env.BASE_URL || 'https://eko.hs.vc') {
     const helpUrl = `${String(portalUrl).replace(/\/$/, '')}/yardim`;
     return this.buildPayload([
       ...this.headerBlock('Güvenli giriş kodunuz', '✦'),
