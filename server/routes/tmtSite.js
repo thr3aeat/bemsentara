@@ -95,6 +95,7 @@ function safeUrl(v) {
 function imageUrl(v) {
   const s = str(v, 600);
   if (/^\/public\/[\w\-./]+$/.test(s) && !s.includes('..')) return s;
+  if (/^(?:\/tmtsite)?\/api\/medya\/[a-f0-9]{16,32}$/.test(s)) return s;
   const u = safeUrl(s);
   return u.startsWith('https://') ? u : '';
 }
@@ -240,13 +241,19 @@ function sanitizeContent(c = {}) {
       url: safeUrl(g?.url),
       image: imageUrl(g?.image),
     })).filter((g) => g.title),
-    projects: arr(c.projects, 20, (p) => ({
-      title: str(p?.title, 100),
-      status: oneOf(p?.status, PROJECT_STATUS, 'devam'),
-      description: str(p?.description, 4000),
-      video: youtubeId(p?.video) ? safeUrl(p?.video) : '',
-      image: imageUrl(p?.image),
-    })).filter((p) => p.title),
+    projects: arr(c.projects, 20, (p) => {
+      const imgs = [...new Set(arr(p?.images, 12, imageUrl).filter(Boolean))];
+      const single = imageUrl(p?.image);
+      if (single && !imgs.includes(single)) imgs.unshift(single);
+      return {
+        title: str(p?.title, 100),
+        status: oneOf(p?.status, PROJECT_STATUS, 'devam'),
+        description: str(p?.description, 4000),
+        video: youtubeId(p?.video) ? safeUrl(p?.video) : '',
+        image: imgs[0] || '',
+        images: imgs.slice(0, 12),
+      };
+    }).filter((p) => p.title),
     videos: arr(c.videos, 30, (v) => ({ title: str(v?.title, 120), url: safeUrl(v?.url) })).filter((v) => youtubeId(v.url)),
     wikiCategories: [...new Set(arr(c.wikiCategories, 20, (x) => str(x, 40)).filter(Boolean))],
     discordInvite: safeUrl(c.discordInvite) || DEFAULT_CONTENT.discordInvite,
@@ -555,6 +562,39 @@ apiRouter.get('/istatistik', readLimit, wrap(async (req, res) => {
 }));
 
 // Discord CDN görselleri: süresi dolmuş ek linklerini yenileyip yönlendirir (herkes görebilsin).
+// ── Site içi kalıcı görsel yükleme ve servisi (MongoDB tmt_site_media) ───────
+apiRouter.get('/medya/:id', guard.limit('medya-oku', 300, 60 * 1000), wrap(async (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!/^[a-f0-9]{16,32}$/.test(id)) return res.status(404).end();
+  const doc = await col('tmt_site_media').findOne({ _id: id });
+  if (!doc?.data) return res.status(404).end();
+  const buf = Buffer.isBuffer(doc.data) ? doc.data : Buffer.from(doc.data.buffer || doc.data);
+  res.set('Content-Type', doc.contentType || 'image/webp');
+  res.set('Cache-Control', 'public, max-age=31536000, immutable');
+  res.send(buf);
+}));
+
+apiRouter.post('/yonetim/medya', needAdmin, guard.limit('medya-yukle', 40, 10 * 60 * 1000, 'user'), wrap(async (req, res) => {
+  const raw = String(req.body?.dataUrl || '');
+  const m = raw.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!m) throw httpError(400, 'Geçersiz görsel formatı (PNG, JPG, WebP veya GIF olmalı).');
+  const contentType = m[1];
+  const buf = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
+  if (!buf.length || buf.length > 1500 * 1024) {
+    throw httpError(400, 'Görsel boyutu en fazla 1.5 MB olabilir.');
+  }
+  const id = crypto.randomBytes(12).toString('hex');
+  await col('tmt_site_media').insertOne({
+    _id: id,
+    contentType,
+    size: buf.length,
+    data: buf,
+    uploadedBy: String(req.user.discordId),
+    createdAt: new Date(),
+  });
+  res.json({ ok: true, id, url: `/api/medya/${id}` });
+}));
+
 apiRouter.get('/discord-gorsel', guard.limit('discord-gorsel', 200, 60 * 1000), wrap(async (req, res) => {
   const raw = str(req.query.u, 1200);
   if (!discord.isDiscordCdnUrl(raw)) return res.status(400).json({ error: 'Geçersiz görsel bağlantısı.' });

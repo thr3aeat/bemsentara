@@ -448,8 +448,40 @@
         h('div', { class: 'section-head' }, h('div', null, h('span', { class: 'eyebrow', text: 'Geliştirme' }), h('h2', { text: 'Projelerimiz' }))),
         h('div', { class: 'grid c2' }, c.projects.map(function (p) {
           var st = PROJECT_STATUS[p.status] || PROJECT_STATUS.devam;
+          var rawImgs = Array.isArray(p.images) && p.images.length ? p.images.slice() : (p.image ? [p.image] : []);
+          var imgs = rawImgs.filter(Boolean).map(resolveMediaUrl);
+          var mediaBlock = null;
+          if (imgs.length) {
+            var activeIdx = 0;
+            var mainImg = !p.video ? h('img', {
+              class: 'cover proj-main-img',
+              src: imgs[0],
+              alt: p.title || '',
+              loading: 'lazy',
+              onclick: function () { openLightbox(imgs, activeIdx); }
+            }) : null;
+            var strip = (imgs.length > 1 || p.video) ? h('div', { class: 'proj-gallery' }, imgs.map(function (src, i) {
+              var th = h('button', {
+                type: 'button',
+                class: 'proj-thumb' + (i === 0 && !p.video ? ' active' : ''),
+                'aria-label': (p.title || 'Proje') + ' görsel ' + (i + 1),
+                onclick: function () {
+                  if (mainImg) {
+                    activeIdx = i;
+                    mainImg.src = src;
+                    strip.querySelectorAll('.proj-thumb').forEach(function (el, j) { el.classList.toggle('active', j === i); });
+                  } else {
+                    openLightbox(imgs, i);
+                  }
+                }
+              }, h('img', { src: src, alt: '', loading: 'lazy' }));
+              return th;
+            })) : null;
+            mediaBlock = h('div', { class: 'proj-media' }, mainImg, strip);
+          }
           return h('article', { class: 'card project' },
-            p.video ? videoBox(p.video) : (p.image ? h('img', { class: 'cover', src: p.image, alt: '', loading: 'lazy' }) : null),
+            p.video ? videoBox(p.video) : null,
+            mediaBlock,
             h('div', { class: 'badge ' + st[1], text: st[0] }),
             h('h3', { text: p.title }),
             h('p', { class: 'muted prewrap', text: p.description }));
@@ -971,6 +1003,154 @@
     return h('div', { class: 'wrap' }, h('div', { class: 'page-head' }, h('h1', { text: 'Yönetim Paneli' }), h('p', { class: 'muted', text: 'Sitedeki her şeyi buradan düzenleyebilirsin.' })), tabBar, body);
   }
 
+    function resolveMediaUrl(u) {
+    if (!u) return '';
+    return u.indexOf('/api/medya/') === 0 ? (BASE + u) : u;
+  }
+
+  function compressImageToDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file || !/^image\//.test(file.type || '')) return reject(new Error('Lütfen bir görsel dosyası seç.'));
+      if (file.type === 'image/gif' && file.size <= 1400 * 1024) {
+        var rGif = new FileReader();
+        rGif.onload = function () { resolve(rGif.result); };
+        rGif.onerror = function () { reject(new Error('Dosya okunamadı.')); };
+        rGif.readAsDataURL(file);
+        return;
+      }
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var maxSide = 1400;
+        var w = img.naturalWidth || img.width;
+        var h2 = img.naturalHeight || img.height;
+        if (w > maxSide || h2 > maxSide) {
+          var ratio = Math.min(maxSide / w, maxSide / h2);
+          w = Math.round(w * ratio);
+          h2 = Math.round(h2 * ratio);
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h2;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h2);
+        var out = canvas.toDataURL('image/webp', 0.82);
+        if (out.indexOf('data:image/webp') !== 0) out = canvas.toDataURL('image/jpeg', 0.82);
+        if (out.length > 1800 * 1024) out = canvas.toDataURL('image/jpeg', 0.68);
+        resolve(out);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Görsel işlenemedi.')); };
+      img.src = url;
+    });
+  }
+
+  function openLightbox(urls, startIdx) {
+    if (!urls || !urls.length) return;
+    var idx = Math.max(0, Math.min(startIdx || 0, urls.length - 1));
+    var imgEl = h('img', { class: 'tmt-lb-img', src: urls[idx], alt: '' });
+    var counter = h('div', { class: 'tmt-lb-count', text: (idx + 1) + ' / ' + urls.length });
+    function setIdx(next) {
+      idx = (next + urls.length) % urls.length;
+      imgEl.src = urls[idx];
+      counter.textContent = (idx + 1) + ' / ' + urls.length;
+    }
+    function close() {
+      document.removeEventListener('keydown', onKey);
+      ov.remove();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') close();
+      else if (e.key === 'ArrowRight' && urls.length > 1) setIdx(idx + 1);
+      else if (e.key === 'ArrowLeft' && urls.length > 1) setIdx(idx - 1);
+    }
+    var ov = h('div', { class: 'tmt-lightbox', onclick: function (e) { if (e.target === ov) close(); } },
+      h('button', { type: 'button', class: 'tmt-lb-close', 'aria-label': 'Kapat', text: '×', onclick: close }),
+      urls.length > 1 ? h('button', { type: 'button', class: 'tmt-lb-nav prev', 'aria-label': 'Önceki', text: '‹', onclick: function () { setIdx(idx - 1); } }) : null,
+      imgEl,
+      urls.length > 1 ? h('button', { type: 'button', class: 'tmt-lb-nav next', 'aria-label': 'Sonraki', text: '›', onclick: function () { setIdx(idx + 1); } }) : null,
+      urls.length > 1 ? counter : null);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(ov);
+  }
+
+  function imagesField(item, key, maxCount) {
+    var limit = maxCount || 12;
+    if (!Array.isArray(item[key])) {
+      item[key] = item.image ? [item.image] : [];
+    }
+    var wrap = h('div', { class: 'img-editor' });
+    var grid = h('div', { class: 'img-grid' });
+    var linkInp = h('input', { class: 'input', maxlength: '600', placeholder: 'https://… görsel bağlantısı yapıştır' });
+    var fileInp = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, style: 'display:none' });
+    var upBtn = h('button', { type: 'button', class: 'btn sm', text: '📁 Görsel Yükle' });
+    var addLinkBtn = h('button', { type: 'button', class: 'btn sm ghost', text: '+ Link Ekle' });
+
+    function drawGrid() {
+      clear(grid);
+      item.image = item[key][0] || '';
+      if (!item[key].length) {
+        grid.appendChild(h('div', { class: 'muted small', text: 'Henüz görsel eklenmedi.' }));
+        return;
+      }
+      item[key].forEach(function (u, i) {
+        grid.appendChild(h('div', { class: 'img-tile' },
+          h('img', { src: resolveMediaUrl(u), alt: '', loading: 'lazy', onclick: function () { openLightbox(item[key].map(resolveMediaUrl), i); } }),
+          h('div', { class: 'img-tile-actions' },
+            i > 0 ? h('button', { type: 'button', class: 'btn sm ghost', text: '←', title: 'Sola taşı', onclick: function () { item[key].splice(i - 1, 0, item[key].splice(i, 1)[0]); drawGrid(); } }) : null,
+            h('button', { type: 'button', class: 'btn sm danger', text: '×', title: 'Kaldır', onclick: function () { item[key].splice(i, 1); drawGrid(); } }))));
+      });
+    }
+
+    upBtn.onclick = function () { fileInp.click(); };
+    fileInp.onchange = function () {
+      var files = Array.prototype.slice.call(fileInp.files || []);
+      fileInp.value = '';
+      if (!files.length) return;
+      var remain = limit - item[key].length;
+      if (remain <= 0) { toast('En fazla ' + limit + ' görsel ekleyebilirsin.', 'bad'); return; }
+      files = files.slice(0, remain);
+      upBtn.disabled = true;
+      upBtn.textContent = 'Yükleniyor…';
+      var seq = Promise.resolve();
+      var added = 0;
+      files.forEach(function (file) {
+        seq = seq.then(function () {
+          return compressImageToDataUrl(file).then(function (dataUrl) {
+            return api('POST', '/yonetim/medya', { dataUrl: dataUrl });
+          }).then(function (r) {
+            if (r && r.url) { item[key].push(r.url); added++; drawGrid(); }
+          }).catch(function (err) { toast(err.message || 'Görsel yüklenemedi.', 'bad'); });
+        });
+      });
+      seq.then(function () {
+        upBtn.disabled = false;
+        upBtn.textContent = '📁 Görsel Yükle';
+        if (added) toast(added + ' görsel yüklendi. Kaydetmeyi unutma.', 'ok');
+      });
+    };
+
+    function addByLink() {
+      var v = (linkInp.value || '').trim();
+      if (!v) return;
+      if (!/^https:\/\//.test(v) && v.indexOf('/public/') !== 0 && v.indexOf('/api/medya/') !== 0) {
+        toast('Geçerli bir https:// görsel bağlantısı gir.', 'bad');
+        return;
+      }
+      if (item[key].length >= limit) { toast('En fazla ' + limit + ' görsel ekleyebilirsin.', 'bad'); return; }
+      if (item[key].indexOf(v) === -1) item[key].push(v);
+      linkInp.value = '';
+      drawGrid();
+    }
+    addLinkBtn.onclick = addByLink;
+    linkInp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addByLink(); } });
+
+    drawGrid();
+    wrap.appendChild(grid);
+    wrap.appendChild(h('div', { class: 'img-controls' }, fileInp, upBtn, linkInp, addLinkBtn));
+    return wrap;
+  }
+
   // Basit liste düzenleyici: alan tanımlarıyla bir nesne dizisini düzenler
   function listEditor(title, items, fields, blank, addLabel) {
     var box = h('div');
@@ -979,6 +1159,9 @@
       items.forEach(function (item, idx) {
         var inputs = fields.map(function (f) {
           var input;
+          if (f.type === 'images') {
+            return field(f.label, imagesField(item, f.key, f.max || 12), f.hint);
+          }
           if (f.type === 'select') {
             input = h('select', { class: 'input' }, f.options.map(function (o) { return h('option', { value: o[0], text: o[1], selected: item[f.key] === o[0] }); }));
           } else if (f.type === 'textarea') {
@@ -997,7 +1180,7 @@
               h('button', { class: 'btn sm danger', type: 'button', text: 'Kaldır', onclick: function () { items.splice(idx, 1); draw(); } }))),
           fields.length > 2 ? h('div', null, inputs) : h('div', { class: 'two' }, inputs)));
       });
-      box.appendChild(h('button', { class: 'btn sm', type: 'button', text: '+ ' + addLabel, onclick: function () { items.push(Object.assign({}, blank)); draw(); } }));
+      box.appendChild(h('button', { class: 'btn sm', type: 'button', text: '+ ' + addLabel, onclick: function () { items.push(JSON.parse(JSON.stringify(blank))); draw(); } }));
     }
     draw();
     return h('div', { class: 'card pad-lg section-gap' }, h('h3', { text: title }), box);
@@ -1058,9 +1241,9 @@
         { key: 'title', label: 'Proje adı', max: 100 },
         { key: 'status', label: 'Durum', type: 'select', options: Object.keys(PROJECT_STATUS).map(function (k) { return [k, PROJECT_STATUS[k][0]]; }) },
         { key: 'video', label: 'YouTube videosu (isteğe bağlı)', max: 600 },
-        { key: 'image', label: 'Görsel (video yoksa)', max: 600 },
+        { key: 'images', label: 'Proje Görselleri (en fazla 12)', type: 'images', max: 12, hint: 'Cihazından birden fazla görsel yükleyebilir veya https:// bağlantısı ekleyebilirsin.' },
         { key: 'description', label: 'Açıklama', type: 'textarea', max: 4000 },
-      ], { title: '', status: 'devam', video: '', image: '', description: '' }, 'Proje ekle'),
+      ], { title: '', status: 'devam', video: '', image: '', images: [], description: '' }, 'Proje ekle'),
       listEditor('Videolar', c.videos, [{ key: 'title', label: 'Başlık', max: 120 }, { key: 'url', label: 'YouTube bağlantısı', max: 600 }], { title: '', url: '' }, 'Video ekle'),
       listEditor('Wiki Kategorileri', cats.list, [{ key: 'name', label: 'Kategori adı', max: 40 }], { name: '' }, 'Kategori ekle'),
       h('div', { class: 'card pad-lg section-gap' }, h('h3', { text: 'Diğer' }),
