@@ -524,21 +524,18 @@ async function handleRobloxInteractions(interaction) {
             const newRole = await noblox.setRank({ group: parseInt(groupId), target: userId, rank: newRankId });
 
             try {
-              const logEmbed = new EmbedBuilder()
-                .setTitle("🪖 Roblox Rütbe Değişikliği")
-                .setColor(0x2ECC71)
-                .addFields(
-                  { name: "👤 İsteği Yapan", value: `${interaction.user.toString()}\n\`${interaction.user.tag}\``, inline: true },
-                  { name: "🆔 İsteği Yapan ID", value: `\`${interaction.user.id}\``, inline: true },
-                  { name: "✅ Onaylayan", value: approverUser ? `${approverUser.toString()}\n\`${approverUser.tag}\`` : 'Otomatik Onay', inline: true },
-                  { name: "🏢 Grup", value: `**${groupName}**\nID: \`${groupId}\``, inline: true },
-                  { name: "👤 Hedef Kullanıcı", value: `**${username}**\nID: \`${userId}\``, inline: true },
-                  { name: "⏪ Eski Rütbe", value: `**${oldRoleName}**`, inline: true },
-                  { name: "🆕 Yeni Rütbe", value: `**${newRole.name}**\nRank ID: \`${newRankId}\``, inline: true }
-                )
-                .setThumbnail(`https://www.roblox.com/headshot-thumbnail/image?userId=${userId}&width=150&height=150&format=png`)
-                .setTimestamp()
-                .setFooter({ text: "Roblox Grup Yönetim Sistemi", iconURL: interaction.client.user.displayAvatarURL() });
+              const logEmbed = require("../services/robloxApprovalUI").card({
+                tone: "green",
+                title: "Rütbe değişti",
+                subtitle: `**${username}** · ${oldRoleName} → **${newRole.name}**`,
+                rows: [
+                  ["Grup", groupName],
+                  ["Kişi", `${username} · \`${userId}\``],
+                  ["Yeni rank", `\`${newRankId}\``],
+                  ["İsteyen", interaction.user.toString()],
+                  ["Onaylayan", approverUser ? approverUser.toString() : "Otomatik"],
+                ],
+              }).setThumbnail(`https://www.roblox.com/headshot-thumbnail/image?userId=${userId}&width=150&height=150&format=png`);
 
               await sendRobloxLog(interaction, logEmbed);
             } catch (logErr) {
@@ -837,20 +834,17 @@ async function handleRobloxInteractions(interaction) {
             await noblox.handleJoinRequest(parseInt(groupId), userId, isAccept);
 
             try {
-              const logEmbed = new EmbedBuilder()
-                .setTitle(isAccept ? "✅ Manuel Katılım İsteği Onaylandı" : "❌ Manuel Katılım İsteği Reddedildi")
-                .setColor(isAccept ? 0x2ECC71 : 0xE74C3C)
-                .addFields(
-                  { name: "👤 İsteği Yapan", value: `${interaction.user.toString()}\n\`${interaction.user.tag}\``, inline: true },
-                  { name: "🆔 İsteği Yapan ID", value: `\`${interaction.user.id}\``, inline: true },
-                  { name: "✅ Onaylayan", value: approverUser ? `${approverUser.toString()}\n\`${approverUser.tag}\`` : 'Otomatik Onay', inline: true },
-                  { name: "🏢 Grup", value: `**${manualGroupName}**\nID: \`${groupId}\``, inline: true },
-                  { name: "👤 Hedef Roblox Kullanıcısı", value: `**${username}**\nID: \`${userId}\``, inline: true },
-                  { name: "📋 İşlem", value: isAccept ? "Gruba Katılım Onaylandı" : "Gruba Katılım Reddedildi", inline: true }
-                )
-                .setThumbnail(`https://www.roblox.com/headshot-thumbnail/image?userId=${userId}&width=150&height=150&format=png`)
-                .setTimestamp()
-                .setFooter({ text: "Roblox Grup Yönetim Sistemi", iconURL: interaction.client.user.displayAvatarURL() });
+              const logEmbed = require("../services/robloxApprovalUI").card({
+                tone: isAccept ? "green" : "red",
+                title: isAccept ? "Katılım kabul edildi" : "Katılım reddedildi",
+                subtitle: `**${username}** · ${manualGroupName}`,
+                rows: [
+                  ["Grup", manualGroupName],
+                  ["Kişi", `${username} · \`${userId}\``],
+                  ["İsteyen", interaction.user.toString()],
+                  ["Onaylayan", approverUser ? approverUser.toString() : "Otomatik"],
+                ],
+              }).setThumbnail(`https://www.roblox.com/headshot-thumbnail/image?userId=${userId}&width=150&height=150&format=png`);
 
               await sendRobloxLog(interaction, logEmbed);
             } catch (logErr) {

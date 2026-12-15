@@ -1,8 +1,33 @@
 'use strict';
 
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits } = require('discord.js');
+const { PermissionFlagsBits } = require('discord.js');
 const { appMeta, saveStoreNow } = require('../../models/Store');
 const config = require('../../config');
+const ui = require('./robloxApprovalUI');
+const aiReview = require('./robloxAIReviewService');
+const affiliation = require('./robloxAffiliationService');
+
+const AFFILIATION_TIMEOUT_MS = 6000;
+
+function withTimeout(promise, ms) {
+  let h;
+  return Promise.race([
+    promise,
+    new Promise((resolve) => { h = setTimeout(() => resolve(null), ms); }),
+  ]).finally(() => clearTimeout(h));
+}
+
+/** Hedefin (Roblox) ve isteyen yetkilinin (Bloxlink/RoWifi) grup bağlantılarını getirir. Hata olursa null. */
+async function lookupAffiliations(targetUser, requesterId) {
+  const targetId = aiReview.extractTargetId(targetUser);
+  const [target, operator] = await Promise.all([
+    targetId ? withTimeout(affiliation.getGroupAffiliations(targetId).catch(() => null), AFFILIATION_TIMEOUT_MS) : null,
+    requesterId
+      ? withTimeout(affiliation.checkDiscordUser(requesterId, config.TMT_GUILD_ID).catch(() => null), AFFILIATION_TIMEOUT_MS)
+      : null,
+  ]);
+  return { target, operator: operator && operator.linked && operator.tmt ? operator : null };
+}
 
 // ── Onaylayıcı Üst Yetkililer (DM istekleri ikisine birden gider) ────────────
 const APPROVER_USER_IDS = ['1031620522406072350', '1488566917387129045'];
@@ -18,7 +43,7 @@ const TRUST_META_KEY = 'robloxTrustedOperators_v1';
 const TRUST_MANUAL_THRESHOLD = 8;      // 8+ manuel onay -> otomatik Güvenilir Kişi
 const TRUST_AUTOACCEPT_THRESHOLD = 5;  // 1 saat onay modunda 5+ sorunsuz işlem -> otomatik Güvenilir Kişi
 
-// Abuse tespit pencereleri (güvenilir kişi / 1 saat modunda anında yetki alma)
+// Abuse tespit pencereleri (güvenilir kişi / 1 saat modu / EkoAI onayı)
 const ABUSE_BURST_WINDOW_MS = 2 * 60 * 1000;   // 2 dk içinde >= 6 işlem
 const ABUSE_BURST_LIMIT = 6;
 const ABUSE_SUSTAIN_WINDOW_MS = 10 * 60 * 1000; // 10 dk içinde >= 12 işlem
@@ -56,6 +81,7 @@ function getOperatorProfile(userId) {
       revokedAt: null,
       revokedReason: null,
       recentActions: [],
+      history: [],
     };
   }
   return { doc, profile: ops[uid] };
@@ -67,6 +93,18 @@ function saveTrustDoc(doc) {
     if (typeof saveStoreNow === 'function') saveStoreNow();
   } catch (err) {
     console.warn('[robloxApprovalGateway] Trust store kayıt hatası:', err.message);
+  }
+}
+
+/** Yetkilinin işlem geçmişine kayıt düşer (EkoAI değerlendirmesi bu geçmişi kullanır). */
+function recordHistory(requesterId, req, outcome) {
+  if (!requesterId || isApprover(requesterId)) return;
+  try {
+    const { doc, profile } = getOperatorProfile(requesterId);
+    aiReview.appendHistory(profile, { action: req.action, targetUser: req.targetUser, outcome });
+    saveTrustDoc(doc);
+  } catch (err) {
+    console.warn('[robloxApprovalGateway] Geçmiş kaydı hatası:', err.message);
   }
 }
 
@@ -103,6 +141,21 @@ function getAutoMode() {
 }
 
 // ── Log & Üst Yetkili Bildirim Yardımcıları ──────────────────────────────────
+async function getLogChannel(client) {
+  try {
+    const guild = client.guilds.cache.get(config.TMT_GUILD_ID) || await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
+    const logCh = guild && (guild.channels.cache.get(config.TMT_ROBLOX_RANK_LOG_CHANNEL_ID) || await guild.channels.fetch(config.TMT_ROBLOX_RANK_LOG_CHANNEL_ID).catch(() => null));
+    return logCh && logCh.isTextBased() ? logCh : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function sendToLogChannel(client, embed) {
+  const logCh = await getLogChannel(client);
+  if (logCh) await logCh.send({ embeds: [embed] }).catch(() => {});
+}
+
 async function sendAlertToApproversAndLog(client, embed, components = []) {
   for (const uid of APPROVER_USER_IDS) {
     try {
@@ -110,20 +163,11 @@ async function sendAlertToApproversAndLog(client, embed, components = []) {
       if (u) await u.send({ embeds: [embed], components }).catch(() => {});
     } catch (_) {}
   }
-  try {
-    const guild = client.guilds.cache.get(config.TMT_GUILD_ID) || await client.guilds.fetch(config.TMT_GUILD_ID).catch(() => null);
-    const logCh = guild && (guild.channels.cache.get(config.TMT_ROBLOX_RANK_LOG_CHANNEL_ID) || await guild.channels.fetch(config.TMT_ROBLOX_RANK_LOG_CHANNEL_ID).catch(() => null));
-    if (logCh && logCh.isTextBased()) {
-      await logCh.send({ embeds: [embed] }).catch(() => {});
-    }
-  } catch (_) {}
+  await sendToLogChannel(client, embed);
 }
 
 // ── Abuse Tespiti & Direkt Yetki Alma ────────────────────────────────────────
-function isDestructiveAction(action, reason) {
-  const s = `${action || ''} ${reason || ''}`.toLocaleLowerCase('tr-TR');
-  return /red|exile|kick|atıl|tenzil|düşür|toplu red|deny/i.test(s);
-}
+const isDestructiveAction = aiReview.isDestructiveAction;
 
 function isHighRankAction(action, reason) {
   const s = `${action || ''} ${reason || ''}`;
@@ -139,6 +183,7 @@ async function revokeAbuserAuthority(client, userId, abuseReason, action, target
   profile.revokedForAbuse = true;
   profile.revokedAt = new Date().toISOString();
   profile.revokedReason = abuseReason;
+  aiReview.appendHistory(profile, { action, targetUser, outcome: 'blocked' });
   saveTrustDoc(doc);
 
   // Eğer 1 saat otomatik kabul modu açıksa hemen kapat
@@ -181,32 +226,21 @@ async function revokeAbuserAuthority(client, userId, abuseReason, action, target
     console.error('[robloxApprovalGateway] Abuse yetki alma hatası:', err.message);
   }
 
-  const alertEmbed = new EmbedBuilder()
-    .setColor(0xe74c3c)
-    .setTitle('🚨 ROBLOX GRUP YÖNETİMİ ABUSE ALGILANDI — YETKİ DİREKT ALINDI')
-    .setDescription(
-      `<@${uid}> (\`${uid}\`) kullanıcısında **abuse (kötüye kullanım)** tespit edildi!\n` +
-      `• **Güvenilir Kişi** statüsü ve Roblox yönetim erişimi **anında iptal edildi**.\n` +
-      `• İşlem engellendi ve 1 saatlik otomatik kabul modu kapatıldı.`
-    )
-    .addFields(
-      { name: '⚠️ Tespit Sebebi', value: abuseReason, inline: false },
-      { name: '🔧 Engellenen Son İşlem', value: `${action || '—'}\nHedef: ${targetUser || '—'}`, inline: false },
-      {
-        name: '🛡️ Alınan Sunucu Rolleri',
-        value: strippedRoleNames.length ? strippedRoleNames.map((n) => `\`${n}\``).join(', ').slice(0, 1000) : 'Alınabilecek yetkili rol bulunamadı (veya bot rolünün üstünde)',
-        inline: false,
-      }
-    )
-    .setFooter({ text: 'TMT Anti-Abuse & Güvenilir Kişi Koruma Sistemi' })
-    .setTimestamp();
+  const alertEmbed = ui.card({
+    tone: 'red',
+    title: 'Kötüye kullanım algılandı',
+    subtitle:
+      `<@${uid}> için grup yönetimi yetkisi kaldırıldı ve işlem durduruldu.` +
+      `\nAçıksa 1 saatlik otomatik onay da kapatıldı.`,
+    rows: [
+      ['Sebep', abuseReason, true],
+      ['Durdurulan işlem', action],
+      ['Kişi', targetUser],
+      ['Alınan roller', strippedRoleNames.length ? strippedRoleNames.map((n) => `\`${n}\``).join(', ') : 'Alınacak rol bulunamadı', true],
+    ],
+  });
 
-  const restoreRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`rbx_appr_trustrestore_${uid}`)
-      .setLabel('🔓 Engeli Kaldır (Güveni Sıfırla)')
-      .setStyle(ButtonStyle.Secondary)
-  );
+  const restoreRow = ui.singleButtonRow(`rbx_appr_trustrestore_${uid}`, 'Engeli kaldır');
 
   await sendAlertToApproversAndLog(client, alertEmbed, [restoreRow]);
   console.warn(`🚨 [robloxApprovalGateway] ABUSE engellendi & yetki alındı: ${uid} — ${abuseReason}`);
@@ -219,7 +253,7 @@ async function checkAndRecordOperatorAction(client, userId, action, targetUser, 
   if (profile.revokedForAbuse) {
     return {
       allowed: false,
-      message: `🚫 **Erişim Engellendi (Anti-Abuse):** Önceki şüpheli/abuse işlemleriniz nedeniyle Roblox grup yönetimi yetkiniz iptal edilmiştir. Yalnızca üst yönetim (<@${APPROVER_USER_IDS[0]}> / <@${APPROVER_USER_IDS[1]}>) engeli kaldırabilir.`,
+      message: `Grup yönetimi yetkin kötüye kullanım koruması nedeniyle kapalı. Yalnızca üst yönetim (<@${APPROVER_USER_IDS[0]}>, <@${APPROVER_USER_IDS[1]}>) açabilir.`,
     };
   }
 
@@ -237,27 +271,30 @@ async function checkAndRecordOperatorAction(client, userId, action, targetUser, 
   profile.recentActions = recent.slice(-30);
   saveTrustDoc(doc);
 
-  const burstCount = recent.filter((a) => now - a.at <= ABUSE_BURST_WINDOW_MS).length;
-  const sustainCount = recent.length;
+  // Toplu doğrulama / transfer (gruba kabul, normal rütbe verme) seri yapılabilir; kötüye kullanım sayılmaz.
+  // Hız sınırları yalnızca hassas işlemlere (red/atma/tenzil, üst rütbe) uygulanır.
+  const sensitive = recent.filter((a) => a.destructive || a.highRank);
+  const burstCount = sensitive.filter((a) => now - a.at <= ABUSE_BURST_WINDOW_MS).length;
+  const sustainCount = sensitive.length;
   const destructiveCount = recent.filter((a) => a.destructive && now - a.at <= ABUSE_DESTRUCTIVE_WINDOW_MS).length;
   const highRankCount = recent.filter((a) => a.highRank && now - a.at <= ABUSE_HIGHRANK_WINDOW_MS).length;
 
   let abuseReason = null;
   if (burstCount >= ABUSE_BURST_LIMIT) {
-    abuseReason = `2 dakika içinde ${burstCount} hızlı Roblox grup işlemi (seri spam/abuse)`;
+    abuseReason = `2 dakikada ${burstCount} hassas grup işlemi (seri işlem)`;
   } else if (sustainCount >= ABUSE_SUSTAIN_LIMIT) {
-    abuseReason = `10 dakika içinde ${sustainCount} aşırı Roblox grup işlemi`;
+    abuseReason = `10 dakikada ${sustainCount} hassas grup işlemi`;
   } else if (destructiveCount >= ABUSE_DESTRUCTIVE_LIMIT) {
-    abuseReason = `5 dakika içinde ${destructiveCount} toplu red/atma/tenzil işlemi`;
+    abuseReason = `5 dakikada ${destructiveCount} red/atma/tenzil işlemi`;
   } else if (highRankCount >= ABUSE_HIGHRANK_LIMIT) {
-    abuseReason = `5 dakika içinde ${highRankCount} üst düzey rütbe (Rank >= 80) müdahalesi`;
+    abuseReason = `5 dakikada ${highRankCount} üst rütbe (Rank ≥ 80) işlemi`;
   }
 
   if (abuseReason) {
     await revokeAbuserAuthority(client, userId, abuseReason, action, targetUser);
     return {
       allowed: false,
-      message: `🚨 **ABUSE ALGILANDI — İŞLEM ENGELLENDİ!**\nSebep: \`${abuseReason}\`\nYetkileriniz ve güvenilir kişi statünüz otomatik olarak alındı, üst yönetime bildirildi.`,
+      message: `İşlem durduruldu: ${abuseReason}.\nYetkin kaldırıldı ve üst yönetime bildirildi.`,
     };
   }
 
@@ -282,73 +319,27 @@ async function recordApprovedAndCheckTrust(client, requesterId, { viaAutoAccept 
     } else if (profile.autoAcceptCount >= TRUST_AUTOACCEPT_THRESHOLD) {
       profile.trusted = true;
       profile.trustedSince = new Date().toISOString();
-      profile.trustedReason = `1 saat onay modunda ${profile.autoAcceptCount} sorunsuz işlem`;
+      profile.trustedReason = `1 saatlik onay modunda ${profile.autoAcceptCount} sorunsuz işlem`;
       promoted = true;
     }
   }
   saveTrustDoc(doc);
 
   if (promoted) {
-    const embed = new EmbedBuilder()
-      .setColor(0x2ecc71)
-      .setTitle('🛡️ YENİ GÜVENİLİR KİŞİ OTOMATİK TANIMLANDI')
-      .setDescription(
-        `<@${requesterId}> (\`${requesterId}\`) çok sayıda onaylı işlem yaptığı için **Güvenilir Kişi** olarak algılandı.\n\n` +
-        `• Bundan sonra normal işlemleri onay beklemeden çalışır.\n` +
-        `• **Anti-Abuse koruması 7/24 aktiftir:** Şüpheli/seri işlem algılanırsa yetkisi anında alınır.`
-      )
-      .addFields(
-        { name: '📊 Sebep', value: profile.trustedReason, inline: true },
-        { name: '✅ Toplam Onay', value: `\`${profile.approvalsCount}\``, inline: true }
-      )
-      .setFooter({ text: 'TMT Güvenilir Kişi & Anti-Abuse Sistemi' })
-      .setTimestamp();
-
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`rbx_appr_trustrevoke_${requesterId}`)
-        .setLabel('🚫 Güvenilir Statüsünü Kaldır')
-        .setStyle(ButtonStyle.Danger)
-    );
+    const embed = ui.card({
+      tone: 'green',
+      title: 'Yeni güvenilir yetkili',
+      subtitle:
+        `<@${requesterId}> artık güvenilir. Normal işlemleri onay beklemeden uygulanacak.` +
+        `\nKötüye kullanım koruması açık kalır.`,
+      rows: [
+        ['Sebep', profile.trustedReason],
+        ['Toplam onay', `${profile.approvalsCount}`],
+      ],
+    });
+    const row = ui.singleButtonRow(`rbx_appr_trustrevoke_${requesterId}`, 'Güvenilirliği kaldır', ui.ButtonStyle.Danger);
     await sendAlertToApproversAndLog(client, embed, [row]);
   }
-}
-
-// ── 4 Butonlu Row Builder ────────────────────────────────────────────────────
-function buildApprovalRow(reqId) {
-  const row1 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`rbx_appr_accept_${reqId}`)
-      .setLabel('✅ Kabul Et')
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId(`rbx_appr_reject_${reqId}`)
-      .setLabel('❌ Reddet')
-      .setStyle(ButtonStyle.Danger)
-  );
-  const row2 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`rbx_appr_autoaccept_${reqId}`)
-      .setLabel('🟢 1 Saat Boyunca Kabul Et')
-      .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId(`rbx_appr_autoreject_${reqId}`)
-      .setLabel('🔴 1 Saat Boyunca Reddet')
-      .setStyle(ButtonStyle.Secondary)
-  );
-  return [row1, row2];
-}
-
-function buildDisabledRow(reqId) {
-  const row1 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`rbx_appr_accept_${reqId}`).setLabel('✅ Kabul Et').setStyle(ButtonStyle.Success).setDisabled(true),
-    new ButtonBuilder().setCustomId(`rbx_appr_reject_${reqId}`).setLabel('❌ Reddet').setStyle(ButtonStyle.Danger).setDisabled(true)
-  );
-  const row2 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`rbx_appr_autoaccept_${reqId}`).setLabel('🟢 1 Saat Boyunca Kabul Et').setStyle(ButtonStyle.Primary).setDisabled(true),
-    new ButtonBuilder().setCustomId(`rbx_appr_autoreject_${reqId}`).setLabel('🔴 1 Saat Boyunca Reddet').setStyle(ButtonStyle.Secondary).setDisabled(true)
-  );
-  return [row1, row2];
 }
 
 // ── Ortak: Tüm onaylayıcılara giden DM mesajlarını senkronize güncelle ───────
@@ -379,8 +370,29 @@ async function runCallback(req, approverUser) {
   }
 }
 
+// ── Ortak kart satırları ─────────────────────────────────────────────────────
+function requestRows(req, extra = []) {
+  const rows = [
+    ['İşlem', req.action, true],
+    ['Kişi', req.targetUser],
+    ['İsteyen', req.requesterId ? `<@${req.requesterId}>` : 'Sistem'],
+  ];
+  if (req.reason) rows.push(['Sebep', req.reason, true]);
+  if (req.affiliation?.target) rows.push(['Kişinin grupları', affiliation.describe(req.affiliation.target), true]);
+  if (req.affiliation?.operator) rows.push(['İsteyenin grupları', affiliation.describe(req.affiliation.operator), true]);
+  if (req.aiReview) {
+    rows.push(['EkoAI', ui.aiReviewText(req.aiReview), true]);
+    rows.push(['Geçmiş', aiReview.describeContext(req.aiReview.context).join(' · '), true]);
+  }
+  return rows.concat(extra);
+}
+
+function resultCard(req, { tone, title, subtitle, extra = [] }) {
+  return ui.card({ tone, title, subtitle, rows: requestRows(req, extra), reqId: req.reqId });
+}
+
 /**
- * Roblox Cookie İşlem Onay İsteği Gönder (Approval Gateway + Güvenilir Kişi + Anti-Abuse)
+ * Roblox Cookie İşlem Onay İsteği Gönder (Approval Gateway + EkoAI + Güvenilir Kişi + Anti-Abuse)
  */
 async function requestRobloxCookieApproval(client, { action, targetUser, reason, executeCallback, requesterId }) {
   const reqId = Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
@@ -393,10 +405,11 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
     createdAt: Date.now(),
     expiresAt,
     sentMessages: [],
-    timeoutHandle: null
+    timeoutHandle: null,
+    aiReview: null,
   };
 
-  // ── 1) Onaylayıcıların (1031620522406072350 & 1488566917387129045) kendi işlemleri direkt çalışır
+  // ── 1) Onaylayıcıların kendi işlemleri direkt çalışır
   if (requesterId && isApprover(requesterId)) {
     const approverUser = await client.users.fetch(requesterId).catch(() => null);
     const { success, errMsg } = await runCallback(reqObj, approverUser);
@@ -404,9 +417,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
       success,
       pending: false,
       reqId,
-      message: success
-        ? `✅ **İşlem Uygulandı** (Üst Yetkili Doğrudan Onay)`
-        : `⚠️ **Roblox API hatası:** \`${errMsg}\``
+      message: success ? 'Uygulandı.' : `Roblox hatası: \`${errMsg}\``,
     };
   }
 
@@ -418,7 +429,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
         success: false,
         pending: false,
         reqId,
-        message: `🚫 **Erişim Engellendi (Anti-Abuse):** Önceki abuse tespitinden dolayı Roblox grup yönetimi yetkiniz iptal edilmiştir.`
+        message: 'Grup yönetimi yetkin kötüye kullanım koruması nedeniyle kapalı.',
       };
     }
 
@@ -429,13 +440,12 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
         return { success: false, pending: false, reqId, message: check.message };
       }
       const { success, errMsg } = await runCallback(reqObj, null);
+      if (success) recordHistory(requesterId, reqObj, 'trusted');
       return {
         success,
         pending: false,
         reqId,
-        message: success
-          ? `✅ **İşlem Uygulandı** (🛡️ Güvenilir Kişi — Anti-Abuse koruması aktif)`
-          : `⚠️ **Güvenilir Kişi işlemi sırasında Roblox API hatası:** \`${errMsg}\``
+        message: success ? 'Uygulandı · Güvenilir yetkili' : `Roblox hatası: \`${errMsg}\``,
       };
     }
   }
@@ -455,27 +465,70 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
       }
       const { success, errMsg } = await runCallback(reqObj, null);
       if (success && requesterId) {
+        recordHistory(requesterId, reqObj, 'auto_accepted');
         await recordApprovedAndCheckTrust(client, requesterId, { viaAutoAccept: true });
       }
       return {
         success,
         pending: false,
         reqId,
-        message: success
-          ? `✅ **İşlem Otomatik Kabul Edildi** (1 saat boyunca kabul modu aktif)\n\nRoblox API işlemi uygulandı.`
-          : `⚠️ **Otomatik kabul edildi ancak Roblox API hatası:** \`${errMsg}\``
+        message: success ? 'Uygulandı · 1 saatlik otomatik onay açık' : `Roblox hatası: \`${errMsg}\``,
       };
-    } else {
+    }
+    if (requesterId) recordHistory(requesterId, reqObj, 'auto_rejected');
+    return {
+      success: false,
+      pending: false,
+      reqId,
+      message: 'Reddedildi · 1 saatlik otomatik red açık',
+    };
+  }
+
+  // ── 5) EkoAI Değerlendirmesi ──────────────────────────────────────────────
+  if (requesterId) {
+    try {
+      const { profile } = getOperatorProfile(requesterId);
+      reqObj.affiliation = await lookupAffiliations(targetUser, requesterId);
+      reqObj.aiReview = await aiReview.reviewOperatorAction(profile, {
+        action,
+        targetUser,
+        reason,
+        targetGroups: affiliation.summarizeForAI(reqObj.affiliation.target),
+        operatorGroups: affiliation.summarizeForAI(reqObj.affiliation.operator),
+      });
+      console.log(`[robloxApprovalGateway] EkoAI #${reqId}: ${reqObj.aiReview.decision} (${reqObj.aiReview.source}, risk ${reqObj.aiReview.risk})`);
+    } catch (err) {
+      console.warn('[robloxApprovalGateway] EkoAI değerlendirme hatası:', err.message);
+      reqObj.aiReview = null;
+    }
+
+    if (reqObj.aiReview?.decision === 'approve') {
+      const check = await checkAndRecordOperatorAction(client, requesterId, action, targetUser, reason);
+      if (!check.allowed) {
+        return { success: false, pending: false, reqId, message: check.message };
+      }
+      const { success, errMsg } = await runCallback(reqObj, null);
+      if (success) {
+        recordHistory(requesterId, reqObj, 'ai_approved');
+        // EkoAI onayları güvenilirlik sayacına eklenmez; güvenilirliği yalnızca insan onayları kazandırır.
+        await sendToLogChannel(client, resultCard(reqObj, {
+          tone: 'purple',
+          title: 'EkoAI onayladı',
+          subtitle: 'Geçmişi temiz olduğu için üst yetkili onayı beklenmeden uygulandı.',
+        }));
+      }
       return {
-        success: false,
+        success,
         pending: false,
         reqId,
-        message: `❌ **İşlem Otomatik Reddedildi** (1 saat boyunca reddet modu aktif)`
+        message: success
+          ? `Uygulandı · EkoAI onayı${reqObj.aiReview.summary ? `\n${reqObj.aiReview.summary}` : ''}`
+          : `Roblox hatası: \`${errMsg}\``,
       };
     }
   }
 
-  // ── 5) Normal Akış: İKİ ÜST YETKİLİYE BİRDEN DM Gönder ────────────────────
+  // ── 6) Normal Akış: İKİ ÜST YETKİLİYE BİRDEN DM Gönder ────────────────────
   pendingRequests.set(reqId, reqObj);
 
   const timeoutHandle = setTimeout(async () => {
@@ -483,50 +536,28 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
     if (!req || req.status !== 'pending') return;
     req.status = 'expired';
     pendingRequests.delete(reqId);
+    recordHistory(req.requesterId, req, 'expired');
 
-    const expiredEmbed = new EmbedBuilder()
-      .setColor(0x95a5a6)
-      .setTitle(`⏰ ONAY SÜRESİ DOLDU — İPTAL EDİLDİ (#${reqId})`)
-      .setDescription('Bu Roblox Cookie işlemi için **1 saatlik onay süresi** doldu.\nİstek otomatik olarak iptal edildi.')
-      .addFields(
-        { name: '🔧 Yapılan Eylem', value: `${req.action}`, inline: false },
-        { name: '👤 Hedef Kullanıcı', value: `${req.targetUser}`, inline: false },
-        { name: '📋 Sebep', value: `${req.reason || 'Belirtilmedi'}`, inline: false }
-      )
-      .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-      .setTimestamp();
-
-    await editAllApproverMsgs(client, req, expiredEmbed, buildDisabledRow(req.reqId));
+    const expiredEmbed = resultCard(req, {
+      tone: 'gray',
+      title: 'Süresi doldu',
+      subtitle: '1 saat içinde yanıt verilmediği için istek iptal edildi.',
+    });
+    await editAllApproverMsgs(client, req, expiredEmbed, ui.approvalRows(req.reqId, true));
   }, REQUEST_TIMEOUT_MS);
 
   reqObj.timeoutHandle = timeoutHandle;
 
   try {
-    const opInfo = requesterId ? getOperatorProfile(requesterId).profile : null;
-    const embed = new EmbedBuilder()
-      .setColor(0xf39c12)
-      .setTitle(`🔐 ROBLOX GRUP İŞLEMİ ONAY İSTEĞİ (#${reqId})`)
-      .setDescription(
-        'Aşağıda detayları belirtilen Roblox grup işlemi için **onayınız gerekmektedir**.\n\n' +
-        `⏰ **Onay süresi:** <t:${Math.floor(expiresAt / 1000)}:R> dolacak (1 saat)`
-      )
-      .addFields(
-        { name: '🔧 Yapılan Eylem', value: `${action}`, inline: false },
-        { name: '👤 Hedef Kullanıcı', value: `${targetUser}`, inline: false },
-        { name: '📋 Sebep', value: `${reason || 'Belirtilmedi'}`, inline: false },
-        { name: '🆔 İstek ID', value: `\`${reqId}\``, inline: true },
-        {
-          name: '👤 İsteği Yapan',
-          value: requesterId
-            ? `<@${requesterId}> (Onay: \`${opInfo?.approvalsCount || 0}/${TRUST_MANUAL_THRESHOLD}\`)`
-            : 'Sistem',
-          inline: true
-        }
-      )
-      .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-      .setTimestamp();
+    const embed = ui.card({
+      tone: 'blue',
+      title: 'Onay gerekiyor',
+      subtitle: `Bir grup işlemi onayını bekliyor. İstek ${ui.relTime(expiresAt)} sona erer.`,
+      rows: requestRows(reqObj),
+      reqId,
+    });
 
-    const rows = buildApprovalRow(reqId);
+    const rows = ui.approvalRows(reqId);
     for (const approverId of APPROVER_USER_IDS) {
       const approver = await client.users.fetch(approverId).catch(() => null);
       if (!approver) continue;
@@ -542,25 +573,21 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
     if (reqObj.sentMessages.length === 0) {
       clearTimeout(timeoutHandle);
       pendingRequests.delete(reqId);
-      return { success: false, pending: false, reqId, message: '❌ Onaylayıcı kullanıcılara DM gönderilemedi.' };
+      return { success: false, pending: false, reqId, message: 'Onaylayıcılara mesaj gönderilemedi.' };
     }
 
-    const approverMentions = APPROVER_USER_IDS.map((id) => `<@${id}>`).join(' veya ');
+    const aiLine = reqObj.aiReview?.summary ? `\nEkoAI: ${reqObj.aiReview.summary}` : '';
     return {
       success: true,
       pending: true,
       reqId,
-      message:
-        `🔒 **İşlem Onaya Gönderildi**\n\n` +
-        `Roblox grup işlemi güvenlik onayına gönderildi.\n` +
-        `📨 ${approverMentions} onayı bekleniyor.\n` +
-        `⏰ **Son onay:** <t:${Math.floor(expiresAt / 1000)}:R>`
+      message: `Onaya gönderildi · Son yanıt ${ui.relTime(expiresAt)}${aiLine}`,
     };
   } catch (err) {
     clearTimeout(timeoutHandle);
     pendingRequests.delete(reqId);
     console.error('[robloxApprovalGateway] Error sending approval request:', err.message);
-    return { success: false, pending: false, message: `❌ Onay isteği gönderilemedi: \`${err.message}\`` };
+    return { success: false, pending: false, message: `Onay isteği gönderilemedi: \`${err.message}\`` };
   }
 }
 
@@ -582,7 +609,7 @@ async function handleApprovalButton(interaction) {
 
   if (!isApprover(user.id)) {
     return interaction.reply({
-      content: '❌ Bu Roblox grup işlemini sadece yetkili üst yöneticiler onaylayabilir!',
+      content: 'Bu işlemi yalnızca üst yönetim onaylayabilir.',
       ephemeral: true
     });
   }
@@ -595,7 +622,7 @@ async function handleApprovalButton(interaction) {
     profile.trustedReason = null;
     saveTrustDoc(doc);
     await interaction.update({
-      content: `🚫 <@${targetUid}> kullanıcısının **Güvenilir Kişi** statüsü <@${user.id}> tarafından kaldırıldı.`,
+      embeds: [ui.card({ tone: 'gray', title: 'Güvenilirlik kaldırıldı', subtitle: `<@${targetUid}> artık işlemleri için onay bekleyecek.`, rows: [['Kaldıran', `<@${user.id}>`]] })],
       components: []
     }).catch(() => {});
     return true;
@@ -611,13 +638,15 @@ async function handleApprovalButton(interaction) {
     profile.recentActions = [];
     saveTrustDoc(doc);
     await interaction.update({
-      content: `🔓 <@${targetUid}> kullanıcısının abuse engeli <@${user.id}> tarafından kaldırıldı (normal onay akışından devam eder).`,
+      embeds: [ui.card({ tone: 'gray', title: 'Engel kaldırıldı', subtitle: `<@${targetUid}> normal onay akışıyla devam edecek.`, rows: [['Kaldıran', `<@${user.id}>`]] })],
       components: []
     }).catch(() => {});
     return true;
   }
 
   const reqId = customId.split('_').slice(3).join('_');
+  const now = () => Date.now();
+  const expiryText = () => ui.relTime(now() + REQUEST_TIMEOUT_MS);
 
   // ── OTOMATIK KABUL (1 Saat Boyunca) ─────────────────────────────────────
   if (customId.startsWith('rbx_appr_autoaccept_')) {
@@ -629,51 +658,37 @@ async function handleApprovalButton(interaction) {
       reqObj.status = 'approved';
       pendingRequests.delete(reqId);
 
-      const processingEmbed = new EmbedBuilder()
-        .setColor(0x3498db)
-        .setTitle(`⏳ İŞLEM UYGULANIYOR... (#${reqId})`)
-        .setDescription('Otomatik kabul modu etkinleştirildi + bu istek uygulanıyor...')
-        .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-        .setTimestamp();
-      await interaction.update({ embeds: [processingEmbed], components: [] });
+      await interaction.update({
+        embeds: [resultCard(reqObj, { tone: 'gray', title: 'Uygulanıyor…' })],
+        components: []
+      });
 
       const { success, errMsg } = await runCallback(reqObj, user);
       if (success && reqObj.requesterId) {
+        recordHistory(reqObj.requesterId, reqObj, 'approved');
         await recordApprovedAndCheckTrust(interaction.client, reqObj.requesterId, { viaAutoAccept: true });
       }
 
-      const autoAcceptEmbed = new EmbedBuilder()
-        .setColor(success ? 0x2ecc71 : 0xe67e22)
-        .setTitle(success
-          ? `✅ ONAYLANDI + OTOMATİK KABUL MODU AKTİF (#${reqId})`
-          : `⚠️ OTOMATİK KABUL AKTİF — ANCAK HATA OLUŞTU (#${reqId})`)
-        .setDescription(
-          `🟢 **1 saat boyunca kabul et modu etkinleştirildi.**\n` +
-          `Bu istek de kabul edildi. <t:${Math.floor((Date.now() + REQUEST_TIMEOUT_MS) / 1000)}:R> kadar aktif.\n\n` +
-          (success ? 'Roblox API işlemi başarıyla uygulandı.' : `Roblox API hatası: \`\`\`${errMsg}\`\`\``)
-        )
-        .addFields(
-          { name: '🔧 Yapılan Eylem', value: reqObj.action, inline: false },
-          { name: '👤 Hedef Kullanıcı', value: reqObj.targetUser, inline: false },
-          { name: '✅ Onaylayan', value: `<@${user.id}>`, inline: true },
-          { name: '🕐 Onay Zamanı', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true }
-        )
-        .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-        .setTimestamp();
+      const autoAcceptEmbed = resultCard(reqObj, {
+        tone: success ? 'green' : 'orange',
+        title: success ? 'Onaylandı' : 'Onaylandı, ancak hata oluştu',
+        subtitle:
+          `1 saatlik otomatik onay açıldı (${expiryText()} kapanır).` +
+          (success ? '' : `\nRoblox hatası: \`${errMsg}\``),
+        extra: [['Onaylayan', `<@${user.id}>`], ['Zaman', ui.fullTime(now())]],
+      });
 
       await interaction.message.edit({ embeds: [autoAcceptEmbed], components: [] }).catch(() => {});
       await editAllApproverMsgs(interaction.client, reqObj, autoAcceptEmbed, [], interaction.message.id);
     } else {
-      const modeOnlyEmbed = new EmbedBuilder()
-        .setColor(0x2ecc71)
-        .setTitle('🟢 OTOMATİK KABUL MODU ETKİNLEŞTİRİLDİ')
-        .setDescription(
-          `Bundan sonra gelen tüm Roblox grup istekleri otomatik kabul edilecek (Anti-Abuse koruması aktif).\n` +
-          `⏰ Aktif kalma süresi: <t:${Math.floor((Date.now() + REQUEST_TIMEOUT_MS) / 1000)}:R>`
-        )
-        .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-        .setTimestamp();
-      await interaction.update({ embeds: [modeOnlyEmbed], components: [] });
+      await interaction.update({
+        embeds: [ui.card({
+          tone: 'green',
+          title: 'Otomatik onay açık',
+          subtitle: `Gelen grup işlemleri ${expiryText()} kadar otomatik onaylanacak. Kötüye kullanım koruması açık kalır.`,
+        })],
+        components: []
+      });
     }
     return true;
   }
@@ -687,35 +702,25 @@ async function handleApprovalButton(interaction) {
       if (reqObj.timeoutHandle) clearTimeout(reqObj.timeoutHandle);
       reqObj.status = 'rejected';
       pendingRequests.delete(reqId);
+      recordHistory(reqObj.requesterId, reqObj, 'rejected');
 
-      const autoRejectEmbed = new EmbedBuilder()
-        .setColor(0xe74c3c)
-        .setTitle(`❌ REDDEDİLDİ + OTOMATİK REDDET MODU AKTİF (#${reqId})`)
-        .setDescription(
-          `🔴 **1 saat boyunca reddet modu etkinleştirildi.**\n` +
-          `Bu istek de reddedildi. <t:${Math.floor((Date.now() + REQUEST_TIMEOUT_MS) / 1000)}:R> kadar aktif.`
-        )
-        .addFields(
-          { name: '🔧 Yapılan Eylem', value: reqObj.action, inline: false },
-          { name: '👤 Hedef Kullanıcı', value: reqObj.targetUser, inline: false },
-          { name: '❌ Reddeden', value: `<@${user.id}>`, inline: true },
-          { name: '🕐 Red Zamanı', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true }
-        )
-        .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-        .setTimestamp();
+      const autoRejectEmbed = resultCard(reqObj, {
+        tone: 'red',
+        title: 'Reddedildi',
+        subtitle: `1 saatlik otomatik red açıldı (${expiryText()} kapanır).`,
+        extra: [['Reddeden', `<@${user.id}>`], ['Zaman', ui.fullTime(now())]],
+      });
       await interaction.update({ embeds: [autoRejectEmbed], components: [] });
       await editAllApproverMsgs(interaction.client, reqObj, autoRejectEmbed, [], interaction.message.id);
     } else {
-      const modeOnlyEmbed = new EmbedBuilder()
-        .setColor(0xe74c3c)
-        .setTitle('🔴 OTOMATİK REDDET MODU ETKİNLEŞTİRİLDİ')
-        .setDescription(
-          `Bundan sonra gelen tüm Roblox grup istekleri otomatik reddedilecek.\n` +
-          `⏰ Aktif kalma süresi: <t:${Math.floor((Date.now() + REQUEST_TIMEOUT_MS) / 1000)}:R>`
-        )
-        .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-        .setTimestamp();
-      await interaction.update({ embeds: [modeOnlyEmbed], components: [] });
+      await interaction.update({
+        embeds: [ui.card({
+          tone: 'red',
+          title: 'Otomatik red açık',
+          subtitle: `Gelen grup işlemleri ${expiryText()} kadar otomatik reddedilecek.`,
+        })],
+        components: []
+      });
     }
     return true;
   }
@@ -725,7 +730,7 @@ async function handleApprovalButton(interaction) {
   const reqObj = pendingRequests.get(reqId);
   if (!reqObj) {
     return interaction.reply({
-      content: '❌ İstek süresi dolmuş, başka bir yetkili tarafından işlenmiş veya bulunamadı.',
+      content: 'Bu istek artık geçerli değil: süresi dolmuş ya da başka bir yetkili yanıtlamış.',
       ephemeral: true
     });
   }
@@ -739,39 +744,23 @@ async function handleApprovalButton(interaction) {
     reqObj.status = 'approved';
     pendingRequests.delete(reqId);
 
-    const processingEmbed = new EmbedBuilder()
-      .setColor(0x3498db)
-      .setTitle(`⏳ İŞLEM UYGULANIYOR... (#${reqId})`)
-      .setDescription('Onay alındı, Roblox API işlemi çalıştırılıyor...')
-      .addFields(
-        { name: '🔧 Yapılan Eylem', value: reqObj.action, inline: false },
-        { name: '👤 Hedef Kullanıcı', value: reqObj.targetUser, inline: false }
-      )
-      .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-      .setTimestamp();
-
-    await interaction.update({ embeds: [processingEmbed], components: [] });
+    await interaction.update({
+      embeds: [resultCard(reqObj, { tone: 'gray', title: 'Uygulanıyor…' })],
+      components: []
+    });
 
     const { success, errMsg } = await runCallback(reqObj, user);
     if (success && reqObj.requesterId) {
+      recordHistory(reqObj.requesterId, reqObj, 'approved');
       await recordApprovedAndCheckTrust(interaction.client, reqObj.requesterId, { viaAutoAccept: false });
     }
 
-    const finalEmbed = new EmbedBuilder()
-      .setColor(success ? 0x2ecc71 : 0xe67e22)
-      .setTitle(success ? `✅ İŞLEM ONAYLANDI VE UYGULANDI (#${reqId})` : `⚠️ ONAYLANDI — ANCAK HATA OLUŞTU (#${reqId})`)
-      .setDescription(success
-        ? 'İşlem başarıyla onaylandı ve Roblox API üzerinde uygulandı.'
-        : `İşlem onaylandı ancak Roblox API sırasında bir hata oluştu:\n\`\`\`${errMsg}\`\`\``)
-      .addFields(
-        { name: '🔧 Yapılan Eylem', value: reqObj.action, inline: false },
-        { name: '👤 Hedef Kullanıcı', value: reqObj.targetUser, inline: false },
-        { name: '📋 Sebep', value: reqObj.reason || 'Belirtilmedi', inline: false },
-        { name: '✅ Onaylayan', value: `<@${user.id}> (\`${user.tag}\`)`, inline: true },
-        { name: '🕐 Onay Zamanı', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true }
-      )
-      .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-      .setTimestamp();
+    const finalEmbed = resultCard(reqObj, {
+      tone: success ? 'green' : 'orange',
+      title: success ? 'Onaylandı' : 'Onaylandı, ancak hata oluştu',
+      subtitle: success ? 'İşlem Roblox\'ta uygulandı.' : `Roblox hatası: \`${errMsg}\``,
+      extra: [['Onaylayan', `<@${user.id}>`], ['Zaman', ui.fullTime(now())]],
+    });
 
     await interaction.message.edit({ embeds: [finalEmbed], components: [] }).catch(() => {});
     await editAllApproverMsgs(interaction.client, reqObj, finalEmbed, [], interaction.message.id);
@@ -782,22 +771,16 @@ async function handleApprovalButton(interaction) {
     if (reqObj.requesterId && !isApprover(reqObj.requesterId)) {
       const { doc, profile } = getOperatorProfile(reqObj.requesterId);
       profile.rejectionsCount = (profile.rejectionsCount || 0) + 1;
+      aiReview.appendHistory(profile, { action: reqObj.action, targetUser: reqObj.targetUser, outcome: 'rejected' });
       saveTrustDoc(doc);
     }
 
-    const rejectedEmbed = new EmbedBuilder()
-      .setColor(0xe74c3c)
-      .setTitle(`❌ İŞLEM REDDEDİLDİ (#${reqId})`)
-      .setDescription('Bu Roblox grup işlemi yetkili tarafından reddedildi ve iptal edildi.')
-      .addFields(
-        { name: '🔧 Yapılan Eylem', value: reqObj.action, inline: false },
-        { name: '👤 Hedef Kullanıcı', value: reqObj.targetUser, inline: false },
-        { name: '📋 Sebep', value: reqObj.reason || 'Belirtilmedi', inline: false },
-        { name: '❌ Reddeden', value: `<@${user.id}> (\`${user.tag}\`)`, inline: true },
-        { name: '🕐 Red Zamanı', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true }
-      )
-      .setFooter({ text: 'TMT • Roblox Grup Güvenlik Onay Kapısı' })
-      .setTimestamp();
+    const rejectedEmbed = resultCard(reqObj, {
+      tone: 'red',
+      title: 'Reddedildi',
+      subtitle: 'İşlem uygulanmadı.',
+      extra: [['Reddeden', `<@${user.id}>`], ['Zaman', ui.fullTime(now())]],
+    });
 
     await interaction.update({ embeds: [rejectedEmbed], components: [] });
     await editAllApproverMsgs(interaction.client, reqObj, rejectedEmbed, [], interaction.message.id);
