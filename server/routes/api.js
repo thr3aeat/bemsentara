@@ -4308,7 +4308,7 @@ function requireGroupAdmin(req, res) {
     return false;
   }
   const uName = (req.user.discordUsername || req.user.username || "").toLowerCase();
-  const isOwner = uName === "ekoyildiz_";
+  const isOwner = require("../../utils/groupOwner").isGroupOwner(req.user);
   const isAdmin = isOwner ||
     req.user.isGroupAdmin ||
     groupAdmins.findOne({ username: uName }) ||
@@ -4325,8 +4325,8 @@ function requireGroupOwner(req, res) {
     res.status(401).json({ error: "Giriş yapmanız gerekli." });
     return false;
   }
-  if (req.user.discordUsername.toLowerCase() !== "ekoyildiz_") {
-    res.status(403).json({ error: "Bu işlem için grup sahibi (ekoyildiz_) olmanız gerekmektedir." });
+  if (!require("../../utils/groupOwner").isGroupOwner(req.user)) {
+    res.status(403).json({ error: "Bu işlem için grup sahibi olmanız gerekmektedir (eko aktif değilse yedek sahip)." });
     return false;
   }
   return true;
@@ -4564,6 +4564,7 @@ router.get("/api/group-admin/config", (req, res) => {
   res.json({
     success: true,
     owner: "ekoyildiz_",
+    activeOwnerId: require("../../utils/groupOwner").getActiveOwnerId(),
     admins: admins.map(a => ({ _id: a._id, username: a.username, createdAt: a.createdAt }))
   });
 });

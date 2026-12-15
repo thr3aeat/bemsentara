@@ -112,6 +112,18 @@ class VerificationCodeStore {
     return entry || { code, verified: true, verifiedAt };
   }
 
+  /** Bu Discord hesabı için onaylanmış (süresi dolmamış) bir kod var mı? */
+  static async hasVerified(discordId) {
+    const id = String(discordId);
+    for (const entry of codes.values()) {
+      if (entry.discordId === id && entry.verified) return true;
+    }
+    const c = col();
+    if (!c) return false;
+    const doc = await c.findOne({ discordId: id, verified: true }).catch(() => null);
+    return !!doc;
+  }
+
   /** Başka kopyada onaylanmış ama kullanıcı kaydına henüz işlenmemiş kodları al (atomik). */
   static async claimPending() {
     const c = col();

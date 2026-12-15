@@ -23,7 +23,7 @@ Bu yüzden VDS düşmesine karşı çözüm her zaman **makinenin dışında** b
    PM2 yerine systemd istersen `deploy/sentara.service` içindeki yolları düzeltip etkinleştir.
    **İkisini birden çalıştırma**, bot iki kopya olur ve her mesaja iki kez cevap verir.
 2. **Dış izleyici:** `deploy/github-uptime-watchdog.yml` dosyasını `.github/workflows/uptime-watchdog.yml` olarak kopyala,
-   repo ayarlarından `HEALTH_URL` (örn. `https://ekoyildiz.duckdns.org/api/health`) ve `ALERT_WEBHOOK_URL` (Discord kanal webhook'u) değerlerini ekle.
+   repo ayarlarından `HEALTH_URL` (örn. `https://eko.hs.vc/api/health`) ve `ALERT_WEBHOOK_URL` (Discord kanal webhook'u) değerlerini ekle.
 3. **Uyarı webhook'u:** Aynı `ALERT_WEBHOOK_URL` değerini botun ortam değişkenlerine de ekle. Discord kapalıyken bile
    onarım uyarıları bu webhook ile gider.
 
@@ -50,8 +50,6 @@ git clone https://github.com/thr3aeat/bemsentara.git && cd bemsentara
 cp <yedeklediğin>.env .env          # aynı MONGODB_URI ve token'lar
 npm ci --omit=dev
 pm2 start deploy/ecosystem.config.js && pm2 save && pm2 startup
-# Alan adı DuckDNS ise yeni makinenin IP'sine çevir:
-curl "https://www.duckdns.org/update?domains=ekoyildiz&token=<DUCKDNS_TOKEN>"   # IP'yi çağıran makineden alır
 ```
 
 **Önemli:** Eski VDS geri gelirse önce orada botu durdur (`pm2 stop sentara`), yoksa aynı bot token'ı iki yerde

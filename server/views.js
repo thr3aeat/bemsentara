@@ -26,10 +26,7 @@ function sanitize(v) {
 }
 
 function _layout(title, user, content, extraHead = '', activePath = '') {
-  const isOwner = user && (
-    (user.discordUsername && user.discordUsername.toLowerCase() === "ekoyildiz_") ||
-    (user.username && user.username.toLowerCase() === "ekoyildiz_")
-  );
+  const isOwner = user && require("../utils/groupOwner").isGroupOwner(user);
   const { groupAdmins } = require("../models/Store");
   const uName = user ? (user.discordUsername || user.username || '').toLowerCase() : '';
   const isGrpAdmin = user && (
@@ -5685,7 +5682,7 @@ function renderGroupAdminPage(user, isOwner = false) {
   const ownerSection = isOwner ? `
     <div id="owner-panel" style="margin-top:2rem;background:rgba(124,106,247,0.05);border:1px solid rgba(124,106,247,0.12);border-radius:18px;padding:1.5rem;">
       <h3 style="font-size:1.15rem;font-weight:800;color:var(--accent);margin-bottom:1rem;display:flex;align-items:center;gap:0.5rem;">
-        👑 Kurucu Özel Alanı (ekoyildiz_)
+        👑 Kurucu Özel Alanı (ekoyildiz_ · eko aktif değilse yedek sahip)
       </h3>
       
       <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin-bottom:2rem;">

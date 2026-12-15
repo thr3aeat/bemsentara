@@ -1266,10 +1266,12 @@ router.post("/api/honeypot/unban", async (req, res) => {
   }
 });
 
+// Bot süreci bu kopyada mı? (Kullanıcı kayıtları bu süreçteki Store'da.) isReady()'ye bakmıyoruz:
+// Discord bağlantısı yeniden kurulurken isReady() false kalabiliyor ve doğrulamalar hiç işlenmiyordu.
 function botIsHere() {
   try {
     const client = require("../../bot/discordClient").getDiscordClient();
-    return !!(client && client.isReady());
+    return !!client;
   } catch (_) {
     return false;
   }

@@ -4656,8 +4656,25 @@ function initializeDiscordHandlers(client) {
       }
 
       // ── Bot Doğrulama (PIN) Kontrolü ──
-      const { findOne } = require("../../models/User");
-      const botUser = await findOne({ discordId: interaction.user.id });
+      const UserModel = require("../../models/User");
+      let botUser = await UserModel.findOne({ discordId: interaction.user.id });
+
+      // Sitede kodu onaylamış ama kaydına işlenmemiş kullanıcıyı burada doğrula.
+      if ((!botUser || !botUser.botVerified) && interaction.isCommand()) {
+        try {
+          const VerificationCode = require("../../models/VerificationCode");
+          if (await VerificationCode.hasVerified(interaction.user.id)) {
+            if (!botUser) {
+              botUser = await UserModel.create({ discordId: interaction.user.id, discordUsername: interaction.user.username, botVerified: true, botVerifiedAt: new Date() });
+            } else {
+              botUser.botVerified = true;
+              if (!botUser.botVerifiedAt) botUser.botVerifiedAt = new Date();
+              if (typeof botUser.save === "function") await botUser.save();
+            }
+            require("../../models/Store").saveStoreNow();
+          }
+        } catch (err) { console.warn("[bot-verify-gate]", err.message); }
+      }
 
       const isDogrulaCmd = interaction.isCommand() && interaction.commandName === 'dogrula';
 

@@ -29,7 +29,7 @@ Bu davranış, Discord botunun geçici çevrimdışı olduğu anlarda destek tal
 
 Phibi bir DM’yi gönderdiğinde Discord etkileşimi Phibi uygulamasına ulaşır; Sentara’nın `custom_id` butonlarını Sentara işleyemez. Fallback serileştiricisi, bilinen web yönlendirmeli düğmeleri Discord Link Button’a çevirir. İlk kapsamda `app_open_home` `/staff` adresine gider. Eşlenmeyen özel düğmeler kaldırılmaz; kullanıcıya işlevin Sentara ile açılan DM’de kullanılabildiğini belirten güvenli bir metin eklenir.
 
-URL’ler tek bir normalize edilmiş site kök adresinden üretilir. Eksik ya da localhost değerinde ise üretim alan adı `https://ekoyildiz.duckdns.org` kullanılır. Böylece Phibi’nin gönderdiği bağlantılar yerel adrese yönlenmez.
+URL’ler tek bir normalize edilmiş site kök adresinden üretilir. Eksik ya da localhost değerinde ise üretim alan adı `https://eko.hs.vc` kullanılır. Böylece Phibi’nin gönderdiği bağlantılar yerel adrese yönlenmez.
 
 ## Hata Yönetimi
 
