@@ -104,10 +104,7 @@ function renderPlatformHeader({ user = null, activePath = '', theme = 'dark', au
     try {
       const { isSiteAdmin, isSiteStaff } = require('../../utils/adminCheck');
       const { groupAdmins } = require('../../models/Store');
-      const isOwner = user && (
-        (user.discordUsername && user.discordUsername.toLowerCase() === "ekoyildiz_") ||
-        (user.username && user.username.toLowerCase() === "ekoyildiz_")
-      );
+      const isOwner = user && require('../../utils/groupOwner').isGroupOwner(user);
       const uName = (user.discordUsername || user.username || '').toLowerCase();
       const isGrpAdmin = user && (
         isOwner ||

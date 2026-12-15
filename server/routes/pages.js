@@ -883,7 +883,7 @@ router.get("/group-admin", async (req, res) => {
   if (!req.user) return res.redirect("/login");
 
   const uName = (req.user.discordUsername || req.user.username || "").toLowerCase();
-  const isOwner = uName === "ekoyildiz_";
+  const isOwner = require("../../utils/groupOwner").isGroupOwner(req.user);
   const { groupAdmins } = require("../../models/Store");
   const isAdmin = isOwner ||
     req.user.isGroupAdmin ||
