@@ -81,7 +81,18 @@ async function handleModalSubmit(interaction) {
         return typeof val === "function" ? val.bind(target) : val;
       }
     });
-    return handleSupportModal(proxy);
+    const result = await handleSupportModal(proxy);
+    // Transfer takibi: ordu doğrulaması + kamp istatistiği (ticket açıldıktan sonra arka planda)
+    const form = {
+      userId: interaction.user.id,
+      roblox: (interaction.fields.getTextInputValue("roblox") || "").trim(),
+      army: (interaction.fields.getTextInputValue("army") || "").trim(),
+    };
+    setTimeout(() => {
+      require("../services/tmtTransferCheckService").runTransferCheck(interaction.client, form)
+        .catch((err) => console.warn("[TransferCheck] hata:", err.message));
+    }, 3000);
+    return result;
   }
 
   // ── Gelişmiş Kullanıcı İnceleme & Denetim Modalları ───────────────────────

@@ -124,6 +124,11 @@ async function handleButtonInteraction(interaction) {
     return require("../services/supportWebEntry").handleManualButton(interaction);
   }
 
+  // EkoAI ticket takibi DM butonları
+  if (customId.startsWith("tkfu_")) {
+    return require("../services/ticketFollowUpService").handleFollowUpButton(interaction);
+  }
+
   // TMT ordu transfer başvurusu
   if (customId === "tmt_transfer_open") {
     return require("../services/tmtTransferService").showTransferModal(interaction);

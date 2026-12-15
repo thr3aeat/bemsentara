@@ -410,6 +410,7 @@ async function start() {
           try {
             const { startEkoDomainMonitor } = require("./bot/services/ekoDomainMonitorService");
             startEkoDomainMonitor(discordBot);
+            try { require("./bot/services/ticketFollowUpService").startTicketFollowUp(discordBot); } catch (e) { console.error("[ticketFollowUp] başlatılamadı:", e.message); }
           } catch (domainMonErr) {
             logger.warn(`[DomainMonitor] Başlatma uyarısı: ${domainMonErr && domainMonErr.message}`);
           }

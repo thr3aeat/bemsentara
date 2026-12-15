@@ -21,8 +21,14 @@ const CONFIRM_RETRY_MS = Number(process.env.DOMAIN_MONITOR_RETRY_MS) || 8000;
 // Bot açıldıktan sonra web paneli de ayağa kalkana kadar uyarı gönderme:
 const STARTUP_GRACE_MS = process.env.DOMAIN_MONITOR_STARTUP_GRACE_MS !== undefined
   ? Number(process.env.DOMAIN_MONITOR_STARTUP_GRACE_MS)
-  : 120 * 1000;
+  : 5 * 60 * 1000;
+// Deploy/yeniden başlatma sırasındaki kısa 503'ler kesinti sayılmaz: kesinti bu süre boyunca sürmeli.
+const DOWN_CONFIRM_MS = process.env.DOMAIN_MONITOR_DOWN_CONFIRM_MS !== undefined
+  ? Number(process.env.DOMAIN_MONITOR_DOWN_CONFIRM_MS)
+  : 5 * 60 * 1000;
 const STARTED_AT = Date.now();
+// Bu servisin attığı uyarıları tanımak için (eski ve yeni biçimler)
+const ALERT_MARKERS = ["Web paneli erişilemiyor", "EkoYıldız teknik", "Teknik ve Donanım"];
 const ALERT_COLOR = 0xE67E22;
 const OK_COLOR = 0x2ECC71;
 
@@ -107,6 +113,35 @@ function saveState(state) {
 let state = loadState();
 let monitorTimer = null;
 let isChecking = false;
+let failingSince = null;      // bu süreçte gözlenen ilk başarısız kontrol
+let startupSweepDone = false; // açılışta kalmış eski uyarılar temizlendi mi
+
+function isMonitorAlert(m, botUserId) {
+  if (!m || !m.author || m.author.id !== botUserId) return false;
+  let text = m.content || "";
+  try {
+    text += JSON.stringify((m.components || []).map((c) => (typeof c.toJSON === "function" ? c.toJSON() : c)));
+    text += JSON.stringify((m.embeds || []).map((e) => (typeof e.toJSON === "function" ? e.toJSON() : e)));
+  } catch (_) {}
+  return ALERT_MARKERS.some((k) => text.includes(k));
+}
+
+// Kanaldaki bu servise ait tüm uyarı mesajlarını siler (deploy sonrası kaybolan kayıtlar dahil).
+async function deleteAllAlerts(discordBot) {
+  const channel = await getAlertChannel(discordBot);
+  if (!channel || !channel.isTextBased()) return 0;
+  const recent = await channel.messages.fetch({ limit: 50 }).catch(() => null);
+  let deleted = 0;
+  if (recent) {
+    for (const [, m] of recent) {
+      if (isMonitorAlert(m, discordBot.user.id)) {
+        const ok = await m.delete().then(() => true).catch(() => false);
+        if (ok) deleted++;
+      }
+    }
+  }
+  return deleted;
+}
 
 async function checkDomainHealth(url) {
   try {
@@ -160,14 +195,19 @@ async function performDomainCheck(discordBot) {
 
     if (!health.ok) {
       logger.warn(`[DomainMonitor] ${TARGET_URL} erişilemez durumda: ${health.error}`);
+      if (!failingSince) failingSince = Date.now();
 
       if (!state.alertMessageId) {
         if (Date.now() - STARTED_AT < STARTUP_GRACE_MS) {
           logger.info("[DomainMonitor] Bot yeni başladı, web panelinin açılması için uyarı ertelendi.");
           return;
         }
+        if (Date.now() - failingSince < DOWN_CONFIRM_MS) {
+          logger.info("[DomainMonitor] Kesinti henüz kısa (deploy/yeniden başlatma olabilir), uyarı ertelendi.");
+          return;
+        }
 
-        const firstFailureAt = new Date().toISOString();
+        const firstFailureAt = new Date(failingSince).toISOString();
         const confirmed = await confirmDown(TARGET_URL, health);
         if (!confirmed.down) {
           logger.info("[DomainMonitor] Yeniden denemede servis yanıt verdi, geçici aksaklık olarak kabul edildi.");
@@ -196,44 +236,22 @@ async function performDomainCheck(discordBot) {
           logger.error(`[DomainMonitor] Uyarı bildirimi gönderilirken hata: ${sendErr && sendErr.message}`);
         }
       }
-    } else if (state.alertMessageId || state.isDown) {
-      logger.info(`[DomainMonitor] ${TARGET_URL} yeniden aktif oldu!`);
-      try {
-        const channel = await getAlertChannel(discordBot);
-
-        if (channel && channel.isTextBased()) {
-          const msg = state.alertMessageId
-            ? await channel.messages.fetch(state.alertMessageId).catch(() => null)
-            : null;
-
-          let updated = false;
-          if (msg) {
-            // Eski sürümün embed'li uyarısı V2'ye çevrilemez; düzenleme başarısızsa silinir.
-            updated = await msg.edit(createRecoveryPayload({ since: state.downSince })).then(() => true).catch(() => false);
-            if (!updated && msg.deletable) await msg.delete().catch(() => {});
-          }
-
-          // Bu servisin eski/yarım kalmış uyarılarını temizle (güncellediğimiz mesaj hariç)
-          const recent = await channel.messages.fetch({ limit: 15 }).catch(() => null);
-          if (recent) {
-            for (const [, m] of recent) {
-              if (msg && m.id === msg.id && updated) continue;
-              const isBotAlert = m.author.id === discordBot.user.id && (
-                (m.content || "").includes("EkoYıldız teknik") ||
-                (m.embeds.length && m.embeds[0].title?.includes("Teknik ve Donanım"))
-              );
-              if (isBotAlert && m.deletable) await m.delete().catch(() => {});
-            }
-          }
+    } else {
+      failingSince = null;
+      if (state.alertMessageId || state.isDown || !startupSweepDone) {
+        if (state.alertMessageId || state.isDown) logger.info(`[DomainMonitor] ${TARGET_URL} yeniden aktif oldu, uyarılar siliniyor.`);
+        try {
+          const deleted = await deleteAllAlerts(discordBot);
+          if (deleted) logger.info(`[DomainMonitor] ${deleted} uyarı mesajı silindi.`);
+          startupSweepDone = true;
+        } catch (delErr) {
+          logger.warn(`[DomainMonitor] Uyarılar silinirken hata: ${delErr && delErr.message}`);
         }
-      } catch (delErr) {
-        logger.warn(`[DomainMonitor] Kurtarma bildirimi güncellenirken hata: ${delErr && delErr.message}`);
+        state.alertMessageId = null;
+        state.isDown = false;
+        state.downSince = null;
+        saveState(state);
       }
-
-      state.alertMessageId = null;
-      state.isDown = false;
-      state.downSince = null;
-      saveState(state);
     }
   } catch (err) {
     logger.error(`[DomainMonitor] Genel kontrol hatası: ${err && err.message}`);

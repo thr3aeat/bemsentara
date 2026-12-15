@@ -133,6 +133,13 @@ function logTicketClosed(ticket, { closedBy, closedByName, reason, source }) {
   }
 
   sendTicketLog(embed, ticket);
+
+  // EkoAI takip: kapanıştan sonra sorun çözülmemiş görünüyorsa kullanıcıya tek seferlik DM
+  try {
+    require("./ticketFollowUpService").scheduleTicketFollowUp(ticket, { closedBy, reason, source });
+  } catch (err) {
+    console.warn("[ticketFollowUp] kuyruğa eklenemedi:", err.message);
+  }
 }
 
 function logTicketMessage(ticket, { authorId, authorName, content, source }) {
