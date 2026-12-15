@@ -32,7 +32,6 @@ zamanlayıcıları çalıştırır. Diğeri yedek bekler. Lider düşünce yedek
 | `MONGODB_URI` | **İkisinde aynı** MongoDB bağlantı adresi |
 | `HA_ENABLED` | **`1`** (zorunlu). Yazılmazsa HA kapalıdır ve iki makine aynı anda bot çalıştırır (çift cevap). |
 | `HA_NODE_NAME` | İsteğe bağlı. Varsayılan: Render'da `render`, VDS'de makine adı. Her makinede farklı olmalı. |
-| `DUCKDNS_TOKEN` | duckdns.org hesabındaki token. Lider alan adını kendine yönlendirir (aşağıya bak). |
 
 VDS'deki `.env` dosyasının **tamamını** Render ortam değişkenlerine de kopyala (`TOKEN`, `SESSION_SECRET`, Roblox/Groq anahtarları,
 kanal ve rol kimlikleri vb.). Bot token'ı ve `SESSION_SECRET` iki makinede **aynı** olmalı; böylece devralmada oturumlar geçerli kalır.
@@ -41,8 +40,7 @@ kanal ve rol kimlikleri vb.). Bot token'ı ve `SESSION_SECRET` iki makinede **ay
 
 | Değişken | Değer |
 |---|---|
-| `BASE_URL` | `https://ekoyildiz.duckdns.org` (alan adı devri bu adresten çalışır) |
-| `RENDER_API_KEY` | Servisin **sahibi olan** Render hesabının API anahtarı. Alan adını servise özel alan adı olarak kendisi ekler. |
+| `BASE_URL` | `https://eko.hs.vc` |
 | `RENDER_EXTERNAL_URL` | Aynı adres |
 | `NODE_ENV` | `production` |
 | `PORT` | **Ekleme**; Render kendisi verir |
@@ -67,11 +65,8 @@ MongoDB'ye otomatik taşınır (`Store` bunu zaten yapıyor). Render'da kulland�
 
 ## Bilmen gerekenler
 
-- **Web alan adı (otomatik):** `DUCKDNS_TOKEN` tanımlıysa lider olan düğüm `ekoyildiz.duckdns.org` kaydını kendine yazar
-  (`bot/services/domainFailoverService.js`, 5 dakikada bir): Render lider olursa Render'ın A kaydı `216.24.57.1`, VDS lider olursa
-  VDS'nin kendi IP'si. VDS ölünce ~1 dk içinde alan adı Render'a geçer, VDS geri gelip lider olunca geri döner. DuckDNS'te TTL
-  60 sn'dir; önbellekler birkaç dakika eski adresi gösterebilir. Render'da `RENDER_API_KEY` varsa alan adı servise özel alan adı
-  olarak kendiliğinden eklenir (yoksa panelden bir kez elle ekle: Settings → Custom Domains).
+- **Web alan adı:** Site `eko.hs.vc` adresinden yayınlanır (Render → Settings → Custom Domains). Eski DuckDNS alan adı kaldırıldı;
+  ayarlarda hâlâ bir `*.duckdns.org` adresi kalırsa kod onu otomatik olarak `eko.hs.vc`'ye çevirir.
 - **Render uyku:** Render'da süreç kendi dış adresine 10 dakikada bir istek atar, böylece ücretsiz planda da yedek uyumaz
   (`HA_KEEPALIVE=0` ile kapatılır). Render bunu yine de kısıtlayabilir; güvence için Starter plan önerilir.
 - **MongoDB kesintisi:** Lider MongoDB'ye ulaşamazsa çalışmaya devam eder ama devralma mekanizması çalışmaz. MongoDB kapalıyken VDS

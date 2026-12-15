@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Phibi sadece Sentara DM gönderimi başarısız olduğunda kullanılacak; guild mesajları değişmeyecek.
-- Eksik veya localhost `BASE_URL`, Phibi bağlantısında `https://ekoyildiz.duckdns.org` olarak çözümlenecek.
+- Eksik veya localhost `BASE_URL`, Phibi bağlantısında `https://eko.hs.vc` olarak çözümlenecek.
 - Güvenlik rehberleri şifre, token, çerez veya doğrulama kodu istemeyecek.
 - Discord erişilemezken ticket kaydı kaybolmayacak ve API `delivered` ya da `queued` döndürecek.
 
@@ -39,7 +39,7 @@ test('converts the staff home custom button to a safe web link for Phibi', () =>
   const payload = preparePhibiPayload({ components: [{ type: 1, components: [{ type: 2, style: 1, custom_id: 'app_open_home', label: 'Ana Sayfa' }] }] });
   const button = payload.components[0].components[0];
   assert.equal(button.style, 5);
-  assert.equal(button.url, 'https://ekoyildiz.duckdns.org/staff');
+  assert.equal(button.url, 'https://eko.hs.vc/staff');
   assert.equal(button.custom_id, undefined);
 });
 ```
@@ -55,7 +55,7 @@ Expected: FAIL because `preparePhibiPayload` is not exported.
 ```js
 function resolvePublicSiteUrl(pathname) {
   const base = String(process.env.BASE_URL || '').trim();
-  const origin = !base || /localhost|127\.0\.0\.1/i.test(base) ? 'https://ekoyildiz.duckdns.org' : base.replace(/\/+$/, '');
+  const origin = !base || /localhost|127\.0\.0\.1/i.test(base) ? 'https://eko.hs.vc' : base.replace(/\/+$/, '');
   return `${origin}${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
 }
 function preparePhibiPayload(payload) {
