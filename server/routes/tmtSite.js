@@ -1017,6 +1017,7 @@ apiRouter.post('/formlar/:id/gonder',
         siteOrigin: origin(req),
         responseCount: form.responseCount || 1,
       }).catch(() => {});
+      discord.sendFormReceiptDm({ form, response: existing, updated: true, siteOrigin: origin(req) }).catch(() => {});
       return res.json({
         ok: true,
         id: existing._id,
@@ -1053,6 +1054,7 @@ apiRouter.post('/formlar/:id/gonder',
       siteOrigin: origin(req),
       responseCount: (form.responseCount || 0) + 1,
     }).catch(() => {});
+    discord.sendFormReceiptDm({ form, response: doc, siteOrigin: origin(req) }).catch(() => {});
 
     res.json({
       ok: true,
@@ -1063,6 +1065,35 @@ apiRouter.post('/formlar/:id/gonder',
       grading: form.settings?.showScoreAfterSubmit ? grading : null,
     });
   }));
+
+// ── Değerlendirilmeyi bekleyen yanıtlar için günlük hatırlatma ─────────────
+const PENDING_REMINDER_MS = 24 * 60 * 60 * 1000;
+const PENDING_MIN_AGE_MS = 12 * 60 * 60 * 1000;
+async function runPendingFormReminder() {
+  try {
+    const meta = col('tmt_meta');
+    const last = await meta.findOne({ _id: 'formPendingReminder' }).catch(() => null);
+    if (last && Date.now() - new Date(last.at).getTime() < PENDING_REMINDER_MS - 60000) return;
+    const cutoff = new Date(Date.now() - PENDING_MIN_AGE_MS);
+    const groups = await col('tmt_form_responses').aggregate([
+      { $match: { $or: [{ status: 'new' }, { status: { $exists: false } }], createdAt: { $lt: cutoff } } },
+      { $group: { _id: '$formId', count: { $sum: 1 }, oldest: { $min: '$createdAt' } } },
+      { $sort: { oldest: 1 } },
+    ]).toArray();
+    await meta.updateOne({ _id: 'formPendingReminder' }, { $set: { at: new Date() } }, { upsert: true });
+    if (!groups.length) return;
+    const forms = await col('tmt_forms').find({ _id: { $in: groups.map((g) => g._id) } }, { projection: { title: 1 } }).toArray();
+    const titles = new Map(forms.map((f) => [f._id, f.title]));
+    const items = groups.filter((g) => titles.has(g._id)).map((g) => ({ formId: g._id, title: titles.get(g._id), count: g.count, oldest: g.oldest }));
+    await discord.sendPendingReviewReminder(items, `https://${HOSTS[0] || 'tmt.my.to'}`);
+  } catch (err) {
+    console.warn('[TMTSite] Bekleyen form hatırlatması hatası:', err.message);
+  }
+}
+setTimeout(() => {
+  runPendingFormReminder();
+  setInterval(runPendingFormReminder, 60 * 60 * 1000).unref?.();
+}, 5 * 60 * 1000).unref?.();
 
 apiRouter.get('/formlar/:id/yanitlar', needWriter, readLimit, wrap(async (req, res) => {
   const formId = str(req.params.id, 64);
@@ -1104,12 +1135,30 @@ apiRouter.patch('/formlar/:id/yanitlar/:rid', needWriter, writeLimit, wrap(async
   if (!form) throw httpError(404, 'Form bulunamadı.');
   if (!a.admin && form.authorId !== String(req.user.discordId)) throw httpError(403, 'Bu yanıtı inceleme yetkin yok.');
   const { status, reviewNote } = formValidator.sanitizeReviewUpdate(req.body);
-  const r = await col('tmt_form_responses').updateOne(
-    { _id: str(req.params.rid, 64), formId: form._id },
-    { $set: { status, reviewNote, reviewedBy: String(req.user.discordId), reviewedAt: new Date() } },
+  const rid = str(req.params.rid, 64);
+  const before = await col('tmt_form_responses').findOne({ _id: rid, formId: form._id });
+  if (!before) throw httpError(404, 'Yanıt bulunamadı.');
+  const reviewerId = String(req.user.discordId);
+  await col('tmt_form_responses').updateOne(
+    { _id: rid, formId: form._id },
+    { $set: { status, reviewNote, reviewedBy: reviewerId, reviewedAt: new Date() } },
   );
-  if (!r.matchedCount) throw httpError(404, 'Yanıt bulunamadı.');
-  res.json({ ok: true, status, reviewNote });
+
+  // Durum ya da not değiştiyse yanıtlayana DM, kanala "kim değerlendirdi" bilgisi.
+  const changed = (before.status || 'new') !== status || (before.reviewNote || '') !== reviewNote;
+  let notified = null;
+  if (changed && status !== 'new') {
+    notified = await discord.sendFormReviewNotifications({
+      form, response: before, status, reviewNote, reviewerId, siteOrigin: origin(req),
+    }).catch(() => null);
+    if (notified) {
+      await col('tmt_form_responses').updateOne(
+        { _id: rid },
+        { $set: { notifiedStatus: status, notifiedAt: new Date(), dmDelivered: !!notified.dm } },
+      ).catch(() => {});
+    }
+  }
+  res.json({ ok: true, status, reviewNote, dmSent: notified ? !!notified.dm : false });
 }));
 
 apiRouter.delete('/formlar/:id/yanitlar/:rid', needWriter, writeLimit, wrap(async (req, res) => {

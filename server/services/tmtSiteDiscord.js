@@ -266,6 +266,126 @@ async function sendFormResponseNotification({ form, response, updated = false, s
   }
 }
 
+// ── Form yanıtlayanına DM ve değerlendirme bildirimleri ─────────────────────
+const REVIEW_LABELS = {
+  new: { text: 'Beklemede', color: 0x95a5a6, emoji: '🕒' },
+  reviewed: { text: 'İncelendi', color: 0x5865f2, emoji: '👀' },
+  approved: { text: 'Onaylandı', color: 0x2ecc71, emoji: '✅' },
+  rejected: { text: 'Reddedildi', color: 0xe74c3c, emoji: '❌' },
+};
+
+async function sendUserDm(userId, body) {
+  if (!/^\d{5,22}$/.test(String(userId || ''))) return false;
+  try {
+    const dm = await api().post(Routes.userChannels(), { body: { recipient_id: String(userId) } });
+    await api().post(Routes.channelMessages(dm.id), { body: { allowed_mentions: { parse: [] }, ...body } });
+    return true;
+  } catch (err) {
+    console.warn(`[TMTSite] Form DM gönderilemedi (${userId}):`, err.message);
+    return false;
+  }
+}
+
+/** Yanıt gönderilince: "yanıtın alındı, değerlendirilecek". */
+async function sendFormReceiptDm({ form, response, updated = false, siteOrigin = '' } = {}) {
+  if (!form || !response?.userId) return false;
+  const formTitle = clipText(form.title || 'TMT Form', 180);
+  const url = siteOrigin ? `${siteOrigin}/formlar/${encodeURIComponent(form._id)}` : '';
+  return sendUserDm(response.userId, {
+    embeds: [{
+      color: 0x5865f2,
+      title: updated ? '✏️ Form yanıtın güncellendi' : '📨 Form yanıtın alındı',
+      description:
+        `**${formTitle}** formuna verdiğin yanıt yetkililere iletildi.\n` +
+        `Yanıtın değerlendirildiğinde sonucu sana buradan DM ile bildireceğiz.` +
+        (url ? `\n\n[Formu görüntüle](${url})` : ''),
+      footer: { text: 'TMT Formlar' },
+      timestamp: new Date().toISOString(),
+    }],
+  });
+}
+
+/** Değerlendirme yapılınca: yanıtlayana sonucu DM'le, kanala kimin baktığını yaz. */
+async function sendFormReviewNotifications({ form, response, status, reviewNote = '', reviewerId, siteOrigin = '' } = {}) {
+  if (!form || !response) return { dm: false, channel: false };
+  const label = REVIEW_LABELS[status] || REVIEW_LABELS.reviewed;
+  const formTitle = clipText(form.title || 'TMT Form', 180);
+  const note = clipText(reviewNote, 400);
+
+  let dm = false;
+  if (response.userId && status !== 'new') {
+    const lines = {
+      reviewed: 'Yanıtın bir yetkili tarafından incelendi. Nihai sonuç belli olunca tekrar bildireceğiz.',
+      approved: 'Tebrikler! Yanıtın **onaylandı**.',
+      rejected: 'Yanıtın bu sefer **reddedildi**. Tekrar başvurabilir veya yetkililere danışabilirsin.',
+    };
+    dm = await sendUserDm(response.userId, {
+      embeds: [{
+        color: label.color,
+        title: `${label.emoji} Form yanıtın değerlendirildi: ${label.text}`,
+        description: `**${formTitle}**\n\n${lines[status] || lines.reviewed}` + (note ? `\n\n**Yetkili notu:** ${note}` : ''),
+        footer: { text: 'TMT Formlar' },
+        timestamp: new Date().toISOString(),
+      }],
+    });
+  }
+
+  let channel = false;
+  if (FORM_RESPONSE_CHANNEL_ID) {
+    const url = siteOrigin ? `${siteOrigin}/formlar/${encodeURIComponent(form._id)}/yanitlar` : '';
+    const who = response.userId ? `<@${response.userId}>` : clipText(response.userName || 'Anonim', 64);
+    try {
+      await api().post(Routes.channelMessages(FORM_RESPONSE_CHANNEL_ID), {
+        body: {
+          allowed_mentions: { parse: [] },
+          embeds: [{
+            color: label.color,
+            description:
+              `${label.emoji} **${formTitle}** · ${who} yanıtı **${label.text}**\n` +
+              `Değerlendiren: <@${reviewerId}>` +
+              (response.userId ? ` · Kullanıcıya DM: ${dm ? 'gönderildi' : 'gönderilemedi (DM kapalı olabilir)'}` : ' · Anonim yanıt, DM yok') +
+              (note ? `\nNot: ${note}` : '') +
+              (url ? `\n[Yanıtlar paneli](${url})` : ''),
+            timestamp: new Date().toISOString(),
+          }],
+        },
+      });
+      channel = true;
+    } catch (err) {
+      console.warn('[TMTSite] Değerlendirme kanala yazılamadı:', err.message);
+    }
+  }
+  return { dm, channel };
+}
+
+/** Bekleyen (değerlendirilmemiş) yanıtlar için kanala özet hatırlatma. */
+async function sendPendingReviewReminder(items, siteOrigin = '') {
+  if (!FORM_RESPONSE_CHANNEL_ID || !items.length) return false;
+  const lines = items.slice(0, 15).map((it) => {
+    const url = siteOrigin ? `${siteOrigin}/formlar/${encodeURIComponent(it.formId)}/yanitlar` : '';
+    const t = clipText(it.title || 'Form', 80);
+    return `• ${url ? `[${t}](${url})` : `**${t}**`} — **${it.count}** yanıt bekliyor (en eskisi <t:${Math.floor(new Date(it.oldest).getTime() / 1000)}:R>)`;
+  });
+  if (items.length > 15) lines.push(`… ve ${items.length - 15} form daha`);
+  try {
+    await api().post(Routes.channelMessages(FORM_RESPONSE_CHANNEL_ID), {
+      body: {
+        allowed_mentions: { parse: [] },
+        embeds: [{
+          color: 0xf1c40f,
+          title: '⏰ Değerlendirilmeyi bekleyen form yanıtları',
+          description: lines.join('\n') + '\n\nYanıtlayanlar sonucu bekliyor; değerlendirildiğinde kendilerine otomatik DM gider.',
+          timestamp: new Date().toISOString(),
+        }],
+      },
+    });
+    return true;
+  } catch (err) {
+    console.warn('[TMTSite] Bekleyen yanıt hatırlatması gönderilemedi:', err.message);
+    return false;
+  }
+}
+
 module.exports = {
   FORM_RESPONSE_CHANNEL_ID,
   getMemberInfo,
@@ -274,4 +394,7 @@ module.exports = {
   isDiscordCdnUrl,
   freshDiscordCdnUrl,
   sendFormResponseNotification,
+  sendFormReceiptDm,
+  sendFormReviewNotifications,
+  sendPendingReviewReminder,
 };

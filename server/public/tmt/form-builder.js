@@ -1093,7 +1093,7 @@
                 onclick: function () {
                   saveRev.disabled = true;
                   ctx.api('PATCH', '/formlar/' + model.id + '/yanitlar/' + r.id, { status: stSel.value, reviewNote: noteInp.value })
-                    .then(function (res) { r.status = res.status; r.reviewNote = res.reviewNote; ctx.toast('İnceleme kaydedildi.', 'ok'); drawSub(); })
+                    .then(function (res) { r.status = res.status; r.reviewNote = res.reviewNote; ctx.toast(res.dmSent ? 'İnceleme kaydedildi · Kullanıcıya DM gönderildi.' : 'İnceleme kaydedildi.', 'ok'); drawSub(); })
                     .catch(function (e) { ctx.toast(e.message, 'bad'); saveRev.disabled = false; });
                 },
               });
