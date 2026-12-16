@@ -2920,7 +2920,7 @@ async function handleCloseReasonModal(interaction) {
     console.error("[ticketClose] Mod puanı güncelleme hatası:", errScore.message);
   }
 
-  try {
+  if (!isTmtClose) try {
     const { addNotification } = require("../../utils/notification");
     await addNotification(ticket.userId, {
       title: "🔒 Ticket Kapatıldı",

@@ -11097,6 +11097,7 @@ async function renderTicketsPage(user) {
       const q = Ticket.find({ userId: user.discordId });
       userTickets = await (q && typeof q.sort === 'function' ? q.sort({ createdAt: -1 }) : q);
       if (!Array.isArray(userTickets)) userTickets = [];
+      userTickets = require('../bot/services/tmtTicketConfig').withoutTmt(userTickets);
     }
   } catch (err) {
     console.error("renderTicketsPage load error:", err.message);

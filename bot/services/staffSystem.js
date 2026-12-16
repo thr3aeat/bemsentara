@@ -4286,7 +4286,7 @@ function startStaffScheduler(client) {
   async function refreshMarketState() {
     try {
       const Ticket = require('../../models/Ticket');
-      const pendingTickets = await Ticket.countDocuments({ status: { $ne: 'closed' } }).catch(() => 0);
+      const pendingTickets = require('./tmtTicketConfig').withoutTmt(await Ticket.find({ status: { $ne: 'closed' } }).catch(() => [])).length;
       const activeStaff = await StaffProgress.countDocuments({ status: 'active' }).catch(() => 0);
       const staffRecords = await StaffProgress.find({ status: 'active' }).catch(() => []);
       const warnings = staffRecords.reduce((sum, p) => sum + (p.warnings?.inactivityCount || p.warnings?.count || 0), 0);

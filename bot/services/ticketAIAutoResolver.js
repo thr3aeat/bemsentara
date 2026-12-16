@@ -68,10 +68,10 @@ async function findBestResolution(userMessage, category) {
     }
 
     // 2. MongoDB Arşivlenmiş ve Çözülmüş Biletlerde Arama
-    const closedTickets = await Ticket.find({
+    const closedTickets = require('./tmtTicketConfig').withoutTmt(await Ticket.find({
       status: 'closed',
       closeReason: { $exists: true, $ne: '' }
-    }).limit(20).sort({ updatedAt: -1 });
+    }).sort({ updatedAt: -1 })).slice(0, 20);
 
     for (const t of closedTickets) {
       if (t.subject && lowerMsg.includes(t.subject.toLowerCase())) {

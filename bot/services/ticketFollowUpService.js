@@ -196,12 +196,13 @@ async function fetchChannelMessages(client, item) {
     }));
 }
 
-async function previousTickets(userId, excludeId) {
+async function previousTickets(userId, excludeId, tmtSide = null) {
   try {
     const Ticket = require('../../models/Ticket');
     const list = await Ticket.find({ userId: String(userId) });
     return (Array.isArray(list) ? list : [])
       .filter((t) => t.ticketId !== excludeId)
+      .filter((t) => tmtSide === null || require('./tmtTicketConfig').isTmtTicket(t) === tmtSide)
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
       .slice(0, 3)
       .map((t) => ({ subject: String(t.subject || '').slice(0, 120), closeReason: String(t.closeReason || '').slice(0, 120), status: t.status }));
@@ -220,7 +221,7 @@ async function evaluateItem(client, item, deps = {}) {
   const userInfo = data.users[item.userId] || {};
   const payload = {
     ticket: { subject: item.subject, category: item.category, closeReason: item.closeReason },
-    previousTickets: deps.previous || await previousTickets(item.userId, item.ticketId),
+    previousTickets: deps.previous || await previousTickets(item.userId, item.ticketId, item.guildId ? require('./tmtTicketConfig').isTmtGuildId(item.guildId) : null),
     previousFollowUps: (userInfo.history || []).slice(-3),
     transcript: text,
   };

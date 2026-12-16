@@ -286,7 +286,7 @@ async function fetchComprehensiveUserData(targetUserId, guild, client) {
 
   // 7. Tüm Loglar, Davalar, Biletler
   const activityLogs = UserActivityLog.getByUser(resolvedId, 100) || [];
-  const userTickets = tickets ? (tickets.find({ userId: resolvedId }) || []) : [];
+  const userTickets = tickets ? require('./tmtTicketConfig').withoutTmt(tickets.find({ userId: resolvedId }) || []) : [];
   const userCourtCases = courtCases ? (courtCases.find({ targetId: resolvedId }) || courtCases.find({ userId: resolvedId }) || []) : [];
   const userInvestigations = investigations ? (investigations.find({ targetId: resolvedId }) || investigations.find({ userId: resolvedId }) || []) : [];
   const adminNotes = dbUser?.adminNotes || [];

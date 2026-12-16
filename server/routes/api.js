@@ -356,7 +356,7 @@ router.get("/api/tickets", async (req, res) => {
 
   try {
     const discordId = req.user.discordId;
-    const ticketsArray = await Ticket.find({ userId: discordId });
+    const ticketsArray = require('../../bot/services/tmtTicketConfig').withoutTmt(await Ticket.find({ userId: discordId }));
     const tickets = sortTicketsNewestFirst(ticketsArray);
     res.json({ success: true, tickets });
   } catch (err) {
@@ -797,8 +797,8 @@ router.get("/api/tickets/staff", async (req, res) => {
   }
 
   try {
-    const ticketsArray = await Ticket.find({ status: "open" });
-    const tickets = ticketsArray.sort({ createdAt: -1 });
+    const tickets = require('../../bot/services/tmtTicketConfig').withoutTmt(await Ticket.find({ status: "open" }))
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
     res.json({ success: true, tickets });
   } catch (err) {
     res.status(500).json({ error: err.message });

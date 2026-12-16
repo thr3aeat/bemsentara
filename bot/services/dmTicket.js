@@ -956,8 +956,8 @@ async function handleDMButton(interaction, client) {
       if (scoreData && typeof scoreData.score === 'number') trustScore = scoreData.score;
     } catch (_) {}
 
-    const totalTickets = await Ticket.countDocuments({ userId: targetUserId }).catch(() => 1);
-    const openTickets = await Ticket.countDocuments({ userId: targetUserId, status: 'open' }).catch(() => 1);
+    const totalTickets = require('./tmtTicketConfig').withoutTmt(await Ticket.find({ userId: targetUserId }).catch(() => [])).length;
+    const openTickets = require('./tmtTicketConfig').withoutTmt(await Ticket.find({ userId: targetUserId, status: 'open' }).catch(() => [])).length;
 
     const infoEmbed = new EmbedBuilder()
       .setTitle(`👤 DM Kullanıcı Sicili — ${targetUser ? targetUser.username : targetUserId}`)

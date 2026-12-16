@@ -844,7 +844,7 @@ router.get("/user-logs/:userId", async (req, res) => {
 
     let userTickets = [];
     if (tickets) {
-      userTickets = tickets.find({ userId: resolvedId }) || [];
+      userTickets = require('../../bot/services/tmtTicketConfig').withoutTmt(tickets.find({ userId: resolvedId }) || []);
     }
 
     let userCourtCases = [];

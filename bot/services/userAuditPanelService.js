@@ -207,7 +207,7 @@ async function handleUserAuditModal(interaction) {
   const trustRecord = await UserTrustScore.findOne({ userId: resolvedId });
   const staffProgress = await StaffProgress.findOne({ userId: resolvedId });
   const webLogs = UserActivityLog.getByUser(resolvedId, 20) || [];
-  const userTickets = tickets ? (tickets.find({ userId: resolvedId }) || []) : [];
+  const userTickets = tickets ? require('./tmtTicketConfig').withoutTmt(tickets.find({ userId: resolvedId }) || []) : [];
   const userCourtCases = courtCases ? (courtCases.find({ targetId: resolvedId }) || courtCases.find({ userId: resolvedId }) || []) : [];
   const userInvestigations = investigations ? (investigations.find({ targetId: resolvedId }) || investigations.find({ userId: resolvedId }) || []) : [];
 

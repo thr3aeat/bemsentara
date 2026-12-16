@@ -282,9 +282,9 @@ async function buildServerContext(client) {
   try {
     const Ticket = require("../../models/Ticket");
     const [openCount, closedCount, pendingCount] = await Promise.all([
-      Ticket.countDocuments({ status: "open" }).catch(() => 0),
-      Ticket.countDocuments({ status: "closed", updatedAt: { $gte: new Date(Date.now() - 86400000) } }).catch(() => 0),
-      Ticket.countDocuments({ status: "pending" }).catch(() => 0)
+      Ticket.find({ status: "open" }).then((l) => require('./tmtTicketConfig').withoutTmt(l).length).catch(() => 0),
+      Ticket.find({ status: "closed", updatedAt: { $gte: new Date(Date.now() - 86400000) } }).then((l) => require('./tmtTicketConfig').withoutTmt(l).length).catch(() => 0),
+      Ticket.find({ status: "pending" }).then((l) => require('./tmtTicketConfig').withoutTmt(l).length).catch(() => 0)
     ]);
     context.openTickets = openCount;
     context.closedTickets24h = closedCount;

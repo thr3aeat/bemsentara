@@ -33,6 +33,11 @@ function isTmtTicket(ticket) {
   return Boolean(ticket) && isTmtGuildId(ticket.guildId);
 }
 
+/** EkoYıldız sistemleri için: TMT ticket'larını listeden çıkarır (TMT tamamen ayrı). */
+function withoutTmt(list) {
+  return (Array.isArray(list) ? list : []).filter((t) => !isTmtTicket(t));
+}
+
 // Kategori 'transfer' veya (eski ayrıştırma yüzünden) 'tmt_transfer' olarak gelebilir
 function isTransferCategory(category) {
   return norm(category).replace(/^tmt_/, '') === 'transfer';
@@ -329,6 +334,7 @@ module.exports = {
   logTmtRating,
   isTmtGuildId,
   isTmtTicket,
+  withoutTmt,
   isTransferTicket,
   resolveTicketParent,
   findTransferRole,

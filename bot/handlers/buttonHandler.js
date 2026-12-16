@@ -815,7 +815,7 @@ async function handleButtonInteraction(interaction) {
     ticket.claimedByName = interaction.user.username;
     await ticket.save();
 
-    try {
+    if (!require("../services/tmtTicketConfig").isTmtTicket(ticket)) try {
       const { addNotification } = require("../../utils/notification");
       await addNotification(ticket.userId, {
         title: "🙋 Destek Talebi Üstlenildi",
@@ -2224,7 +2224,7 @@ async function handleButtonInteraction(interaction) {
     ticket.claimedByName = interaction.user.username;
     await ticket.save();
 
-    try {
+    if (!require("../services/tmtTicketConfig").isTmtTicket(ticket)) try {
       const { addNotification } = require("../../utils/notification");
       await addNotification(ticket.userId, {
         title: "🙋 Destek Talebi Üstlenildi",
