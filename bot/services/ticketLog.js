@@ -21,8 +21,9 @@ function truncate(text, max = 1024) {
 
 /** Ticket'ın hangi sunucuya ait olduğunu belirle ve log kanalını döndür */
 async function resolveLogChannel(ticket) {
+  // isReady() gateway yeniden bağlanırken false döner; REST yine çalıştığı için sadece client varlığına bak.
   const client = getDiscordClient();
-  if (!client?.isReady()) return null;
+  if (!client) return null;
 
   // guildId ticket'ta saklıysa kullan, yoksa ana sunucu
   const guildId = ticket.guildId || TARGET_GUILD_ID;
@@ -50,10 +51,14 @@ async function resolveLogChannel(ticket) {
   if (!logChannelId) return null;
 
   try {
-    const guild = await client.guilds.fetch(guildId);
-    const channel = await guild.channels.fetch(logChannelId);
-    return channel?.isSendable() ? channel : null;
-  } catch {
+    const cached = client.channels.cache.get(logChannelId);
+    const channel = cached || await client.channels.fetch(logChannelId).catch(async () => {
+      const guild = await client.guilds.fetch(guildId);
+      return guild.channels.fetch(logChannelId);
+    });
+    return channel?.isSendable?.() ? channel : null;
+  } catch (err) {
+    console.warn(`[ticketLog] Log kanalı alınamadı (guild=${guildId}, kanal=${logChannelId}): ${err?.message || err}`);
     return null;
   }
 }
@@ -63,10 +68,10 @@ async function sendTicketLog(embed, ticket) {
     const channel = await resolveLogChannel(ticket || {});
     if (channel) {
       await channel.send({ embeds: [embed] }).catch(() => {});
-    } else if (TICKET_LOG_CHANNEL_ID) {
-      // Fallback: ana sunucu log kanalı
+    } else if (TICKET_LOG_CHANNEL_ID && !require("./tmtTicketConfig").isTmtTicket(ticket || {})) {
+      // Fallback: ana sunucu log kanalı (TMT logları EkoYıldız kanalına asla düşmez)
       const client = getDiscordClient();
-      if (client?.isReady()) {
+      if (client) {
         const guild = await client.guilds.fetch(TARGET_GUILD_ID).catch(() => null);
         if (guild) {
           const fallback = await guild.channels.fetch(TICKET_LOG_CHANNEL_ID).catch(() => null);
@@ -165,7 +170,7 @@ function logTicketMessage(ticket, { authorId, authorName, content, source }) {
  */
 async function logTicketMessages(channel, ticket) {
   const client = getDiscordClient();
-  if (!client?.isReady()) return;
+  if (!client) return;
 
   try {
     // Ticket'ın sunucusuna göre log kanalını bul

@@ -6367,7 +6367,7 @@ async function handleButtonInteraction(interaction) {
     const ticketId = customId.replace("close_ticket_", "");
     const ticket = await Ticket.findOne({ ticketId });
 
-    if (!ticket) return interaction.reply({ content: "❌ Ticket bulunamadı.", ephemeral: true });
+    if (!ticket) return interaction.reply({ content: "ℹ️ Bu ticketin kaydı artık yok; büyük ihtimalle zaten kapatıldı.", ephemeral: true }).catch(() => { });
 
     const { isTicketStaff } = require("../services/ticketPanelService");
     const canClose =
@@ -7629,9 +7629,10 @@ async function handleTicketUserPanelAction(interaction, dependencies = {}) {
 
   const ticketId = customId.replace(/^ticket_(?:user_close|staff_call|owner_info)_/, '');
   const findTicket = dependencies.findTicket || ((query) => Ticket.findOne(query));
-  const ticket = await findTicket({ ticketId });
+  let ticket = await findTicket({ ticketId });
+  if (!ticket && interaction.channelId) ticket = await findTicket({ channelId: interaction.channelId });
   if (!ticket) {
-    await interaction.reply({ content: '❌ Ticket bulunamadı.', ephemeral: true });
+    await interaction.reply({ content: 'ℹ️ Bu ticketin kaydı artık yok; büyük ihtimalle zaten kapatıldı. Sorun devam ederse yetkiliye haber verin.', ephemeral: true }).catch(() => { });
     return true;
   }
 
@@ -7645,7 +7646,13 @@ async function handleTicketUserPanelAction(interaction, dependencies = {}) {
     return true;
   }
 
-  if (customId.startsWith('ticket_user_close_')) return interaction.showModal(buildCloseReasonModal(ticketId));
+  if (customId.startsWith('ticket_user_close_')) {
+    if (ticket.status === 'closed') {
+      await interaction.reply({ content: '✅ Bu ticket zaten kapatıldı, tekrar kapatmanıza gerek yok.', ephemeral: true }).catch(() => { });
+      return true;
+    }
+    return interaction.showModal(buildCloseReasonModal(ticket.ticketId || ticketId));
+  }
 
   if (customId.startsWith('ticket_owner_info_')) {
     const openedAt = Math.floor(new Date(ticket.createdAt || Date.now()).getTime() / 1000);

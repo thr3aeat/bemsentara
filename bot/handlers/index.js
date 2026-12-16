@@ -4398,6 +4398,8 @@ function initializeDiscordHandlers(client) {
                                customId === 'whitelist' || customId === 'kick_user' || customId === 'transfer' ||
                                customId === 'tmt_transfer_open' || customId === 'tmt_support_category' ||
                                customId.startsWith('ticket_user_close_') ||
+                               customId.startsWith('close_ticket_') ||
+                               customId.startsWith('reklam_close_') ||
                                customId.startsWith('ticket_add_note_') ||
                                customId.startsWith('rate_ticket_') ||
                                customId.startsWith('tmt_tr_');

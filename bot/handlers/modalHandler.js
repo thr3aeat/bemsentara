@@ -2883,6 +2883,7 @@ async function handleSupportModal(interaction) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Ticket kapatma sebebi işleme
 // ─────────────────────────────────────────────────────────────────────────────
+const CLOSING_TICKETS = new Set();
 async function handleCloseReasonModal(interaction) {
   // Önce etkileşimi hemen defer et (3 saniye zaman aşımını ve Unknown Interaction 10062 hatasını engelle)
   await interaction.deferReply({ ephemeral: true }).catch(() => { });
@@ -2890,14 +2891,22 @@ async function handleCloseReasonModal(interaction) {
   const ticketId = interaction.customId.replace("close_reason_modal_", "");
   const reason = interaction.fields.getTextInputValue("close_reason");
 
-  const ticket = await Ticket.findOne({ ticketId });
+  if (CLOSING_TICKETS.has(ticketId)) {
+    return interaction.editReply({ content: "⏳ Bu ticket şu anda kapatılıyor, lütfen birkaç saniye bekleyin." }).catch(() => { });
+  }
+
+  let ticket = await Ticket.findOne({ ticketId });
+  if (!ticket && interaction.channelId) ticket = await Ticket.findOne({ channelId: interaction.channelId });
   if (!ticket) {
-    return interaction.editReply({ content: "❌ Ticket bulunamadı" }).catch(() => { });
+    return interaction.editReply({ content: "ℹ️ Bu ticketin kaydı artık yok; büyük ihtimalle zaten kapatıldı." }).catch(() => { });
   }
 
   if (ticket.status === "closed") {
-    return interaction.editReply({ content: "❌ Bu ticket zaten kapalı" }).catch(() => { });
+    return interaction.editReply({ content: "✅ Bu ticket zaten kapatıldı, tekrar kapatmanıza gerek yok." }).catch(() => { });
   }
+
+  CLOSING_TICKETS.add(ticketId);
+  setTimeout(() => CLOSING_TICKETS.delete(ticketId), 60 * 1000).unref?.();
 
   // Ticket'ı kapat
   ticket.status = "closed";

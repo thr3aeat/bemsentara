@@ -17,10 +17,8 @@ let currentCountingNumber = null;
 let lastCountingUser = null;
 let countingSynced = false;
 
-// Bom Game State
-let currentBomNumber = null;
-let lastBomUser = null;
-let bomSynced = false;
+// Bom Game State (kanal geçmişinden kendini onaran ortak çekirdek)
+const bomGame = require('./bomGameCore').createBomState('ekoGames');
 
 // Word Game State
 let lastWordLetter = null;
@@ -418,64 +416,6 @@ async function syncCountingFromHistory(channel, currentMsgId) {
 }
 
 /**
- * Bom oyununu kanal geçmişinden senkronize et.
- */
-async function syncBomFromHistory(channel, currentMsgId) {
-  if (bomSynced) return;
-  bomSynced = true;
-
-  try {
-    const messages = await channel.messages.fetch({ limit: 50 });
-    const sorted = [...messages.values()]
-      .filter(m => m.id !== currentMsgId)
-      .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
-
-    let foundNumber = 0;
-    let foundUser = null;
-
-    for (let i = sorted.length - 1; i >= 0; i--) {
-      const msg = sorted[i];
-      if (msg.author.bot) continue;
-
-      const content = msg.content.trim().toLowerCase();
-      const num = parseInt(content, 10);
-      if (!isNaN(num) && num > 0 && num.toString() === content) {
-        foundNumber = num;
-        foundUser = msg.author.id;
-        break;
-      }
-
-      if (content.includes("bom")) {
-        for (let j = i - 1; j >= 0; j--) {
-          const prevMsg = sorted[j];
-          if (prevMsg.author.bot) continue;
-          const prevNum = parseInt(prevMsg.content.trim(), 10);
-          if (!isNaN(prevNum) && prevNum > 0) {
-            foundNumber = prevNum + 1;
-            foundUser = msg.author.id;
-            break;
-          }
-        }
-        if (foundNumber > 0) break;
-      }
-    }
-
-    if (foundNumber > 0) {
-      currentBomNumber = foundNumber + 1;
-      lastBomUser = foundUser;
-      console.log(`[ekoGames] Bom senkronize edildi: son sayı=${foundNumber}, sıradaki=${currentBomNumber}`);
-    } else {
-      currentBomNumber = 1;
-      lastBomUser = null;
-      console.log('[ekoGames] Bom geçmişi boş, 1\'den başlıyor');
-    }
-  } catch (err) {
-    console.error('[ekoGames] Bom senkronizasyon hatası:', err.message);
-    if (currentBomNumber === null) currentBomNumber = 1;
-  }
-}
-
-/**
  * Kelime oyununu kanal geçmişinden senkronize et.
  */
 async function syncWordFromHistory(channel, currentMsgId) {
@@ -542,29 +482,10 @@ async function runCountingGame(message, client) {
  * Bom Oyunu Mantığı
  */
 async function runBomGame(message, client) {
-  await syncBomFromHistory(message.channel, message.id);
+  const res = await bomGame.judge(message);
 
-  const content = message.content.toLowerCase().trim();
-
-  if (message.author.id === lastBomUser && currentBomNumber !== 1) {
-    await message.delete().catch(() => {});
-    await showYanlisBildirim(message, 'Bom Oyunu', 'aynı kişi üst üste oynayamaz! Sıranı bekle.');
-    return true;
-  }
-
-  const isMultipleOfFive = currentBomNumber % 5 === 0;
-  let isCorrect = false;
-
-  if (isMultipleOfFive) {
-    if (content.includes('bom')) isCorrect = true;
-  } else {
-    if (content === currentBomNumber.toString()) isCorrect = true;
-  }
-
-  if (isCorrect) {
+  if (res.ok) {
     await message.react('✅').catch(() => {});
-    currentBomNumber++;
-    lastBomUser = message.author.id;
     getStats(message.author.id, 'Bom Oyunu').dogru++;
     await awardGameXPForTurn(message, 'Bom Oyunu', 24, client);
     try {
@@ -573,9 +494,12 @@ async function runBomGame(message, client) {
     } catch (err) {
       console.error('[ekoGames] Error recording BOM game play:', err.message);
     }
+  } else if (res.reason === 'same_user') {
+    await message.delete().catch(() => {});
+    await showYanlisBildirim(message, 'Bom Oyunu', 'aynı kişi üst üste oynayamaz! Sıranı bekle.');
   } else {
     await message.delete().catch(() => {});
-    const expected = isMultipleOfFive ? '**bom**' : `**${currentBomNumber}**`;
+    const expected = res.expected % 5 === 0 ? '**bom**' : `**${res.expected}**`;
     await showYanlisBildirim(message, 'Bom Oyunu', `hatalı giriş! ${expected} demen gerekiyordu. Oyun kaldığı yerden devam ediyor.`);
   }
   return true;

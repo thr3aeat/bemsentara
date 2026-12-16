@@ -2,10 +2,8 @@ const config = require("../../config");
 
 // --- In-Memory States for Games ---
 
-// Bom Game State
-let currentBomNumber = null; // null = henüz senkronize edilmedi
-let lastBomUser = null;
-let bomSyncPromise = null;
+// Bom Game State (kanal geçmişinden kendini onaran ortak çekirdek)
+const bomGame = require('./bomGameCore').createBomState('tmtGames');
 
 // Word Game State
 let lastWordLetter = null;
@@ -54,76 +52,6 @@ function addWordScore(userId, puan) {
 
 function getWordScore(userId) {
   return wordGameScores.get(userId) || 0;
-}
-
-/**
- * Bom oyununu kanal geçmişinden senkronize et.
- * Son mesajlara bakarak currentBomNumber'ı belirle.
- */
-function syncBomFromHistory(channel, currentMsgId) {
-  // Senkron bitmeden gelen diğer mesajlar da aynı promise'i bekler
-  // (önceden currentBomNumber null iken kontrol edilip hatalı siliniyordu)
-  if (!bomSyncPromise) bomSyncPromise = doSyncBom(channel, currentMsgId);
-  return bomSyncPromise;
-}
-
-async function doSyncBom(channel, currentMsgId) {
-  try {
-    // Son 50 mesajı çek (bot mesajları dahil)
-    const messages = await channel.messages.fetch({ limit: 50 });
-    // Kronolojik sırayla (eskiden yeniye)
-    const sorted = [...messages.values()]
-      .filter(m => m.id !== currentMsgId)
-      .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
-
-    let foundNumber = 0;
-    let foundUser = null;
-
-    // En yeniden eskiye doğru tara, ilk geçerli sayı veya "bom" mesajını bul
-    for (let i = sorted.length - 1; i >= 0; i--) {
-      const msg = sorted[i];
-      if (msg.author.bot) continue;
-
-      const content = msg.content.trim().toLowerCase();
-
-      // Sayı mı kontrol et
-      const num = parseInt(content, 10);
-      if (!isNaN(num) && num > 0 && num.toString() === content) {
-        foundNumber = num;
-        foundUser = msg.author.id;
-        break;
-      }
-
-      // "bom" yazılmışsa, o mesajdan önceki sayıyı bulmamız gerekiyor
-      if (content.includes("bom")) {
-        // Bu "bom" mesajından önceki sayıyı bul
-        for (let j = i - 1; j >= 0; j--) {
-          const prevMsg = sorted[j];
-          if (prevMsg.author.bot) continue;
-          const prevNum = parseInt(prevMsg.content.trim(), 10);
-          if (!isNaN(prevNum) && prevNum > 0) {
-            foundNumber = prevNum + 1; // bom'dan sonraki sayı = prevNum + 1
-            foundUser = msg.author.id;
-            break;
-          }
-        }
-        if (foundNumber > 0) break;
-      }
-    }
-
-    if (foundNumber > 0) {
-      currentBomNumber = foundNumber + 1; // Bir sonraki sayı
-      lastBomUser = foundUser;
-      console.log(`[tmtGames] Bom senkronize edildi: son sayı=${foundNumber}, sıradaki=${currentBomNumber}`);
-    } else {
-      currentBomNumber = 1;
-      lastBomUser = null;
-      console.log('[tmtGames] Bom geçmişi boş, 1\'den başlıyor');
-    }
-  } catch (err) {
-    console.error('[tmtGames] Bom senkronizasyon hatası:', err.message);
-    if (currentBomNumber === null) currentBomNumber = 1;
-  }
 }
 
 /**
@@ -218,34 +146,16 @@ async function handleTMTGames(message, client) {
 
   // 4. Bom Game
   if (channelId === TMT_BOM_CHANNEL_ID) {
-    // İlk mesajda kanal geçmişinden senkronize et
-    await syncBomFromHistory(message.channel, message.id);
-
-    const content = trLower(message.content).trim();
-
-    // Aynı kişi üst üste yazamaz
-    if (message.author.id === lastBomUser) {
+    const res = await bomGame.judge(message);
+    if (res.ok) {
+      await message.react("✅").catch(() => {});
+    } else if (res.reason === 'same_user') {
       await message.delete().catch(() => {});
       await sendTemp(message.channel, `<@${message.author.id}>, aynı kişi üst üste oynayamaz! Sıranı bekle.`, 3000);
-      return true;
-    }
-
-    const expectedNumber = currentBomNumber;
-    const isMultipleOfFive = expectedNumber % 5 === 0;
-    const isCorrect = isMultipleOfFive
-      ? content.includes("bom")
-      : content === expectedNumber.toString();
-
-    if (isCorrect) {
-      // Durumu await'ten ÖNCE güncelle; aynı anda gelen iki doğru mesaj ikisi de kabul edilmesin
-      currentBomNumber++;
-      lastBomUser = message.author.id;
-      await message.react("✅").catch(() => {});
     } else {
       await message.delete().catch(() => {});
-      const expected = isMultipleOfFive ? "bom" : expectedNumber;
+      const expected = res.expected % 5 === 0 ? "bom" : res.expected;
       await sendTemp(message.channel, `<@${message.author.id}>, hatalı giriş! **${expected}** demen gerekiyordu. Oyun kaldığı yerden devam ediyor.`, 4000);
-      // Datayı kaybetmemek için sıfırlamıyoruz
     }
     return true;
   }
