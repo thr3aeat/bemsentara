@@ -26,6 +26,88 @@ const {
 const APPEAL_GUILD_ID   = '1483482948320891074'; // Müttefik Orduları
 const APPEAL_CHANNEL_ID = '1516411840064782427'; // #itiraz-ban
 
+// ── TMT: itirazlar TMT Ban Affı Sunucusu'na gider (TMT tamamen ayrı) ─────────
+const TMT_APPEAL_GUILD_ID = '1567974420981752031'; // TMT Ban Affı Sunucusu
+const TMT_APPEAL_INVITE   = 'https://discord.gg/nxh8tqvh6';
+const TMT_APPEAL_CHANNEL_NAME = 'ban-itirazları';
+let tmtAppealChannelId = process.env.TMT_APPEAL_CHANNEL_ID || null;
+
+/** Yasak TMT ana sunucusundan veya bir TMT alt sunucusundan mı geldi? */
+function isTmtOrigin(guildId) {
+  const id = String(guildId || '');
+  try { if (require('./tmtTicketConfig').isTmtGuildId(id)) return true; } catch (_) {}
+  try { if (require('../config/tmtSubServers').getTmtSubServer(id)) return true; } catch (_) {}
+  return false;
+}
+
+/** TMT'ye ait tüm sunucular (ana + alt sunucular). */
+function tmtGuildIds() {
+  const ids = new Set();
+  try { const { TMT_GUILD_ID } = require('../../config'); if (TMT_GUILD_ID) ids.add(String(TMT_GUILD_ID)); } catch (_) {}
+  try { for (const s of require('../config/tmtSubServers').TMT_SUB_SERVERS) ids.add(String(s.guildId)); } catch (_) {}
+  return [...ids];
+}
+
+/** Ban Affı Sunucusu'ndaki itiraz kanalı: ayar → kayıt → isimle bul → yoksa yetkililere özel oluştur. */
+async function getTmtAppealChannel(client) {
+  if (tmtAppealChannelId) {
+    const ch = await client.channels.fetch(tmtAppealChannelId).catch(() => null);
+    if (ch) return ch;
+  }
+  let meta = null;
+  try {
+    const { appMeta } = require('../../models/Store');
+    meta = appMeta ? appMeta.findOne({ key: 'tmtAppealChannel' }) : null;
+    if (meta?.channelId) {
+      const ch = await client.channels.fetch(meta.channelId).catch(() => null);
+      if (ch) { tmtAppealChannelId = ch.id; return ch; }
+    }
+  } catch (_) {}
+
+  const guild = await client.guilds.fetch(TMT_APPEAL_GUILD_ID).catch(() => null);
+  if (!guild) return null;
+  const channels = await guild.channels.fetch().catch(() => null);
+  let ch = channels && [...channels.values()].find((c) => c && c.isTextBased?.() && /itiraz|ban-?af/i.test(c.name));
+  if (!ch) {
+    const { PermissionFlagsBits } = require('discord.js');
+    const MOD = PermissionFlagsBits.BanMembers | PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.KickMembers;
+    const roles = await guild.roles.fetch().catch(() => null);
+    const modRoles = roles ? [...roles.values()].filter((r) => r.id !== guild.id && !r.managed && (r.permissions.bitfield & MOD) !== 0n) : [];
+    ch = await guild.channels.create({
+      name: TMT_APPEAL_CHANNEL_NAME,
+      topic: 'TMT ban itirazları — kullanıcıların DM üzerinden gönderdiği itiraz formları buraya düşer.',
+      permissionOverwrites: [
+        { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+        ...modRoles.map((r) => ({ id: r.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] })),
+      ],
+    }).catch((err) => { console.warn('[banAppeal] TMT itiraz kanalı oluşturulamadı:', err.message); return null; });
+  }
+  if (!ch) return null;
+  tmtAppealChannelId = ch.id;
+  try {
+    const { appMeta, saveStoreNow } = require('../../models/Store');
+    if (meta) { meta.channelId = ch.id; meta.save(); } else if (appMeta) appMeta.create({ key: 'tmtAppealChannel', channelId: ch.id });
+    saveStoreNow();
+  } catch (_) {}
+  return ch;
+}
+
+/** Yasağın geldiği sunucuya göre itiraz kanalı. */
+async function resolveAppealChannel(client, originGuildId) {
+  if (isTmtOrigin(originGuildId)) return getTmtAppealChannel(client);
+  return client.channels.fetch(APPEAL_CHANNEL_ID).catch(() => null);
+}
+
+function isAppealChannel(channelId) {
+  return channelId === APPEAL_CHANNEL_ID || (tmtAppealChannelId && channelId === tmtAppealChannelId);
+}
+
+/** Karar butonlarını yalnızca ban/atma yetkisi olanlar kullanabilir. */
+function canDecide(member) {
+  const { PermissionFlagsBits } = require('discord.js');
+  return Boolean(member?.permissions?.has?.(PermissionFlagsBits.BanMembers) || member?.permissions?.has?.(PermissionFlagsBits.Administrator));
+}
+
 // In-memory: aktif DM köprüleri { userId → { channelId, messageId, guildId } }
 const activeDmBridges = new Map();
 
@@ -93,6 +175,7 @@ async function sendAppealDM(user, guildName, guildId, reason, type = 'ban') {
     const TypographyHelper = require('../utils/typographyHelper');
     const typeLabels  = { ban: '🔨 Yasaklandınız', kick: '👢 Atıldınız', honeypot: '🍯 Tuzak Kanalı — Atıldınız' };
     const typeColors  = { ban: 0xff4444, kick: 0xff9500, honeypot: 0xff6b6b };
+    const tmt = isTmtOrigin(guildId);
 
     const payload = {
       flags: C.FLAGS,
@@ -102,12 +185,16 @@ async function sendAppealDM(user, guildName, guildId, reason, type = 'ban') {
           C.section(
             `**${guildName}** sunucusundan ${type === 'ban' ? 'yasaklandınız' : 'atıldınız'}.\n\n` +
             `📋 **Gerekçe:**\n${TypographyHelper.quote(reason || 'Belirtilmedi')}\n\n` +
-            `Bu kararın hatalı olduğunu düşünüyorsanız **İtiraz Formunu** doldurabilirsiniz.`
+            `Bu kararın hatalı olduğunu düşünüyorsanız **İtiraz Formunu** doldurabilirsiniz.` +
+            (tmt
+              ? `\n\n🕊️ İtirazınız **TMT Ban Affı Sunucusu**'ndaki yetkililer tarafından incelenir. ` +
+                `Süreci takip etmek ve yetkililerle görüşmek için katılabilirsiniz: ${TMT_APPEAL_INVITE}`
+              : '')
           ),
           C.separator(true),
           C.text(`🏠 **Sunucu:** ${guildName} | ⏱️ <t:${Math.floor(Date.now() / 1000)}:F>`),
           C.separator(false),
-          C.text(TypographyHelper.subtext('Sentara Ban & Ceza İtiraz Sistemi • Otomatik İletim')),
+          C.text(TypographyHelper.subtext(tmt ? 'TMT Ban Affı Sistemi • Otomatik İletim' : 'Sentara Ban & Ceza İtiraz Sistemi • Otomatik İletim')),
           C.actionRow([{
             custom_id: `ban_appeal_${guildId}_${type}`,
             label: '📝 İtiraz Formunu Doldur',
@@ -183,7 +270,7 @@ async function handleAppealModalSubmit(interaction, client) {
     if (g) guildName = g.name;
   } catch (_) {}
 
-  const appealChannel = await client.channels.fetch(APPEAL_CHANNEL_ID).catch(() => null);
+  const appealChannel = await resolveAppealChannel(client, guildId);
   if (!appealChannel) {
     await interaction.reply({ content: '❌ İtiraz kanalı bulunamadı, lütfen daha sonra tekrar deneyin.', ephemeral: true });
     return true;
@@ -196,7 +283,7 @@ async function handleAppealModalSubmit(interaction, client) {
 
   // Canlı DM köprüsü için kaydet
   activeDmBridges.set(interaction.user.id, {
-    channelId: APPEAL_CHANNEL_ID,
+    channelId: appealChannel.id,
     messageId: sent.id,
     guildId,
     type,
@@ -207,11 +294,12 @@ async function handleAppealModalSubmit(interaction, client) {
   });
 
   await interaction.reply({
-    content: '✅ **İtirazınız başarıyla gönderildi!**\n\nYetkililer inceleyecek ve size geri dönüş yapacaktır.\n\n💬 Yetkililer sizinle iletişime geçmek isterse bu DM üzerinden mesaj alacaksınız.',
+    content: '✅ **İtirazınız başarıyla gönderildi!**\n\nYetkililer inceleyecek ve size geri dönüş yapacaktır.\n\n💬 Yetkililer sizinle iletişime geçmek isterse bu DM üzerinden mesaj alacaksınız.' +
+      (isTmtOrigin(guildId) ? `\n\n🕊️ Süreci **TMT Ban Affı Sunucusu**'ndan da takip edebilirsiniz: ${TMT_APPEAL_INVITE}` : ''),
     ephemeral: true,
   });
 
-  console.log(`[banAppeal] İtiraz iletildi: ${interaction.user.tag} → ${APPEAL_CHANNEL_ID}`);
+  console.log(`[banAppeal] İtiraz iletildi: ${interaction.user.tag} → ${appealChannel.id}`);
   return true;
 }
 
@@ -239,6 +327,13 @@ async function handleAppealDecisionButton(interaction, client) {
   const sepIdx = rest.indexOf('_');
   const userId  = rest.substring(0, sepIdx);
   const guildId = rest.substring(sepIdx + 1);
+
+  if (!canDecide(interaction.member)) {
+    const msg = { content: '❌ İtirazlar hakkında yalnızca **üyeleri yasaklama yetkisi** olan yetkililer işlem yapabilir.', ephemeral: true };
+    if (interaction.deferred || interaction.replied) await interaction.followUp(msg).catch(() => {});
+    else await interaction.reply(msg).catch(() => {});
+    return true;
+  }
 
   // ── Soru Sor ───────────────────────────────────────────────────────────────
   if (isAsk) {
@@ -307,7 +402,7 @@ async function handleAppealDecisionButton(interaction, client) {
       } catch (_) {}
 
       // Mesaj geçmişi (itiraz kanalında o kullanıcıdan mesaj varsa)
-      const appealCh = await client.channels.fetch(APPEAL_CHANNEL_ID).catch(() => null);
+      const appealCh = interaction.channel || await client.channels.fetch(interaction.channelId).catch(() => null);
       if (appealCh) {
         const msgs = await appealCh.messages.fetch({ limit: 50 }).catch(() => null);
         if (msgs) {
@@ -354,7 +449,7 @@ async function handleAppealDecisionButton(interaction, client) {
       }).catch(() => {});
 
       activeDmBridges.set(userId, {
-        channelId: APPEAL_CHANNEL_ID,
+        channelId: interaction.channelId,
         messageId: interaction.message?.id,
         guildId,
         modId: interaction.user.id,
@@ -362,7 +457,7 @@ async function handleAppealDecisionButton(interaction, client) {
       });
 
       await interaction.editReply({
-        content: `✅ **Canlı DM köprüsü açıldı!**\n\n<@${userId}> kullanıcısı artık bu DM üzerinden mesaj gönderebilir. Yanıtları #itiraz-ban kanalına düşecek.\n\n> Köprüyü kapatmak için \`-appealclose ${userId}\` komutunu kullanın.`,
+        content: `✅ **Canlı DM köprüsü açıldı!**\n\n<@${userId}> kullanıcısı artık bu DM üzerinden mesaj gönderebilir. Yanıtları bu kanala düşecek.\n\n> Köprüyü kapatmak için \`-appealclose ${userId}\` komutunu kullanın.`,
       });
     } catch (err) {
       console.error('[banAppeal] dm_bridge error:', err.message);
@@ -377,9 +472,17 @@ async function handleAppealDecisionButton(interaction, client) {
       await interaction.deferUpdate().catch(() => {});
     }
     try {
-      const guild = await client.guilds.fetch(guildId).catch(() => null);
-      if (guild) {
-        await guild.bans.remove(userId, `İtiraz kabul edildi — Yetkili: ${interaction.user.tag}`).catch(() => {});
+      // TMT yasağıysa TMT'nin tüm sunucularındaki (ana + alt) yasak kaldırılır.
+      const targets = isTmtOrigin(guildId) ? [...new Set([guildId, ...tmtGuildIds()])] : [guildId];
+      const unbannedFrom = [];
+      for (const gid of targets) {
+        const g = await client.guilds.fetch(gid).catch(() => null);
+        if (!g) continue;
+        const removed = await g.bans.remove(userId, `İtiraz kabul edildi — Yetkili: ${interaction.user.tag}`).then(() => true).catch(() => false);
+        if (removed) unbannedFrom.push(g.name);
+      }
+      if (unbannedFrom.length) {
+        await interaction.followUp({ content: `🔓 Yasak kaldırıldı: ${unbannedFrom.join(', ')}`, ephemeral: true }).catch(() => {});
       }
 
       const user = await client.users.fetch(userId).catch(() => null);
@@ -528,7 +631,7 @@ async function handleAppealModalExtras(interaction, client) {
 
       // Kullanıcının cevabı iletebilmesi için köprüyü aktifleştir
       activeDmBridges.set(userId, {
-        channelId: APPEAL_CHANNEL_ID,
+        channelId: interaction.channelId,
         messageId: interaction.message?.id,
         guildId,
         modId: interaction.user.id,
@@ -536,7 +639,7 @@ async function handleAppealModalExtras(interaction, client) {
       });
 
       // Kanala soru sorulduğunu bildir
-      const appealCh = await client.channels.fetch(APPEAL_CHANNEL_ID).catch(() => null);
+      const appealCh = interaction.channel || await client.channels.fetch(interaction.channelId).catch(() => null);
       if (appealCh) {
         await appealCh.send({
           content: `❓ **${interaction.user.tag}** → <@${userId}> kullanıcısına soru iletildi:\n> ${question}\n\n*Kullanıcının cevabı buraya düşecek.*`,
@@ -591,7 +694,7 @@ async function handleAppealDmBridge(message, client) {
 async function handleAppealChannelBridge(message, client) {
   // Sadece itiraz kanalındaki mesajlar, bot değil
   if (!message.guild) return false;
-  if (message.channel.id !== APPEAL_CHANNEL_ID) return false;
+  if (!isAppealChannel(message.channel.id)) return false;
   if (message.author.bot) return false;
   // Sadece - prefix ile başlayan bridge mesajları: -dm {userId} {mesaj}
   if (!message.content.startsWith('-dm ')) return false;
@@ -644,4 +747,8 @@ module.exports = {
   activeDmBridges,
   APPEAL_CHANNEL_ID,
   APPEAL_GUILD_ID,
+  TMT_APPEAL_GUILD_ID,
+  TMT_APPEAL_INVITE,
+  isTmtOrigin,
+  getTmtAppealChannel,
 };

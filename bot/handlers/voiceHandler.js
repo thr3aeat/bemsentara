@@ -11,6 +11,23 @@ function initializeVoiceAndBanHandlers(client) {
     } else {
       logBanAdd(ban);
     }
+    // TMT (ana + alt sunucular) EkoYıldız'dan tamamen ayrı: site banı / EkoYıldız soruşturması yok,
+    // itiraz TMT Ban Affı Sunucusu'na gider.
+    const { isTmtOrigin } = require("../services/banAppeal");
+    const tmtBan = isTmtOrigin(ban.guild.id);
+    if (tmtBan) {
+      try {
+        // Honeypot kendi DM'ini (kendi yasağını kaldırma / itiraz) zaten gönderiyor.
+        if (!String(ban.reason || "").startsWith("Honeypot:")) {
+          const { sendAppealDM } = require("../services/banAppeal");
+          await sendAppealDM(ban.user, ban.guild.name, ban.guild.id, ban.reason || "Belirtilmedi", "ban");
+        }
+      } catch (err) {
+        console.warn("[guildBanAdd] TMT itiraz DM gönderilemedi:", err.message);
+      }
+      return;
+    }
+
     let dbUser = null;
     try {
       const User = require("../../models/User");
