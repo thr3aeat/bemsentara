@@ -220,6 +220,42 @@ function isActive(member) {
   return Boolean(st && st !== 'offline');
 }
 
+function fmtDuration(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 60) return `${min} dakikadır`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h} saattir`;
+  return `${Math.floor(h / 24)} gündür`;
+}
+
+const NUDGE1_MARK = '⏳ Bu transfer başvurusu';
+const NUDGE2_MARK = '🚨 Başvuru';
+const RANK_MARK = '🎖️ Bu başvuru';
+
+/**
+ * Durum kanal geçmişinden okunur (yeniden başlatma/yayında kaybolmaz):
+ * - Talep sahibi dışında bir insan yazdıysa başvuru yanıtlanmış sayılır.
+ * - Bot aynı hatırlatmayı daha önce attıysa tekrar atmaz.
+ */
+async function channelState(client, channel, t) {
+  const msgs = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+  const list = msgs ? [...msgs.values()] : [];
+  const me = client.user?.id;
+  const human = list
+    .filter((m) => !m.author?.bot && String(m.author?.id) !== String(t.userId))
+    .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+  const botMsgs = list.filter((m) => m.author?.bot && (!me || m.author.id === me));
+  const lastWith = (mark) => botMsgs.filter((m) => (m.content || '').includes(mark))
+    .sort((a, b) => b.createdTimestamp - a.createdTimestamp)[0] || null;
+  return {
+    firstHumanReplyAt: human[0] ? new Date(human[0].createdTimestamp) : null,
+    nudge1: lastWith(NUDGE1_MARK),
+    nudge2: lastWith(NUDGE2_MARK),
+    rank: lastWith(RANK_MARK),
+    fetched: Boolean(msgs),
+  };
+}
+
 async function watchTick(client) {
   const Ticket = require('../../models/Ticket');
   const cfg = tmtCfg();
@@ -229,61 +265,66 @@ async function watchTick(client) {
   for (const t of open) {
     if (!cfg.isTmtTicket(t) || !cfg.isTransferTicket(t) || !t.channelId) continue;
     const age = now - new Date(t.createdAt || now).getTime();
-    const answered = Boolean(t.firstStaffResponseAt || t.claimedBy || t.transferStatus);
-    let changed = false;
+    const needsSla = !t.firstStaffResponseAt && !t.transferStatus && age >= FIRST_NUDGE_MS;
+    const needsRank = t.transferStatus === 'accepted' && t.acceptedAt &&
+      now - new Date(t.acceptedAt).getTime() >= RANK_REMIND_AFTER_MS;
+    if (!needsSla && !needsRank) continue;
 
     const channel = await client.channels.fetch(t.channelId).catch(() => null);
     if (!channel?.isTextBased?.()) continue;
+    const st = await channelState(client, channel, t);
+    if (!st.fetched) continue; // geçmiş okunamadıysa risk alma, tekrar mesaj atma
     const role = cfg.findTransferRole(channel.guild);
+    let changed = false;
 
-    // 1) İlk yanıt gecikmesi
-    if (!answered && age >= FIRST_NUDGE_MS && !t.slaNudge1At) {
-      await channel.send({
-        content:
-          `${role ? `<@&${role.id}> ` : ''}⏳ Bu transfer başvurusu **${Math.round(age / 60000)} dakikadır** yanıt bekliyor.\n` +
-          `<@${t.userId}>, başvurun sırada, merak etme! Yetkililer şu an yoğun veya çevrimdışı olabilir. ` +
-          'Bu sürede rütbe SS\'ini bu kanala atarsan değerlendirme hızlanır.',
-        allowedMentions: { roles: role ? [role.id] : [], users: [t.userId] },
-      }).catch(() => {});
-      t.slaNudge1At = new Date();
+    if (needsSla && st.firstHumanReplyAt) {
+      t.firstStaffResponseAt = st.firstHumanReplyAt;
       changed = true;
-    }
-    if (!answered && age >= SECOND_NUDGE_MS && !t.slaNudge2At) {
-      let dmCount = 0;
-      if (role) {
-        const members = await channel.guild.members.fetch({ withPresences: true }).catch(() => null);
-        const officers = [...(members || channel.guild.members.cache).values()].filter((m) => !m.user.bot && m.roles.cache.has(role.id));
-        const targets = officers.filter(isActive).length ? officers.filter(isActive) : officers;
-        for (const m of targets.slice(0, 10)) {
-          const ok = await m.send({
-            content: `⏰ TMT'de **${Math.round(age / 3600000)} saattir** yanıtsız bir transfer başvurusu var: <#${t.channelId}>\nKullanıcı soğumadan bakabilir misin?`,
-          }).catch(() => null);
-          if (ok) dmCount++;
+    } else if (needsSla) {
+      if (age >= SECOND_NUDGE_MS && !st.nudge2) {
+        let dmCount = 0;
+        if (role) {
+          const members = await channel.guild.members.fetch({ withPresences: true }).catch(() => null);
+          const officers = [...(members || channel.guild.members.cache).values()].filter((m) => !m.user.bot && m.roles.cache.has(role.id));
+          const targets = officers.filter(isActive).length ? officers.filter(isActive) : officers;
+          for (const m of targets.slice(0, 10)) {
+            const ok = await m.send({
+              content: `⏰ TMT'de **${fmtDuration(age)}** yanıtsız bir transfer başvurusu var: <#${t.channelId}>\nKullanıcı soğumadan bakabilir misin?`,
+            }).catch(() => null);
+            if (ok) dmCount++;
+          }
         }
+        await channel.send({
+          content:
+            `${role ? `<@&${role.id}> ` : ''}${NUDGE2_MARK} **${fmtDuration(age)}** yanıtsız. Transfer yetkililerine DM ile hatırlatıldı (${dmCount} kişi).` +
+            (st.nudge1 ? '' : `\n<@${t.userId}>, başvurun sırada, merak etme! Bu sürede rütbe SS'ini bu kanala atarsan değerlendirme hızlanır.`),
+          allowedMentions: { roles: role ? [role.id] : [], users: st.nudge1 ? [] : [t.userId] },
+        }).catch(() => {});
+        changed = true;
+      } else if (age < SECOND_NUDGE_MS && !st.nudge1) {
+        await channel.send({
+          content:
+            `${role ? `<@&${role.id}> ` : ''}${NUDGE1_MARK} **${fmtDuration(age)}** yanıt bekliyor.\n` +
+            `<@${t.userId}>, başvurun sırada, merak etme! Yetkililer şu an yoğun veya çevrimdışı olabilir. ` +
+            'Bu sürede rütbe SS\'ini bu kanala atarsan değerlendirme hızlanır.',
+          allowedMentions: { roles: role ? [role.id] : [], users: [t.userId] },
+        }).catch(() => {});
+        changed = true;
       }
-      await channel.send({
-        content: `${role ? `<@&${role.id}> ` : ''}🚨 Başvuru **2 saati aştı** ve hâlâ yanıtsız. Transfer yetkililerine DM ile hatırlatıldı (${dmCount} kişi).`,
-        allowedMentions: { roles: role ? [role.id] : [] },
-      }).catch(() => {});
-      t.slaNudge2At = new Date();
-      changed = true;
     }
 
-    // 2) Kabul edildi ama rütbe verilmedi
-    if (t.transferStatus === 'accepted' && t.acceptedAt) {
+    if (needsRank) {
       const since = now - new Date(t.acceptedAt).getTime();
-      const last = t.rankRemindAt ? now - new Date(t.rankRemindAt).getTime() : Infinity;
-      if (since >= RANK_REMIND_AFTER_MS && last >= RANK_REMIND_EVERY_MS) {
+      const lastAt = st.rank ? st.rank.createdTimestamp : 0;
+      if (now - lastAt >= RANK_REMIND_EVERY_MS) {
         const who = t.acceptedBy || t.claimedBy;
         await channel.send({
           content:
-            `${who ? `<@${who}> ` : ''}${role ? `<@&${role.id}> ` : ''}🎖️ Bu başvuru **${Math.round(since / 3600000)} saat önce kabul edildi** ` +
+            `${who ? `<@${who}> ` : ''}${role ? `<@&${role.id}> ` : ''}${RANK_MARK} **${fmtDuration(since).replace(/(dır|tir|dür)$/, '')} önce kabul edildi** ` +
             `ama rütbe (**${t.transferRank || '?'}**) henüz verildi olarak işaretlenmedi. Rütbeyi verip **Rütbe Verildi** butonuna basın; ` +
             'bekleyen kullanıcılar soğuyup ayrılabiliyor.',
           allowedMentions: { users: who ? [who] : [], roles: role ? [role.id] : [] },
         }).catch(() => {});
-        t.rankRemindAt = new Date();
-        changed = true;
       }
     }
 
