@@ -2914,6 +2914,7 @@ async function handleCloseReasonModal(interaction) {
   ticket.closeReason = reason;
   ticket.closedBy = interaction.user.id;
   ticket.closedByName = interaction.user.username;
+  ticket.closePending = true; // Discord tarafı bitince temizlenir; yarım kalırsa kurtarma tamamlar
   await ticket.save();
 
   // TMT ticketleri EkoYıldız personel sistemine (mod puanı, ticket görevi, istatistik) dahil değil.
@@ -2998,59 +2999,106 @@ async function handleCloseReasonModal(interaction) {
     return null;
   }
 
-  try {
-    // Ticket'ın hangi sunucuda olduğunu belirle
-    const guildId = ticket.guildId || TARGET_GUILD_ID;
-    const guild = await interaction.client.guilds.fetch(guildId);
-    const channel = await guild.channels.fetch(ticket.channelId).catch(() => null);
+  await finalizeTicketClose(interaction.client, ticket, {
+    closedBy: interaction.user.id,
+    closedByName: interaction.user.username,
+    reason,
+    isTmtClose,
+  });
 
-    // 1) Kanal mesajlarını log kanalına gönder
+  return null;
+}
+
+/**
+ * Kapatmanın Discord tarafı: log, DM, kanalı kapalı kategorisine taşıma.
+ * Bot bu sırada yeniden başlarsa (deploy) yarım kalabilir; bu yüzden ayrı ve tekrar çağrılabilir.
+ * Bittiğinde ticket.closeFinalizedAt işaretlenir.
+ */
+const FINALIZING = new Set();
+async function finalizeTicketClose(client, ticket, { closedBy, closedByName, reason, isTmtClose, recovered = false } = {}) {
+  if (!ticket || FINALIZING.has(ticket.ticketId)) return false;
+  FINALIZING.add(ticket.ticketId);
+  if (isTmtClose === undefined) isTmtClose = require("../services/tmtTicketConfig").isTmtTicket(ticket);
+  closedBy = closedBy || ticket.closedBy;
+  closedByName = closedByName || ticket.closedByName || 'Yetkili';
+  reason = reason || ticket.closeReason || 'Belirtilmedi';
+  try {
+    const guildId = ticket.guildId || TARGET_GUILD_ID;
+    const guild = await client.guilds.fetch(guildId);
+    const channel = await guild.channels.fetch(ticket.channelId).catch(() => null);
     const { logTicketClosed, logTicketMessages } = require("../services/ticketLog");
 
-    if (channel) {
-      await logTicketMessages(channel, ticket);
+    if (!recovered) {
+      // 1) Kanal mesajlarını log kanalına gönder (uzun sürse de kapatmayı bekletmesin)
+      if (channel) logTicketMessages(channel, ticket).catch(() => { });
+      // 2) Ticket kapanma kaydı
+      logTicketClosed(ticket, { closedBy, closedByName, reason, source: "Discord Kapat Butonu" });
+      // 3) Ticket sahibine DM + güven logu
+      try {
+        const { sendTicketCloseRatingDM } = require("../services/ticketRatingService");
+        await sendTicketCloseRatingDM(ticket, closedByName, reason, client);
+        if (!isTmtClose) {
+          const { logTrustUserActivity } = require("../services/security/trustScoreService");
+          logTrustUserActivity(client, ticket.userId, "Bilet Kapatıldı", `\`${ticket.ticketId}\` numaralı bilet kapatıldı.\n**Kapatan:** ${closedByName}\n**Sebep:** ${reason || 'Belirtilmedi'}`, "🔒", 0xef4444);
+        }
+      } catch (dmErr) {
+        console.warn("[closeTicket] DM veya Log hatası:", dmErr.message);
+      }
     }
 
-    // 2) Ticket kapanma kaydını log kanalına gönder
-    logTicketClosed(ticket, {
-      closedBy: interaction.user.id,
-      closedByName: interaction.user.username,
-      reason,
-      source: "Discord Kapat Butonu",
-    });
-
-    // 3) Ticket sahibine DM ve değerlendirme butonlarını gönder + Güven Kanalına Log At
-    try {
-      const { sendTicketCloseRatingDM } = require("../services/ticketRatingService");
-      const { logTrustUserActivity } = require("../services/security/trustScoreService");
-      await sendTicketCloseRatingDM(ticket, interaction.user.username, reason, interaction.client);
-      if (!isTmtClose) logTrustUserActivity(interaction.client, ticket.userId, "Bilet Kapatıldı", `\`${ticket.ticketId}\` numaralı bilet kapatıldı.\n**Kapatan:** ${interaction.user.username}\n**Sebep:** ${reason || 'Belirtilmedi'}`, "🔒", 0xef4444);
-    } catch (dmErr) {
-      console.warn("[closeTicket] DM veya Log hatası:", dmErr.message);
-    }
-
-    // 4) Kanalı kapat (izinleri kaldır ve kapatıldı mesajı gönder)
+    // 4) Kanalı kapalı kategorisine taşı ve sahibinden gizle
     if (channel) {
       const closeEmbed = new EmbedBuilder()
         .setTitle("🔒 Ticket Kapatıldı")
         .setDescription(
-          `**Kapatan:** ${interaction.user.username}\n**Sebep:** ${reason}\n\n` +
+          `**Kapatan:** ${closedByName}\n**Sebep:** ${reason}\n\n` +
           `Kanal **Kapatılan Ticketler** kategorisine taşındı. 30 gün içinde yeniden açılmazsa otomatik silinir.`
         )
         .setColor(0xed4245)
         .setTimestamp();
-
-      await channel.send({ embeds: [closeEmbed] });
-      // Kapalı kategorisine taşı ve sahibinden gizle (30 gün sonra otomatik silinir)
+      await channel.send({ embeds: [closeEmbed] }).catch(() => { });
       const { archiveClosedTicket } = require("../services/closedTicketArchive");
       await archiveClosedTicket(channel, ticket);
+    } else {
+      ticket.channelDeleted = true;
     }
-
+    ticket.closeFinalizedAt = new Date();
+    ticket.closePending = false;
+    await ticket.save();
+    if (recovered) console.log(`[closeTicket] Yarım kalan kapatma tamamlandı: ${ticket.ticketId}`);
+    return true;
   } catch (err) {
-    console.error("[closeTicket] Hata:", err);
+    console.error(`[closeTicket] ${ticket.ticketId} kapatılamadı:`, err?.message || err);
+    return false;
+  } finally {
+    FINALIZING.delete(ticket.ticketId);
   }
+}
 
-  return null;
+/**
+ * Kayıtta kapalı ama kanalı hâlâ açık duran ticketleri tamamlar (ör. deploy sırasında yarım kalanlar).
+ */
+async function recoverUnfinishedCloses(client) {
+  const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const tickets = await Ticket.find({ status: "closed" });
+  let fixed = 0;
+  for (const t of tickets || []) {
+    if (!t.closePending || t.closeFinalizedAt || t.channelDeleted || !t.channelId) continue;
+    if (!t.closedAt || new Date(t.closedAt).getTime() < cutoff) continue;
+    if (t.guildId === require("../../config").GUILD2_ID) continue; // EkoYıldız e-posta arşivi ayrı akış
+    try {
+      const guild = await client.guilds.fetch(t.guildId || TARGET_GUILD_ID).catch(() => null);
+      const channel = guild && await guild.channels.fetch(t.channelId).catch(() => null);
+      if (!channel) { t.channelDeleted = true; t.closePending = false; t.closeFinalizedAt = new Date(); await t.save(); continue; }
+      const { isClosedCategory } = require("../services/closedTicketArchive");
+      if (isClosedCategory(channel.parent)) { t.closePending = false; t.closeFinalizedAt = new Date(); await t.save(); continue; }
+      if (await finalizeTicketClose(client, t, { recovered: true })) fixed++;
+    } catch (e) {
+      console.warn(`[closeTicket] Kurtarma hatası ${t.ticketId}: ${e?.message || e}`);
+    }
+  }
+  if (fixed) console.log(`[closeTicket] ${fixed} yarım kalan ticket kapatması tamamlandı.`);
+  return fixed;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3176,4 +3224,6 @@ async function handleRatingModal(interaction) {
   });
 }
 
-module.exports = { handleModalSubmit, ensureStaffProgressShape };
+module.exports = {
+  finalizeTicketClose,
+  recoverUnfinishedCloses, handleModalSubmit, ensureStaffProgressShape };

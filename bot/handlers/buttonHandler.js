@@ -6378,6 +6378,7 @@ async function handleButtonInteraction(interaction) {
     if (!canClose) return interaction.reply({ content: "❌ Bunu yapmaya yetkili değilsiniz.", ephemeral: true });
 
     if (ticket.status === "closed") {
+      if (await finishHalfClosedTicket(interaction, ticket)) return;
       try {
         await interaction.reply({ content: "⏳ Bu ticket zaten kapatılmış. Kanal siliniyor...", ephemeral: true });
         setTimeout(() => interaction.channel?.delete("Ticket zaten kapatılmış, kanal siliniyor.").catch(console.error), 1000);
@@ -7623,6 +7624,18 @@ async function handleModeratorDashboard(interaction) {
 // Inject into main handler
 const originalHandler = handleButtonInteraction;
 
+// Kayıtta kapalı ama kanalı hâlâ açıkta duran ticketi (yarım kalmış kapatma) tamamlar.
+async function finishHalfClosedTicket(interaction, ticket) {
+  const { isClosedCategory } = require('../services/closedTicketArchive');
+  if (ticket.closeFinalizedAt || isClosedCategory(interaction.channel?.parent)) return false;
+  if (ticket.guildId && ticket.guildId === require('../../config').GUILD2_ID) return false;
+  await interaction.reply({ content: '⏳ Önceki kapatma yarım kalmış, şimdi tamamlanıyor...', ephemeral: true }).catch(() => { });
+  const { finalizeTicketClose } = require('./modalHandler');
+  const ok = await finalizeTicketClose(interaction.client, ticket, { recovered: true });
+  await interaction.editReply({ content: ok ? '✅ Ticket kapatıldı.' : '❌ Ticket kapatılamadı, yetkililere haber verildi.' }).catch(() => { });
+  return true;
+}
+
 async function handleTicketUserPanelAction(interaction, dependencies = {}) {
   const customId = interaction?.customId || '';
   if (!/^ticket_(user_close|staff_call|owner_info)_/.test(customId)) return false;
@@ -7648,6 +7661,7 @@ async function handleTicketUserPanelAction(interaction, dependencies = {}) {
 
   if (customId.startsWith('ticket_user_close_')) {
     if (ticket.status === 'closed') {
+      if (await finishHalfClosedTicket(interaction, ticket)) return true;
       await interaction.reply({ content: '✅ Bu ticket zaten kapatıldı, tekrar kapatmanıza gerek yok.', ephemeral: true }).catch(() => { });
       return true;
     }

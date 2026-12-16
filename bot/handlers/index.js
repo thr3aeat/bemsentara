@@ -250,6 +250,10 @@ function initializeDiscordHandlers(client) {
       require("../services/robloxGroupManager").ensureRobloxManagementMenu(client)
         .catch(err => console.error("[TMT RobloxMenu] panel:", err.message));
       require("../services/tmtTransferFlowService").startTransferWatch(client);
+      // Deploy/yeniden başlatma sırasında yarım kalan ticket kapatmalarını tamamla (açılışta ve 10 dk'da bir)
+      const runRecover = () => require("./modalHandler").recoverUnfinishedCloses(client).catch((e) => console.warn("[closeTicket] Kurtarma:", e?.message || e));
+      runRecover();
+      setInterval(runRecover, 10 * 60 * 1000).unref?.();
       require("../services/tmtSubServerSyncService").ensureTmtSubServerVerifyPanels(client)
         .catch(err => console.error("[TMT SubVerify] hata:", err.message));
     }, 12000);

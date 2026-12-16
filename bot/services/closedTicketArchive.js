@@ -7,24 +7,36 @@ const { ChannelType, PermissionFlagsBits } = require('discord.js');
 
 const CATEGORY_NAME = '🔒 KAPATILAN TİCKETLER';
 
+const CATEGORY_LIMIT = 50; // Discord: bir kategoride en fazla 50 kanal
+
+function isClosedCategory(c) {
+  return c?.type === ChannelType.GuildCategory && String(c.name || '').startsWith(CATEGORY_NAME);
+}
+
+// Dolu olmayan bir kapalı kategori döndürür; hepsi doluysa yenisini ("... 2", "... 3") açar.
 async function getClosedCategory(guild) {
-  const existing = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name === CATEGORY_NAME);
-  if (existing) return existing;
+  const cats = [...guild.channels.cache.filter(isClosedCategory).values()]
+    .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const childCount = (cat) => guild.channels.cache.filter(ch => ch.parentId === cat.id).size;
+  const free = cats.find(c => childCount(c) < CATEGORY_LIMIT);
+  if (free) return free;
+  const name = cats.length ? `${CATEGORY_NAME} ${cats.length + 1}` : CATEGORY_NAME;
   return guild.channels.create({
-    name: CATEGORY_NAME,
+    name,
     type: ChannelType.GuildCategory,
     permissionOverwrites: [{ id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] }],
     reason: 'Kapatılan ticket arşivi'
-  }).catch(() => null);
+  }).catch((e) => { console.warn(`[closedTicketArchive] Kategori açılamadı: ${e?.message || e}`); return null; });
 }
 
 // Kanalı kapalı kategorisine taşır ve sahibinden gizler; yeniden açılınca dönülecek kategoriyi saklar.
 async function archiveClosedTicket(channel, ticket, category = null) {
   if (!channel) return;
   const target = category || await getClosedCategory(channel.guild);
-  if (target && channel.parentId !== target.id) {
+  if (target && !isClosedCategory(channel.parent)) {
     if (!ticket.openParentId) ticket.openParentId = channel.parentId || null;
-    await channel.setParent(target.id, { lockPermissions: false }).catch(() => {});
+    await channel.setParent(target.id, { lockPermissions: false })
+      .catch((e) => console.warn(`[closedTicketArchive] ${ticket.ticketId} taşınamadı: ${e?.message || e}`));
   }
   if (ticket.userId) {
     await channel.permissionOverwrites.edit(ticket.userId, { ViewChannel: false }, { reason: 'Ticket kapatıldı' }).catch(() => {});
@@ -40,4 +52,4 @@ async function restoreReopenedTicket(channel, ticket) {
   await ticket.save();
 }
 
-module.exports = { CATEGORY_NAME, getClosedCategory, archiveClosedTicket, restoreReopenedTicket };
+module.exports = { CATEGORY_NAME, isClosedCategory, getClosedCategory, archiveClosedTicket, restoreReopenedTicket };
