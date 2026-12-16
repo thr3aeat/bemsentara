@@ -404,8 +404,22 @@ async function runCallback(req, approverUser) {
     console.log(`[robloxApprovalGateway] Callback completed for #${req.reqId}:`, result);
     return { success: true, errMsg: null };
   } catch (err) {
-    console.error(`[robloxApprovalGateway] Callback error for #${req.reqId}:`, err.message);
-    return { success: false, errMsg: err.message };
+    const raw = String(err?.message || err);
+    // Kişi zaten istenen rütbedeyse işlem fiilen tamam: hata sayma
+    if (/same role|code"?:\s*26/i.test(raw)) {
+      console.log(`[robloxApprovalGateway] #${req.reqId}: kişi zaten bu rütbede, işlem tamam sayıldı.`);
+      return { success: true, errMsg: null };
+    }
+    let friendly = raw;
+    if (/user is invalid or does not exist|code"?:\s*3\b/i.test(raw)) {
+      friendly = 'Kişi bu Roblox grubunda üye değil (gruptan çıkmış ya da hiç katılmamış). Önce gruba katılması gerekiyor.';
+    } else if (/two or more roles with the rank/i.test(raw)) {
+      friendly = 'Grupta aynı numaralı birden fazla rütbe var; rütbe adıyla tekrar deneyin.';
+    } else if (/403|forbidden|permission|cannot set the rank|not assignable/i.test(raw)) {
+      friendly = 'Botun Roblox hesabının bu rütbeyi verme yetkisi yok.';
+    }
+    console.warn(`[robloxApprovalGateway] #${req.reqId} tamamlanamadı: ${friendly} (${raw.slice(0, 160)})`);
+    return { success: false, errMsg: friendly };
   }
 }
 

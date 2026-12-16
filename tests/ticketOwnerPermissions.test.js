@@ -79,8 +79,9 @@ test('startup reconciliation restores every persisted ticket owner and reports i
     logError: (message) => logs.push(message),
   });
 
-  assert.deepEqual(ownerCalls.map((call) => call.targetId), ['owner-1', 'owner-2', 'owner-legacy']);
-  assert.deepEqual(result, { checked: 4, repaired: 3, failed: 1 });
+  // Kapalı ticketler sahibinden gizli kalır, izin yenilenmez
+  assert.deepEqual(ownerCalls.map((call) => call.targetId), ['owner-1', 'owner-legacy']);
+  assert.deepEqual(result, { checked: 3, repaired: 2, failed: 1 });
   assert.match(logs[0], /MISSING-1/);
   assert.match(logs[0], /Unknown Channel/);
 });
@@ -118,4 +119,17 @@ test('reopen authorization accepts owners and real staff but rejects unrelated u
   assert.equal(canReopenTicket(ticket, 'stranger-1', false), false);
   assert.equal(canReopenTicket({ ...ticket, lockReopen: true }, 'owner-1', false), false);
   assert.equal(canReopenTicket({ ...ticket, lockReopen: true }, 'staff-1', true), true);
+});
+
+test('deleted ticket channel (Discord 10003) is marked closed instead of erroring every run', async () => {
+  const err = Object.assign(new Error('Unknown Channel'), { code: 10003 });
+  const guild = { id: 'g', channels: { fetch: async () => { throw err; } } };
+  const client = { guilds: { cache: new Collection([['g', guild]]), fetch: async () => guild } };
+  const ticket = { ticketId: 'T', status: 'open', guildId: 'g', channelId: 'c', userId: 'u', save: async () => {} };
+  const logs = [];
+  const result = await reconcileTicketOwnerPermissions(client, { findTickets: async () => [ticket], logError: (m) => logs.push(m) });
+  assert.equal(logs.length, 0);
+  assert.equal(ticket.status, 'closed');
+  assert.equal(ticket.channelDeleted, true);
+  assert.equal(result.cleaned, 1);
 });

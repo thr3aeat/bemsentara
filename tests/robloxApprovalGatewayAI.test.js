@@ -52,7 +52,11 @@ function fakeClient() {
         send: async (payload) => { dms.push({ id, payload }); return { id: `m${dms.length}`, channelId: 'dm' }; },
       }),
     },
-    guilds: { cache: new Map(), fetch: async () => null },
+    // Onaycılar çevrimiçi: istek yalnızca onlara gider (yedek kişiye değil)
+    guilds: {
+      cache: new Map([['g', { presences: { cache: { get: (id) => (gateway.APPROVER_USER_IDS || ['1031620522406072350', '1488566917387129045']).includes(String(id)) ? { status: 'online' } : null } } }]]),
+      fetch: async () => null,
+    },
   };
 }
 

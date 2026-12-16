@@ -107,9 +107,9 @@ function initializeTrustScoreHandlers(client) {
 
       const now = Date.now();
       const contentLower = message.content.toLowerCase();
-      const isTargetCategory = message.channel.parentId === "1521539351031578684" || message.channel.parent?.parentId === "1521539351031578684";
+      const isTargetCategory = message.channel?.parentId === "1521539351031578684" || message.channel?.parent?.parentId === "1521539351031578684";
       // Forum (ve medya) kanallarındaki gönderilerde link/davet paylaşımı serbesttir
-      const isForumPost = [ChannelType.GuildForum, ChannelType.GuildMedia].includes(message.channel.parent?.type);
+      const isForumPost = [ChannelType.GuildForum, ChannelType.GuildMedia].includes(message.channel?.parent?.type);
       // Yetkililer link/flood/caps/spam automod cezalarından muaf
       const isStaffExempt = isProtectedUser(userId) || isAutomodExempt(message.member);
       const isLinkExempt = isTargetCategory || isForumPost || isStaffExempt;

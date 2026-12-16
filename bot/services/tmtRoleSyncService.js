@@ -271,7 +271,11 @@ async function createBranchRole(guild, roleName, colorHex) {
 /**
  * Ensure a role exists in Discord, create if missing
  */
+const roleLimitHitAt = new Map(); // guildId -> zaman (250 rol sınırı)
 async function ensureRoleExists(guild, roleId, roleName, roleColor = "#808080", position = null) {
+  if (!roleId || !roleName) return null;
+  const limitAt = roleLimitHitAt.get(guild.id);
+  if (limitAt && Date.now() - limitAt < 6 * 60 * 60 * 1000 && !guild.roles.cache.get(roleId)) return null;
   try {
     // Check if role already exists
     let role = guild.roles.cache.get(roleId);
@@ -307,6 +311,11 @@ async function ensureRoleExists(guild, roleId, roleName, roleColor = "#808080", 
     console.log(`[TMT Role Sync] ✅ Created role: ${roleName} (New ID: ${newRole.id})`);
     return newRole;
   } catch (error) {
+    if (error?.code === 30005) {
+      if (!roleLimitHitAt.has(guild.id)) console.warn(`[TMT Role Sync] ${guild.name}: 250 rol sınırı dolu, "${roleName}" oluşturulamadı. 6 saat tekrar denenmeyecek.`);
+      roleLimitHitAt.set(guild.id, Date.now());
+      return null;
+    }
     console.error(`[TMT Role Sync] Error ensuring role ${roleName}:`, error.message);
     return null;
   }
@@ -434,6 +443,14 @@ async function computeTMTRoles(guild, userRank, branches, unresolved = []) {
     if (roleConfig && roleConfig.discordRoleIds) {
       // Process ALL roles in the mapping (including separator)
       for (const roleId of roleConfig.discordRoleIds) {
+        if (!roleId) {
+          // Config'te id'si olmayan rütbe rolü: sunucuda aynı adla varsa onu kullan (yeni rol oluşturma)
+          const wanted = String(roleConfig.name || '').toLocaleLowerCase('tr-TR').trim();
+          const byName = wanted && guild.roles.cache.find(r => r.name.toLocaleLowerCase('tr-TR').trim() === wanted);
+          if (byName) desiredRoleIds.add(byName.id);
+          else unresolved.push(`rol-adı:${roleConfig.name || '?'}`);
+          continue;
+        }
         // Skip status roles, they're handled separately
         if (Object.values(STATUS_ROLES).includes(roleId)) continue;
 
@@ -447,9 +464,10 @@ async function computeTMTRoles(guild, userRank, branches, unresolved = []) {
           try {
             let role = guild.roles.cache.get(roleId);
             if (!role) {
-              const roleName = getRoleNameFromId(roleId) || `TMT Role ${roleId}`;
+              const roleName = getRoleNameFromId(roleId);
               const roleColor = getRoleColorFromId(roleId);
-              role = await ensureRoleExists(guild, roleId, roleName, roleColor);
+              // Adı bilinmeyen rolü otomatik oluşturma: sunucuyu çöp rollerle doldurur
+              role = roleName ? await ensureRoleExists(guild, roleId, roleName, roleColor) : null;
             }
             if (role) {
               desiredRoleIds.add(role.id);
