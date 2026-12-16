@@ -241,7 +241,8 @@ function buildTmtCloseDM(ticket, closedByName, reason) {
       `\n\n**Sebep / Sonuç:** ${clip(reason || 'Belirtilmedi', 1000)}` +
       (transfer
         ? '\n\n⭐ Transfer sürecini **1-5** arası puanlayıp geri bildiriminizi yazmak için aşağıdaki butonu kullanın.'
-        : '\n\nYeni bir sorununuz olursa TMT sunucusundaki destek panelinden tekrar ticket açabilirsiniz.')
+        : '\n\n⭐ Size yardımcı olan yetkiliyi **1-5** arası puanlayıp geri bildiriminizi aşağıdaki butondan yazabilirsiniz.' +
+          '\nYeni bir sorununuz olursa TMT sunucusundaki destek panelinden tekrar ticket açabilirsiniz.')
     )
     .addFields(
       { name: '🎫 Ticket', value: `\`${ticket.ticketId}\``, inline: true },
@@ -251,7 +252,7 @@ function buildTmtCloseDM(ticket, closedByName, reason) {
     .setTimestamp();
 
   const payload = { embeds: [embed], components: [] };
-  if (transfer) {
+  {
     payload.components.push(new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`rate_ticket_${ticket.ticketId}`)
@@ -268,12 +269,12 @@ function buildTmtRatingModal(ticketId) {
   const { ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
   return new ModalBuilder()
     .setCustomId(`rating_modal_${ticketId}`)
-    .setTitle('Transfer Değerlendirmesi')
+    .setTitle('TMT Değerlendirmesi')
     .addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('rating_score')
-          .setLabel('Transfer sürecine puanınız (1-5)')
+          .setLabel('Yetkiliye / sürece puanınız (1-5)')
           .setStyle(TextInputStyle.Short)
           .setPlaceholder('1, 2, 3, 4 veya 5')
           .setRequired(true)

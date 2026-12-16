@@ -3080,6 +3080,9 @@ async function handleRatingModal(interaction) {
     const tmt = require("../services/tmtTicketConfig");
     if (tmt.isTmtTicket(ticket)) {
       tmt.logTmtRating(ticket, { score, note, userTag: interaction.user.tag }); // arka planda; yanıt 3 sn'yi geçmesin
+      // 5 değerlendirme birikince EkoAI yetkiliye "nasıl gelişebilirsin" geri bildirimi DM'ler
+      require("../services/tmtStaffFeedbackService").onTmtRating(interaction.client, ticket)
+        .catch((err) => console.warn("[TMT StaffFeedback]", err.message));
       require("../services/tmtTicketArchive").upsertMeta(ticket, null).catch(() => { });
       const tmtStars = "⭐".repeat(score) + "☆".repeat(5 - score);
       return interaction.reply({
