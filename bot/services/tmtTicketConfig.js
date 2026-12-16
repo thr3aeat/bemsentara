@@ -152,8 +152,23 @@ function buildTmtTicketPanel(ticket, guild = null) {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
       String(ticket?.description || 'Açıklama yok.').slice(0, 1500)
     ))
-    .addSeparatorComponents(gap())
-    .addActionRowComponents(new ActionRowBuilder().addComponents(
+    .addSeparatorComponents(gap());
+
+  if (transfer) {
+    const flow = require('./tmtTransferFlowService');
+    const statusLine = {
+      accepted: `✅ **Kabul edildi** · Rütbe: ${ticket.transferRank || '-'} · Rütbe teslimi bekleniyor`,
+      ranked: `🎖️ **Rütbe verildi** · ${ticket.transferRank || '-'}`,
+      rejected: '❌ **Reddedildi**',
+    }[ticket?.transferStatus];
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      (statusLine ? `${statusLine}\n\n` : '') + flow.guideText()
+    ));
+    container.addSeparatorComponents(gap());
+    container.addActionRowComponents(flow.staffRow(id, ticket || {}));
+  }
+
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`ticket_user_close_${id}`).setLabel('Ticketi Kapat').setEmoji('🔒').setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId(`ticket_staff_panel_${id}`).setLabel('Yetkili Paneli').setEmoji('🛡️').setStyle(ButtonStyle.Secondary)
     ));
@@ -339,6 +354,7 @@ module.exports = {
   resolveTicketParent,
   findTransferRole,
   isTransferOfficer,
+  findModRoles,
   autoClaimTransferTicket,
   buildStaffOverwrites,
   buildTmtTicketPanel,

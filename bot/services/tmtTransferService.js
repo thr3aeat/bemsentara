@@ -46,6 +46,9 @@ function buildTransferPanel() {
       '  * Roblox hesabın TMT ile bağlı olsun (`/update`).\n' +
       '  * Geldiğin ordudaki rütbeni gösteren bir kanıt hazırla.\n' +
       '  * Rütben, eski ordudaki görevin ve süren değerlendirilerek denk rütbe verilir.\n' +
+      '  * Transferle verilebilecek en yüksek rütbe **OF-9**\'dur. General/Paşa rütbesi istiyorsan normal transfer yerine **Üst General formu**nu doldur: ' + require('./tmtTransferFlowService').UST_GENERAL_FORM_URL + '\n' +
+      '  * TMT Roblox grubuna katılma isteği gönder: ' + require('./tmtTransferFlowService').TMT_GROUP_URL + '\n' +
+      '  * Ticket açılınca rütbe ekran görüntüsünü (SS) doğrudan ticket kanalına atabilirsin.\n' +
       '  * Sahte bilgi veren başvurular reddedilir ve yaptırım uygulanabilir.\n' +
       '  * Açık bir başvurun varsa yenisini açma, sonucu bekle.'
     ))

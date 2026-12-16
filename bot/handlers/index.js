@@ -249,6 +249,7 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMTTransfer] panel:", err.message));
       require("../services/robloxGroupManager").ensureRobloxManagementMenu(client)
         .catch(err => console.error("[TMT RobloxMenu] panel:", err.message));
+      require("../services/tmtTransferFlowService").startTransferWatch(client);
       require("../services/tmtSubServerSyncService").ensureTmtSubServerVerifyPanels(client)
         .catch(err => console.error("[TMT SubVerify] hata:", err.message));
     }, 12000);
@@ -1893,6 +1894,7 @@ function initializeDiscordHandlers(client) {
     // ── TMT transfer ticketi: ilk yazan Transfer Yetkilisi üstlenir ───────────
     try {
       await require('../services/tmtTicketConfig').autoClaimTransferTicket(message);
+      await require('../services/tmtTransferFlowService').noteStaffMessage(message);
     } catch (err) {
       console.error('[TMT Ticket] otomatik üstlenme hatası:', err.message);
     }
@@ -4397,7 +4399,8 @@ function initializeDiscordHandlers(client) {
                                customId === 'tmt_transfer_open' || customId === 'tmt_support_category' ||
                                customId.startsWith('ticket_user_close_') ||
                                customId.startsWith('ticket_add_note_') ||
-                               customId.startsWith('rate_ticket_');
+                               customId.startsWith('rate_ticket_') ||
+                               customId.startsWith('tmt_tr_');
             
             if (!opensModal) {
               // Kendi gizli (ephemeral) yanıtını veren butonlar: deferUpdate panel mesajının üstüne yazdırır.

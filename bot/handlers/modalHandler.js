@@ -69,6 +69,10 @@ function ensureStaffProgressShape(progress) {
 }
 
 async function handleModalSubmit(interaction) {
+  if (interaction.customId.startsWith("tmt_tr_")) {
+    const handled = await require("../services/tmtTransferFlowService").handleModal(interaction);
+    if (handled !== false) return handled;
+  }
   // ── TMT Ordu Transfer Başvurusu: destek ticket akışını "transfer" kategorisiyle kullanır ──
   if (interaction.customId === "tmt_transfer_modal") {
     const { buildTicketFields } = require("../services/tmtTransferService");

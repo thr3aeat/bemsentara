@@ -129,6 +129,12 @@ async function handleButtonInteraction(interaction) {
     return require("../services/ticketFollowUpService").handleFollowUpButton(interaction);
   }
 
+  // TMT transfer: yetkili Kabul / Red / Rütbe Verildi
+  if (customId.startsWith("tmt_tr_")) {
+    const handled = await require("../services/tmtTransferFlowService").handleButton(interaction);
+    if (handled !== false) return handled;
+  }
+
   // TMT ordu transfer başvurusu
   if (customId === "tmt_transfer_open") {
     return require("../services/tmtTransferService").showTransferModal(interaction);
