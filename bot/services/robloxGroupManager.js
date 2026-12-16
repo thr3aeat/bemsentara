@@ -311,11 +311,41 @@ async function initializeRoblox() {
 }
 
 
+// ── Menü mesajı bulucu ──────────────────────────────────────────────────────
+// Eskiden yalnızca son 10 mesaja bakılıyordu; menü yukarı kayınca "yok" sanılıp
+// her yeniden bağlanmada tekrar gönderiliyordu (kanal spam'ı). Artık sabitlenmiş
+// mesajlar + son 100 mesaj taranır, en yeni menü tutulur, kopyalar silinir.
+const _menuSendLocks = new Map();
+async function findMenuMessage(client, channel, title) {
+  const matches = [];
+  const isMenu = (m) => m.author?.id === client.user.id && m.embeds?.[0]?.title === title;
+  const pinned = await channel.messages.fetchPinned().catch(() => null);
+  if (pinned) for (const m of pinned.values()) if (isMenu(m)) matches.push(m);
+  const recent = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+  if (recent) for (const m of recent.values()) if (isMenu(m) && !matches.some(x => x.id === m.id)) matches.push(m);
+  if (!matches.length) return null;
+  matches.sort((a, b) => b.createdTimestamp - a.createdTimestamp);
+  const [keep, ...dupes] = matches;
+  for (const d of dupes) await d.delete().catch(() => {});
+  return keep;
+}
+async function withMenuLock(key, fn) {
+  if (_menuSendLocks.get(key)) return;
+  _menuSendLocks.set(key, true);
+  try { return await fn(); } finally { _menuSendLocks.delete(key); }
+}
+async function sendMenu(channel, payload) {
+  const msg = await channel.send(payload);
+  await msg.pin().catch(() => {});
+  return msg;
+}
+
 /**
  * Posts or ensures the Roblox Group Management menu exists in the target channel
  * @param {import('discord.js').Client} client 
  */
-async function ensureRobloxManagementMenu(client) {
+async function ensureRobloxManagementMenu(client) { return withMenuLock('ensureRobloxManagementMenu', () => _ensureRobloxManagementMenu(client)); }
+async function _ensureRobloxManagementMenu(client) {
   try {
     const { mapChannelId } = require("../config/tmtIdMap");
     const targetChannelId = mapChannelId(ROBLOX_MENU_CHANNEL_ID);
@@ -326,8 +356,7 @@ async function ensureRobloxManagementMenu(client) {
     }
 
     // Look for existing message
-    const messages = await channel.messages.fetch({ limit: 10 });
-    const existingMessage = messages.find(m => m.author.id === client.user.id && m.embeds.length > 0 && m.embeds[0].title === "🛡️ TMT Roblox Grup Yönetimi");
+    const existingMessage = await findMenuMessage(client, channel, "🛡️ TMT Roblox Grup Yönetimi");
 
     if (!existingMessage) {
       const embed = new EmbedBuilder()
@@ -377,7 +406,7 @@ async function ensureRobloxManagementMenu(client) {
           .setEmoji("👑")
       );
 
-      await channel.send({ embeds: [embed], components: [row, rowBtn] });
+      await sendMenu(channel, { embeds: [embed], components: [row, rowBtn] });
       console.log("✅ [RobloxGroupManager] Roblox Grup Yönetim menüsü gönderildi.");
     }
   } catch (error) {
@@ -389,7 +418,8 @@ async function ensureRobloxManagementMenu(client) {
  * Posts or ensures the EkoYıldız Roblox Group Management menu exists in the target channel
  * @param {import('discord.js').Client} client 
  */
-async function ensureEkoYildizRobloxMenu(client) {
+async function ensureEkoYildizRobloxMenu(client) { return withMenuLock('ensureEkoYildizRobloxMenu', () => _ensureEkoYildizRobloxMenu(client)); }
+async function _ensureEkoYildizRobloxMenu(client) {
   try {
     const channel = await client.channels.fetch(EKOYILDIZ_MENU_CHANNEL_ID).catch(() => null);
     if (!channel || !channel.isTextBased()) {
@@ -398,8 +428,7 @@ async function ensureEkoYildizRobloxMenu(client) {
     }
 
     // Look for existing message
-    const messages = await channel.messages.fetch({ limit: 10 });
-    const existingMessage = messages.find(m => m.author.id === client.user.id && m.embeds.length > 0 && m.embeds[0].title === "🛡️ EkoYıldız Roblox Grup Yönetimi");
+    const existingMessage = await findMenuMessage(client, channel, "🛡️ EkoYıldız Roblox Grup Yönetimi");
 
     if (!existingMessage) {
       const embed = new EmbedBuilder()
@@ -432,7 +461,7 @@ async function ensureEkoYildizRobloxMenu(client) {
           .addOptions(options)
       );
 
-      await channel.send({ embeds: [embed], components: [row] });
+      await sendMenu(channel, { embeds: [embed], components: [row] });
       console.log("✅ [RobloxGroupManager] EkoYıldız Roblox Grup Yönetim menüsü gönderildi.");
     }
   } catch (error) {
@@ -444,7 +473,8 @@ async function ensureEkoYildizRobloxMenu(client) {
  * Posts or ensures the Allied Guild Roblox Group Management menu exists in the target channel
  * @param {import('discord.js').Client} client 
  */
-async function ensureAlliedRobloxMenu(client, force = false) {
+async function ensureAlliedRobloxMenu(client, force = false) { return withMenuLock('ensureAlliedRobloxMenu', () => _ensureAlliedRobloxMenu(client, force)); }
+async function _ensureAlliedRobloxMenu(client, force = false) {
   try {
     const channel = await client.channels.fetch(ALLIED_MENU_CHANNEL_ID).catch(() => null);
     if (!channel || !channel.isTextBased()) {
@@ -453,16 +483,11 @@ async function ensureAlliedRobloxMenu(client, force = false) {
     }
 
     // Look for existing messages
-    const messages = await channel.messages.fetch({ limit: 10 }).catch(() => []);
-    const botMessages = messages.filter(m => m.author.id === client.user.id);
-
-    if (force && botMessages.size > 0) {
-      for (const m of botMessages.values()) {
-        await m.delete().catch(() => { });
-      }
+    let existingMessage = await findMenuMessage(client, channel, "🛡️ Müttefik Orduları Roblox Grup Yönetimi");
+    if (force && existingMessage) {
+      await existingMessage.delete().catch(() => { });
+      existingMessage = null;
     }
-
-    const existingMessage = force ? null : botMessages.find(m => m.embeds.length > 0 && m.embeds[0].title === "🛡️ Müttefik Orduları Roblox Grup Yönetimi");
 
     if (!existingMessage) {
       const embed = new EmbedBuilder()
@@ -497,7 +522,7 @@ async function ensureAlliedRobloxMenu(client, force = false) {
           .addOptions(options)
       );
 
-      await channel.send({ embeds: [embed], components: [row] });
+      await sendMenu(channel, { embeds: [embed], components: [row] });
       console.log("✅ [RobloxGroupManager] Müttefik Roblox Grup Yönetim menüsü gönderildi.");
     }
     return true;
@@ -511,7 +536,8 @@ async function ensureAlliedRobloxMenu(client, force = false) {
  * Posts or ensures the BEM Roblox Group Management menu exists in the target channel
  * @param {import('discord.js').Client} client 
  */
-async function ensureBemRobloxMenu(client) {
+async function ensureBemRobloxMenu(client) { return withMenuLock('ensureBemRobloxMenu', () => _ensureBemRobloxMenu(client)); }
+async function _ensureBemRobloxMenu(client) {
   try {
     const channel = await client.channels.fetch(BEM_MENU_CHANNEL_ID).catch(() => null);
     if (!channel || !channel.isTextBased()) {
@@ -520,8 +546,7 @@ async function ensureBemRobloxMenu(client) {
     }
 
     // Look for existing message
-    const messages = await channel.messages.fetch({ limit: 10 });
-    const existingMessage = messages.find(m => m.author.id === client.user.id && m.embeds.length > 0 && m.embeds[0].title === "🛡️ BEM Roblox Grup Yönetimi");
+    const existingMessage = await findMenuMessage(client, channel, "🛡️ BEM Roblox Grup Yönetimi");
 
     if (!existingMessage) {
       const embed = new EmbedBuilder()
@@ -558,7 +583,7 @@ async function ensureBemRobloxMenu(client) {
           .addOptions(options)
       );
 
-      await channel.send({ embeds: [embed], components: [row] });
+      await sendMenu(channel, { embeds: [embed], components: [row] });
       console.log("✅ [RobloxGroupManager] BEM Roblox Grup Yönetim menüsü gönderildi.");
     }
   } catch (error) {

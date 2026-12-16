@@ -33,6 +33,45 @@ async function lookupAffiliations(targetUser, requesterId) {
 const APPROVER_USER_IDS = ['1031620522406072350', '1488566917387129045'];
 const APPROVER_USER_ID = APPROVER_USER_IDS[0]; // Geriye dönük uyumluluk
 
+// Yedek onaylayıcı: üst yetkililerin hiçbiri Discord'da aktif değilse istek ona da gider;
+// aktif biri olsa bile ESCALATE_AFTER_MS içinde cevap gelmezse ona iletilir.
+// Yalnızca kendisine gönderilen isteği onaylayıp reddedebilir (otomatik mod / güvenilir kişi yönetemez).
+const BACKUP_APPROVER_ID = '1388157299222122558';
+const ESCALATE_AFTER_MS = 10 * 60 * 1000;
+
+/** Kullanıcı botun gördüğü herhangi bir sunucuda çevrimiçi / boşta / rahatsız etmeyin mi? */
+function isUserActive(client, userId) {
+  try {
+    for (const guild of client.guilds.cache.values()) {
+      const p = guild.presences?.cache.get(userId);
+      if (p && p.status && p.status !== 'offline') return true;
+    }
+  } catch (_) { /* yoksay */ }
+  return false;
+}
+
+function canHandleRequest(userId, customId) {
+  if (isApprover(userId)) return true;
+  if (String(userId) !== BACKUP_APPROVER_ID) return false;
+  const m = /^rbx_appr_(accept|reject)_(.+)$/.exec(customId);
+  if (!m) return false;
+  const req = pendingRequests.get(m[2]);
+  return !!(req && req.sentMessages.some(x => x.userId === BACKUP_APPROVER_ID));
+}
+
+async function sendRequestDm(client, req, userId, embed, rows) {
+  if (req.sentMessages.some(x => x.userId === userId)) return false;
+  const u = await client.users.fetch(userId).catch(() => null);
+  if (!u) return false;
+  const sent = await u.send({ embeds: [embed], components: rows }).catch((e) => {
+    console.warn(`[robloxApprovalGateway] DM gönderilemedi (${userId}):`, e.message);
+    return null;
+  });
+  if (!sent) return false;
+  req.sentMessages.push({ userId, dmChannelId: sent.channelId, msgId: sent.id });
+  return true;
+}
+
 const pendingRequests = new Map();
 
 // 1 saatlik zaman aşımı (ms)
@@ -558,16 +597,40 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
     });
 
     const rows = ui.approvalRows(reqId);
+    const activeApprovers = APPROVER_USER_IDS.filter(id => isUserActive(client, id));
+    reqObj.activeApprovers = activeApprovers;
+
+    // Üst yetkililerin hepsine gider (çevrimdışı olan da döndüğünde görür).
     for (const approverId of APPROVER_USER_IDS) {
-      const approver = await client.users.fetch(approverId).catch(() => null);
-      if (!approver) continue;
-      const sentMsg = await approver.send({ embeds: [embed], components: rows }).catch((e) => {
-        console.warn(`[robloxApprovalGateway] DM gönderilemedi (${approverId}):`, e.message);
-        return null;
+      await sendRequestDm(client, reqObj, approverId, embed, rows);
+    }
+
+    // Hiçbiri aktif değilse ya da hiçbirine ulaşılamadıysa yedek onaylayıcıya hemen gönder.
+    const reachedMain = reqObj.sentMessages.length > 0;
+    if (activeApprovers.length === 0 || !reachedMain) {
+      const backupEmbed = ui.card({
+        tone: 'blue',
+        title: 'Onay gerekiyor · Yedek onaylayıcı',
+        subtitle: `Üst yönetim şu an aktif değil, bu yüzden istek sana geldi. İstek ${ui.relTime(expiresAt)} sona erer.`,
+        rows: requestRows(reqObj),
+        reqId,
       });
-      if (sentMsg) {
-        reqObj.sentMessages.push({ userId: approverId, dmChannelId: sentMsg.channelId, msgId: sentMsg.id });
-      }
+      if (await sendRequestDm(client, reqObj, BACKUP_APPROVER_ID, backupEmbed, rows)) reqObj.escalated = 'immediate';
+    } else {
+      // Aktif biri var ama cevap vermezse 10 dk sonra yedeğe ilet.
+      reqObj.escalateHandle = setTimeout(async () => {
+        const req = pendingRequests.get(reqId);
+        if (!req || req.status !== 'pending') return;
+        const lateEmbed = ui.card({
+          tone: 'blue',
+          title: 'Onay gerekiyor · Yanıtsız kaldı',
+          subtitle: `Üst yönetim ${Math.round(ESCALATE_AFTER_MS / 60000)} dakikadır yanıt vermedi, istek sana iletildi. İstek ${ui.relTime(expiresAt)} sona erer.`,
+          rows: requestRows(req),
+          reqId,
+        });
+        if (await sendRequestDm(client, req, BACKUP_APPROVER_ID, lateEmbed, rows)) req.escalated = 'timeout';
+      }, ESCALATE_AFTER_MS);
+      reqObj.escalateHandle.unref?.();
     }
 
     if (reqObj.sentMessages.length === 0) {
@@ -576,12 +639,15 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
       return { success: false, pending: false, reqId, message: 'Onaylayıcılara mesaj gönderilemedi.' };
     }
 
+    const who = activeApprovers.length
+      ? `Aktif onaylayıcı: ${activeApprovers.map(id => `<@${id}>`).join(', ')} · ${Math.round(ESCALATE_AFTER_MS / 60000)} dk yanıt gelmezse <@${BACKUP_APPROVER_ID}> devreye girer`
+      : `Üst yönetim aktif değil · <@${BACKUP_APPROVER_ID}> kişisine de gönderildi`;
     const aiLine = reqObj.aiReview?.summary ? `\nEkoAI: ${reqObj.aiReview.summary}` : '';
     return {
       success: true,
       pending: true,
       reqId,
-      message: `Onaya gönderildi · Son yanıt ${ui.relTime(expiresAt)}${aiLine}`,
+      message: `Onaya gönderildi · Son yanıt ${ui.relTime(expiresAt)}\n${who}${aiLine}`,
     };
   } catch (err) {
     clearTimeout(timeoutHandle);
@@ -607,7 +673,7 @@ async function handleApprovalButton(interaction) {
 
   if (!isKnownButton) return false;
 
-  if (!isApprover(user.id)) {
+  if (!canHandleRequest(user.id, customId)) {
     return interaction.reply({
       content: 'Bu işlemi yalnızca üst yönetim onaylayabilir.',
       ephemeral: true
