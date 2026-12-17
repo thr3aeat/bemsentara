@@ -64,6 +64,10 @@ function isUserActive(client, userId) {
 
 function canHandleRequest(userId, customId) {
   if (isApprover(userId)) return true;
+  // Şüpheli hedefte onaysız yetkilinin kendi isteğini onaylaması
+  const self = /^rbx_appr_(accept|reject)_(.+)$/.exec(customId);
+  const selfReq = self && pendingRequests.get(self[2]);
+  if (selfReq?.selfConfirm && String(selfReq.requesterId) === String(userId)) return true;
   if (String(userId) !== BACKUP_APPROVER_ID) return false;
   const m = /^rbx_appr_(accept|reject)_(.+)$/.exec(customId);
   if (!m) return false;
@@ -487,7 +491,6 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
   }
 
   // ── 1b) Onaysız yetkili: hedef temizse direkt uygula, şüpheliyse onaycılara sor
-  let forceHumanReview = false;
   if (requesterId && NO_APPROVAL_USER_IDS.includes(String(requesterId))) {
     reqObj.affiliation = await lookupAffiliations(targetUser, requesterId).catch(() => ({ target: null, operator: null }));
     const why = suspiciousReason(reqObj.affiliation?.target);
@@ -510,8 +513,39 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
         message: success ? 'Uygulandı.' : `Roblox hatası: \`${errMsg}\``,
       };
     }
-    forceHumanReview = true;
-    reqObj.reason = [reason, `⚠ Önce soruldu: ${why}`].filter(Boolean).join(' | ');
+    // Şüpheli: onaycılara değil, işlemi yapan kişinin kendisine DM'den sor
+    reqObj.reason = [reason, `⚠ Şüpheli: ${why}`].filter(Boolean).join(' | ');
+    reqObj.selfConfirm = true;
+    pendingRequests.set(reqId, reqObj);
+    reqObj.timeoutHandle = setTimeout(async () => {
+      const req = pendingRequests.get(reqId);
+      if (!req || req.status !== 'pending') return;
+      req.status = 'expired';
+      pendingRequests.delete(reqId);
+      await editAllApproverMsgs(client, req, resultCard(req, {
+        tone: 'gray', title: 'Süresi doldu', subtitle: '1 saat içinde yanıt verilmediği için işlem yapılmadı.',
+      }), ui.approvalRows(req.reqId, true).slice(0, 1));
+    }, REQUEST_TIMEOUT_MS);
+    reqObj.timeoutHandle.unref?.();
+    const embed = ui.card({
+      tone: 'orange',
+      title: 'Emin misin? Kişinin grupları şüpheli',
+      subtitle: `${why}\nYine de uygulamak istiyorsan Onayla'ya bas. İstek ${ui.relTime(expiresAt)} sona erer.`,
+      rows: requestRows(reqObj),
+      reqId,
+    });
+    const sent = await sendRequestDm(client, reqObj, String(requesterId), embed, ui.approvalRows(reqId).slice(0, 1));
+    if (!sent) {
+      clearTimeout(reqObj.timeoutHandle);
+      pendingRequests.delete(reqId);
+      return { success: false, pending: false, reqId, message: `Kişinin grupları şüpheli (${why}) ve sana DM gönderilemedi; işlem yapılmadı. DM'lerini açıp tekrar dene.` };
+    }
+    return {
+      success: true,
+      pending: true,
+      reqId,
+      message: `⚠ Kişinin grupları şüpheli: ${why}\nOnay için sana DM gönderildi · Son yanıt ${ui.relTime(expiresAt)}`,
+    };
   }
 
   // ── 2) Engelli / Abuse kontrolü (tüm operatörler için) ────────────────────
@@ -527,7 +561,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
     }
 
     // ── 3) Güvenilir Kişi ise: önce Anti-Abuse tara, temizse direkt uygula ──
-    if (profile.trusted && !forceHumanReview) {
+    if (profile.trusted) {
       const check = await checkAndRecordOperatorAction(client, requesterId, action, targetUser, reason);
       if (!check.allowed) {
         return { success: false, pending: false, reqId, message: check.message };
@@ -544,7 +578,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
   }
 
   // ── 4) Otomatik Mod Kontrolü (1 Saat Kabul / Red) ─────────────────────────
-  const currentAuto = forceHumanReview ? null : getAutoMode();
+  const currentAuto = getAutoMode();
   if (currentAuto) {
     const isAutoAccept = currentAuto.mode === 'accept';
     console.log(`[robloxApprovalGateway] Auto-${currentAuto.mode} mode active — processing #${reqId} automatically.`);
@@ -578,7 +612,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
   }
 
   // ── 5) EkoAI Değerlendirmesi ──────────────────────────────────────────────
-  if (requesterId && !forceHumanReview) {
+  if (requesterId) {
     try {
       const { profile } = getOperatorProfile(requesterId);
       reqObj.affiliation = await lookupAffiliations(targetUser, requesterId);
@@ -870,7 +904,13 @@ async function handleApprovalButton(interaction) {
     });
 
     const { success, errMsg } = await runCallback(reqObj, user);
-    if (success && reqObj.requesterId) {
+    if (success && reqObj.selfConfirm) {
+      recordHistory(reqObj.requesterId, reqObj, 'self_confirmed');
+      await sendToLogChannel(interaction.client, resultCard(reqObj, {
+        tone: 'orange', title: 'Şüpheli hedef · kendi onayıyla uygulandı',
+        subtitle: 'Onaysız yetkili, kişinin gruplarındaki uyarıya rağmen işlemi onayladı.',
+      })).catch(() => { });
+    } else if (success && reqObj.requesterId) {
       recordHistory(reqObj.requesterId, reqObj, 'approved');
       await recordApprovedAndCheckTrust(interaction.client, reqObj.requesterId, { viaAutoAccept: false });
     }
@@ -888,7 +928,7 @@ async function handleApprovalButton(interaction) {
     reqObj.status = 'rejected';
     pendingRequests.delete(reqId);
 
-    if (reqObj.requesterId && !isApprover(reqObj.requesterId)) {
+    if (reqObj.requesterId && !isApprover(reqObj.requesterId) && !reqObj.selfConfirm) {
       const { doc, profile } = getOperatorProfile(reqObj.requesterId);
       profile.rejectionsCount = (profile.rejectionsCount || 0) + 1;
       aiReview.appendHistory(profile, { action: reqObj.action, targetUser: reqObj.targetUser, outcome: 'rejected' });
