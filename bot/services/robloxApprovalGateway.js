@@ -90,6 +90,27 @@ async function sendRequestDm(client, req, userId, embed, rows) {
 
 const pendingRequests = new Map();
 
+// İsteği alan herkese kişinin rapor görselini ayrı bir DM olarak gönderir (istek beklemesin diye arka planda).
+function sendReportLater(client, req) {
+  const robloxId = aiReview.extractTargetId(req.targetUser);
+  if (!robloxId || !req.sentMessages?.length) return;
+  (async () => {
+    const report = await require('./tmtUserReport').buildReport(client, { roblox: String(robloxId) }).catch((e) => {
+      console.warn('[robloxApprovalGateway] Kişi raporu oluşturulamadı:', e.message);
+      return null;
+    });
+    if (!report) return;
+    for (const item of req.sentMessages) {
+      const u = await client.users.fetch(item.userId).catch(() => null);
+      if (!u) continue;
+      await u.send({
+        content: `📊 **Kişi raporu** · istek \`#${req.reqId}\` · ${report.data.risk.verdict}${report.data.risk.ageFlag ? ' · ⚠ 13 yaş altı olabilir' : ''}`,
+        files: [new (require('discord.js').AttachmentBuilder)(report.png, { name: report.fileName })],
+      }).catch(() => { });
+    }
+  })();
+}
+
 // 1 saatlik zaman aşımı (ms)
 const REQUEST_TIMEOUT_MS = 60 * 60 * 1000;
 
@@ -540,6 +561,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
       pendingRequests.delete(reqId);
       return { success: false, pending: false, reqId, message: `Kişinin grupları şüpheli (${why}) ve sana DM gönderilemedi; işlem yapılmadı. DM'lerini açıp tekrar dene.` };
     }
+    sendReportLater(client, reqObj);
     return {
       success: true,
       pending: true,
@@ -727,6 +749,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
       return { success: false, pending: false, reqId, message: 'Onaylayıcılara mesaj gönderilemedi.' };
     }
 
+    sendReportLater(client, reqObj);
     const who = activeApprovers.length
       ? `Aktif onaylayıcı: ${activeApprovers.map(id => `<@${id}>`).join(', ')} · ${Math.round(ESCALATE_AFTER_MS / 60000)} dk yanıt gelmezse <@${BACKUP_APPROVER_ID}> devreye girer`
       : `Üst yönetim aktif değil · <@${BACKUP_APPROVER_ID}> kişisine de gönderildi`;

@@ -2200,6 +2200,44 @@ function initializeDiscordHandlers(client) {
     }
 
     // ── Ses Paneli Gönderme Komutu (-sespanel / .sespanel / !sespanel) ──────
+    // ── TMT Kişi Raporu: ".rapor <roblox adı | roblox ID | @kişi>" (yalnızca TMT yetkilileri) ──
+    if (message.guild && /^[.!]rapor(\s|$)/i.test(content) && require("../services/tmtTicketConfig").isTmtGuildId(message.guild.id)) {
+      const { PermissionFlagsBits: P } = require("discord.js");
+      const gw = require("../services/robloxApprovalGateway");
+      const allowed = message.member?.permissions?.has(P.ManageRoles) || message.member?.permissions?.has(P.Administrator)
+        || (gw.APPROVER_USER_IDS || []).includes(message.author.id) || (gw.NO_APPROVAL_USER_IDS || []).includes(message.author.id);
+      if (!allowed) {
+        await message.reply({ content: "❌ Kişi raporunu yalnızca TMT yetkilileri alabilir.", allowedMentions: { repliedUser: false } }).catch(() => { });
+        return;
+      }
+      const arg = content.replace(/^[.!]rapor\s*/i, "").trim();
+      const mentioned = message.mentions.users.first();
+      const opts = mentioned ? { discordId: mentioned.id } : /^\d{17,22}$/.test(arg) ? { discordId: arg } : arg ? { roblox: arg } : null;
+      if (!opts) {
+        await message.reply({ content: "Kullanım: `.rapor <roblox adı>` · `.rapor <roblox ID>` · `.rapor @kişi`", allowedMentions: { repliedUser: false } }).catch(() => { });
+        return;
+      }
+      const wait = await message.reply({ content: "📊 Kişi raporu hazırlanıyor (gruplar, formlar, mesajlar, EkoAI)...", allowedMentions: { repliedUser: false } }).catch(() => null);
+      try {
+        const report = await require("../services/tmtUserReport").buildReport(client, opts);
+        if (!report) {
+          await (wait ? wait.edit({ content: "❌ Bu kişi bulunamadı. Roblox adını, Roblox ID'sini ya da Discord etiketini kontrol et." }) : null)?.catch?.(() => { });
+          return;
+        }
+        const r = report.data.risk;
+        const payload = {
+          content: `📊 **Kişi raporu** · ${r.verdict} (${r.score}/100)${r.ageFlag ? " · ⚠ 13 yaş altı olabilir" : ""}`,
+          files: [report.attachment],
+        };
+        if (wait) await wait.edit(payload).catch(() => message.channel.send(payload).catch(() => { }));
+        else await message.channel.send(payload).catch(() => { });
+      } catch (err) {
+        console.error("[TMTRapor] hata:", err.message);
+        await wait?.edit({ content: "❌ Rapor oluşturulamadı, biraz sonra tekrar dene." }).catch(() => { });
+      }
+      return;
+    }
+
     if (message.guild && (lowerContent === "-sespanel" || lowerContent === ".sespanel" || lowerContent === "!sespanel" || lowerContent.startsWith("-sespanel ") || lowerContent.startsWith(".sespanel ") || lowerContent.startsWith("!sespanel "))) {
       try {
         const { ensureVoicePanelForGuild } = require("../services/voicePanelMessage");
