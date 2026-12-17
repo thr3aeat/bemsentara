@@ -793,15 +793,194 @@
   }
 
   // ── Hesap ve profil ──────────────────────────────────────────────────────
+  // ── Giriş: Discord / Roblox ve alt yolları ────────────────────────────────
+  var altPollTimer = null;
+  function stopAltPoll() { if (altPollTimer) { clearTimeout(altPollTimer); altPollTimer = null; } }
+
   function loginCard(msg) {
     setTitle('Giriş Yap');
+    stopAltPoll();
     var err = new URLSearchParams(location.search).get('hata');
+    var panel = h('div', { class: 'alt-panel' });
+    var openKey = null;
+
+    function choose(key, builder) {
+      stopAltPoll();
+      api('POST', '/giris/iptal', {}).catch(function () {});
+      if (openKey === key) { openKey = null; clear(panel); return; }
+      openKey = key;
+      clear(panel);
+      append(panel, builder());
+    }
+    function backBtn() {
+      return h('button', { class: 'btn ghost sm', type: 'button', onclick: function () { stopAltPoll(); api('POST', '/giris/iptal', {}).catch(function () {}); openKey = null; clear(panel); } }, '← Vazgeç');
+    }
+    function waitLine(text) {
+      return h('p', { class: 'small muted alt-wait' }, h('span', { class: 'alt-dot' }), text);
+    }
+    function poll(statusEl) {
+      stopAltPoll();
+      var started = Date.now();
+      function tick() {
+        if (!document.body.contains(statusEl)) return stopAltPoll();
+        api('GET', '/giris/durum').then(function (r) {
+          if (r.status === 'done') { toast('Giriş yapıldı.', 'ok'); location.href = BASE + '/hesap'; return; }
+          if (r.status === 'rejected') { statusEl.textContent = 'Giriş isteği reddedildi. Yeniden deneyebilirsin.'; statusEl.className = 'badge bad'; return; }
+          if (r.status === 'expired' || r.status === 'none' || Date.now() - started > 10 * 60 * 1000) { statusEl.textContent = 'Süre doldu, yeniden dene.'; statusEl.className = 'badge warn'; return; }
+          altPollTimer = setTimeout(tick, 3000);
+        }, function () { altPollTimer = setTimeout(tick, 5000); });
+      }
+      altPollTimer = setTimeout(tick, 2500);
+    }
+    function copyBtn(text) {
+      return h('button', { class: 'btn sm', type: 'button', onclick: function () {
+        (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast('Kopyalandı.', 'ok'); }, function () { toast('Kopyalanamadı, elle seç.', 'warn'); });
+      } }, 'Kopyala');
+    }
+    function usernameForm(label, hint, placeholder, submitText, onSubmit) {
+      var input = h('input', { class: 'input', type: 'text', placeholder: placeholder, maxlength: '40', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+      var btn = h('button', { class: 'btn primary block', type: 'submit' }, submitText);
+      var errEl = h('p', { class: 'badge bad', hidden: true });
+      var form = h('form', { class: 'alt-form', onsubmit: function (e) {
+        e.preventDefault();
+        var v = input.value.trim();
+        if (!v) { input.focus(); return; }
+        btn.disabled = true; errEl.hidden = true;
+        onSubmit(v).then(null, function (ex) { errEl.textContent = ex.message; errEl.hidden = false; }).then(function () { btn.disabled = false; });
+      } }, field(label, input, hint), errEl, btn);
+      setTimeout(function () { input.focus(); }, 30);
+      return form;
+    }
+
+    // Discord · kodla
+    function discordCodeFlow() {
+      var box = h('div', { class: 'alt-box' }, h('p', { class: 'muted', text: 'Kod hazırlanıyor...' }));
+      api('POST', '/giris/discord-kod', {}).then(function (r) {
+        var status = waitLine('Kodu bota gönderdiğinde giriş otomatik tamamlanacak...');
+        clear(box);
+        append(box, [
+          h('h3', { text: 'Kodla Giriş' }),
+          h('ol', { class: 'alt-steps' },
+            h('li', null, 'Aşağıdaki kodu kopyala.'),
+            h('li', null, r.dmUrl ? h('a', { href: r.dmUrl, target: '_blank', rel: 'noopener noreferrer' }, r.botName + ' botuna DM aç') : (r.botName + ' botuna Discord\'dan DM aç'), ' ve kodu mesaj olarak gönder.'),
+            h('li', null, 'Bot onaylayınca bu sayfa kendiliğinden açılır.')),
+          h('div', { class: 'alt-code' }, h('code', { text: r.code }), copyBtn(r.code)),
+          status,
+          h('p', { class: 'small muted', text: 'Kod 10 dakika geçerli ve tek kullanımlık. Kodu kimseyle paylaşma.' }),
+          backBtn()
+        ]);
+        poll(status);
+      }, function (ex) { clear(box); append(box, [h('p', { class: 'badge bad', text: ex.message }), backBtn()]); });
+      return box;
+    }
+
+    // Discord · DM onayı
+    function discordDmFlow() {
+      var box = h('div', { class: 'alt-box' });
+      append(box, [
+        h('h3', { text: 'DM Onayıyla Giriş' }),
+        h('p', { class: 'small muted', text: 'Bot sana Discord\'dan bir onay mesajı atar. TMT sunucusunda olman gerekir.' }),
+        usernameForm('Discord kullanıcı adın', 'Görünen adın değil, @ ile başlayan kullanıcı adın (ya da Discord ID\'n).', 'ornek_kullanici', 'Onay İsteği Gönder', function (v) {
+          return api('POST', '/giris/discord-dm', { kullanici: v }).then(function (r) {
+            var status = waitLine('Discord DM\'inden onaylamanı bekliyoruz...');
+            clear(box);
+            append(box, [
+              h('h3', { text: 'Discord\'una bak' }),
+              h('p', null, h('b', { text: '@' + r.username }), ' hesabına bir DM gönderdik. Mesajdaki butonlardan bu sayıyı seç:'),
+              h('div', { class: 'alt-number', text: String(r.number) }),
+              status,
+              h('p', { class: 'small muted', text: 'DM gelmediyse Discord\'da "Sunucu üyelerinden doğrudan mesaj" ayarının açık olduğundan emin ol.' }),
+              backBtn()
+            ]);
+            poll(status);
+          });
+        }),
+        backBtn()
+      ]);
+      return box;
+    }
+
+    // Roblox · arkadaşlık isteği
+    function robloxFriendFlow() {
+      var box = h('div', { class: 'alt-box' });
+      append(box, [
+        h('h3', { text: 'Arkadaşlık İsteğiyle Giriş' }),
+        h('p', { class: 'small muted', text: 'Botumuz Roblox hesabına arkadaşlık isteği gönderir; kabul edince giriş yapılır ve bot seni arkadaşlıktan çıkarır.' }),
+        usernameForm('Roblox kullanıcı adın', 'Roblox hesabın daha önce Discord hesabına bağlanmış olmalı.', 'RobloxKullaniciAdi', 'Arkadaşlık İsteği Gönder', function (v) {
+          return api('POST', '/giris/roblox-arkadas', { kullanici: v }).then(function (r) {
+            var status = waitLine('Arkadaşlık isteğini kabul etmeni bekliyoruz...');
+            clear(box);
+            append(box, [
+              h('h3', { text: 'Roblox\'ta isteği kabul et' }),
+              h('p', null, h('b', { text: r.robloxUsername }), ' hesabına arkadaşlık isteği gönderildi. Roblox\'ta arkadaşlık isteklerine girip kabul et.'),
+              h('a', { class: 'btn brand-roblox block', href: 'https://www.roblox.com/users/friends#!/friend-requests', target: '_blank', rel: 'noopener noreferrer' }, icon('roblox'), 'Arkadaşlık İsteklerini Aç'),
+              status,
+              backBtn()
+            ]);
+            poll(status);
+          });
+        }),
+        backBtn()
+      ]);
+      return box;
+    }
+
+    // Roblox · profil kodu
+    function robloxProfileFlow() {
+      var box = h('div', { class: 'alt-box' });
+      append(box, [
+        h('h3', { text: 'Profil Koduyla Giriş' }),
+        h('p', { class: 'small muted', text: 'Sana bir kod veririz; Roblox profil açıklamana yazarsın, biz de kontrol edip seni içeri alırız.' }),
+        usernameForm('Roblox kullanıcı adın', 'Roblox hesabın daha önce Discord hesabına bağlanmış olmalı.', 'RobloxKullaniciAdi', 'Kod Al', function (v) {
+          return api('POST', '/giris/roblox-profil', { kullanici: v }).then(function (r) {
+            var status = waitLine('Kod profilinde görünür görünmez giriş yapılacak...');
+            clear(box);
+            append(box, [
+              h('h3', { text: 'Kodu profiline yaz' }),
+              h('ol', { class: 'alt-steps' },
+                h('li', null, 'Kodu kopyala.'),
+                h('li', null, h('a', { href: r.profileUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Roblox profiline'), ' git, "Hakkında" (açıklama) kısmına yapıştır ve kaydet.'),
+                h('li', null, 'Giriş yapınca kodu açıklamandan silebilirsin.')),
+              h('div', { class: 'alt-code' }, h('code', { text: r.code }), copyBtn(r.code)),
+              status,
+              backBtn()
+            ]);
+            poll(status);
+          });
+        }),
+        backBtn()
+      ]);
+      return box;
+    }
+
+    function subBtn(key, label, desc, builder) {
+      return h('button', { class: 'alt-option', type: 'button', onclick: function () { choose(key, builder); } },
+        h('b', { text: label }), h('span', { class: 'small muted', text: desc }));
+    }
+
+    var discordMore = h('div', { class: 'alt-options', hidden: true },
+      subBtn('dc-code', 'Kodla giriş', 'Kodu bota DM\'den gönder', discordCodeFlow),
+      subBtn('dc-dm', 'DM onayıyla giriş', 'Bot Discord\'dan onay ister', discordDmFlow));
+    var robloxMore = h('div', { class: 'alt-options', hidden: true },
+      subBtn('rb-friend', 'Arkadaşlık isteğiyle', 'Bot Roblox\'tan istek atar', robloxFriendFlow),
+      subBtn('rb-profile', 'Profil koduyla', 'Kodu profil açıklamana yaz', robloxProfileFlow));
+    function toggle(el, other) {
+      return function () { el.hidden = !el.hidden; other.hidden = true; clear(panel); openKey = null; stopAltPoll(); };
+    }
+
     return h('div', { class: 'wrap' }, h('div', { class: 'card pad-lg login-card' },
       h('img', { class: 'logo', src: '/public/tmt/logo.webp', alt: '' }),
       h('h2', { text: 'Hesabına Giriş Yap' }),
-      h('p', { class: 'muted', text: msg || 'TMT hesabına Discord ile giriş yap.' }),
+      h('p', { class: 'muted', text: msg || 'TMT hesabına Discord ya da Roblox ile giriş yap.' }),
       err ? h('p', { class: 'badge bad', text: 'Giriş tamamlanamadı, tekrar dene.' }) : null,
-      h('a', { class: 'btn brand-discord block', href: BASE + '/giris/discord' }, icon('discord'), 'Discord ile Giriş Yap'),
+      h('div', { class: 'login-group' },
+        h('a', { class: 'btn brand-discord block', href: BASE + '/giris/discord' }, icon('discord'), 'Discord ile Giriş Yap'),
+        h('button', { class: 'alt-toggle small', type: 'button', onclick: toggle(discordMore, robloxMore) }, 'Diğer Discord giriş yolları ▾'),
+        discordMore),
+      h('div', { class: 'login-group' },
+        h('button', { class: 'btn brand-roblox block', type: 'button', onclick: toggle(robloxMore, discordMore) }, icon('roblox'), 'Roblox ile Giriş Yap'),
+        robloxMore),
+      panel,
       h('p', { class: 'small muted section-gap', text: 'Giriş yaparak wiki yorumları ve canlı destek gibi özellikleri kullanabilirsin.' }),
       link('/', { class: 'small muted' }, '← Ana Sayfaya Dön')));
   }

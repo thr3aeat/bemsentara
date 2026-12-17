@@ -552,6 +552,154 @@ apiRouter.get('/oturum', readLimit, wrap(async (req, res) => {
   });
 }));
 
+// ── Alternatif giriş yolları (kodla, DM onayıyla, Roblox arkadaşlık isteğiyle, Roblox profil koduyla) ──
+const altLogin = require('../services/tmtAltLogin');
+const altStartLimit = guard.limit('alt-login-start', 6, 10 * 60 * 1000);
+const altPollLimit = guard.limit('alt-login-poll', 90, 60 * 1000);
+
+function avatarFromMember(m) {
+  const u = m?.user;
+  if (!u?.id || !u.avatar) return null;
+  return `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.${u.avatar.startsWith('a_') ? 'gif' : 'png'}?size=256`;
+}
+async function resolveRobloxUser(name) {
+  const clean = str(name, 20);
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(clean)) { const e = new Error('Geçerli bir Roblox kullanıcı adı yaz.'); e.status = 400; throw e; }
+  const axios = require('axios');
+  const r = await axios.post('https://users.roblox.com/v1/usernames/users', { usernames: [clean], excludeBannedUsers: true }, { timeout: 8000 })
+    .catch(() => { const e = new Error('Roblox şu an yanıt vermiyor, biraz sonra tekrar dene.'); e.status = 502; throw e; });
+  const acc = r.data?.data?.[0];
+  if (!acc?.id) { const e = new Error('Bu adla bir Roblox hesabı bulunamadı.'); e.status = 404; throw e; }
+  return { id: String(acc.id), name: acc.name || clean };
+}
+async function userByRoblox(robloxId) {
+  const User = require('../../models/User');
+  return (await User.findOne({ robloxId: String(robloxId) })) || (await User.findOne({ robloxId: Number(robloxId) })) || null;
+}
+function notLinked() {
+  const e = new Error('Bu Roblox hesabı henüz bir Discord hesabına bağlı değil. Önce "Discord ile Giriş Yap" ile girip Hesabım sayfasından Roblox hesabını bağla; sonra Roblox ile de girebilirsin.');
+  e.status = 404;
+  return e;
+}
+async function startAlt(req, data) {
+  if (req.session?.tmtAltLogin) await altLogin.remove(req.session.tmtAltLogin);
+  const id = await altLogin.create(data);
+  req.session.tmtAltLogin = id;
+  await new Promise((r) => (typeof req.session.save === 'function' ? req.session.save(() => r()) : r()));
+  return id;
+}
+
+// 1) Discord: kodu bota DM'den yaz
+apiRouter.post('/giris/discord-kod', altStartLimit, wrap(async (req, res) => {
+  const code = altLogin.makeCode();
+  await startAlt(req, { kind: 'discord-kod', code });
+  const bot = await discord.getBotUser().catch(() => null);
+  res.json({
+    code,
+    botName: bot?.username || 'TMT botu',
+    dmUrl: bot?.id ? `https://discord.com/users/${bot.id}` : null,
+    expiresIn: altLogin.TTL_MS / 1000,
+  });
+}));
+
+// 2) Discord: bot DM'den onay istesin (sayı eşleştirmeli)
+apiRouter.post('/giris/discord-dm', altStartLimit, wrap(async (req, res) => {
+  const q = str(req.body?.kullanici, 40);
+  if (!q) return res.status(400).json({ error: 'Discord kullanıcı adını ya da ID\'ni yaz.' });
+  const member = await discord.findGuildMember(q);
+  if (!member?.user?.id) return res.status(404).json({ error: 'Bu kullanıcı TMT Discord sunucusunda bulunamadı. Kullanıcı adını (görünen ad değil) ya da Discord ID\'ni yaz.' });
+  const discordId = String(member.user.id);
+  const recent = await col('tmt_alt_logins').findOne({ kind: 'discord-dm', discordId, status: 'pending', at: { $gt: new Date(Date.now() - 2 * 60 * 1000) } }).catch(() => null);
+  if (recent) return res.status(429).json({ error: 'Bu hesaba az önce onay isteği gönderildi. 2 dakika sonra tekrar dene.' });
+  const number = 10 + crypto.randomInt(90);
+  const id = await startAlt(req, {
+    kind: 'discord-dm', discordId, number,
+    discordUsername: member.user.username || null, discordAvatar: avatarFromMember(member),
+  });
+  const sent = await discord.sendUserDm(discordId, altLogin.buildApproveDm({ _id: id, number }, { siteHost: req.hostname || PRIMARY_HOST }));
+  if (!sent) {
+    await altLogin.remove(id);
+    return res.status(400).json({ error: 'Sana DM gönderilemedi. Discord\'da "Sunucu üyelerinden DM al" ayarını açıp tekrar dene ya da kodla giriş yap.' });
+  }
+  res.json({ number, username: member.user.username, expiresIn: altLogin.TTL_MS / 1000 });
+}));
+
+// 3) Roblox: bot arkadaşlık isteği atar, kullanıcı kabul eder
+apiRouter.post('/giris/roblox-arkadas', altStartLimit, wrap(async (req, res) => {
+  const rbx = await resolveRobloxUser(req.body?.kullanici);
+  const linked = await userByRoblox(rbx.id);
+  if (!linked?.discordId) throw notLinked();
+  const gm = require('../../bot/services/robloxGroupManager');
+  const jar = gm.getFriendJar?.();
+  if (!jar) return res.status(503).json({ error: 'Botun Roblox hesabı şu an bağlı değil. Profil koduyla girişi dene.' });
+  try {
+    await require('noblox.js').sendFriendRequest({ userId: Number(rbx.id), jar });
+  } catch (err) {
+    const msg = String(err?.message || err).toLowerCase();
+    if (!/already|zaten|"code":\s*5|pending/.test(msg)) {
+      return res.status(400).json({ error: 'Arkadaşlık isteği gönderilemedi. Roblox ayarlarında arkadaşlık isteklerini açıp tekrar dene ya da profil koduyla gir.' });
+    }
+  }
+  await startAlt(req, { kind: 'roblox-arkadas', robloxId: rbx.id, robloxUsername: rbx.name, discordId: String(linked.discordId) });
+  const botId = await gm.getOrFetchFriendBotId?.().catch(() => null);
+  res.json({ robloxUsername: rbx.name, botProfileUrl: botId ? `https://www.roblox.com/users/${botId}/profile` : 'https://www.roblox.com/users/friends#!/friend-requests', expiresIn: altLogin.TTL_MS / 1000 });
+}));
+
+// 4) Roblox: kodu profil açıklamasına yaz
+apiRouter.post('/giris/roblox-profil', altStartLimit, wrap(async (req, res) => {
+  const rbx = await resolveRobloxUser(req.body?.kullanici);
+  const linked = await userByRoblox(rbx.id);
+  if (!linked?.discordId) throw notLinked();
+  const code = altLogin.makeCode();
+  await startAlt(req, { kind: 'roblox-profil', code, robloxId: rbx.id, robloxUsername: rbx.name, discordId: String(linked.discordId) });
+  res.json({ code, robloxUsername: rbx.name, profileUrl: `https://www.roblox.com/users/${rbx.id}/profile`, expiresIn: altLogin.TTL_MS / 1000 });
+}));
+
+// Bekleyen girişin durumu: onaylandıysa oturumu aç
+apiRouter.get('/giris/durum', altPollLimit, wrap(async (req, res) => {
+  const id = req.session?.tmtAltLogin;
+  if (!id) return res.json({ status: 'none' });
+  let doc = await altLogin.get(id);
+  if (!doc) { delete req.session.tmtAltLogin; return res.json({ status: 'expired' }); }
+  if (doc.status === 'rejected') { await altLogin.remove(id); delete req.session.tmtAltLogin; return res.json({ status: 'rejected' }); }
+
+  // Roblox yolları: sunucu kontrol eder (en fazla 4 sn'de bir)
+  if (doc.status === 'pending' && (doc.kind === 'roblox-arkadas' || doc.kind === 'roblox-profil')) {
+    if (doc.checkedAt && Date.now() - new Date(doc.checkedAt).getTime() < 4000) return res.json({ status: 'pending' });
+    await altLogin.update(id, { checkedAt: new Date() });
+    let ok = false;
+    try {
+      if (doc.kind === 'roblox-arkadas') {
+        const gm = require('../../bot/services/robloxGroupManager');
+        ok = await gm.isFriendWithBot(doc.robloxId);
+        if (ok) gm.unfriendUser(Number(doc.robloxId)).catch(() => { });
+      } else {
+        const axios = require('axios');
+        const p = await axios.get(`https://users.roblox.com/v1/users/${encodeURIComponent(doc.robloxId)}`, { timeout: 8000 });
+        ok = String(p.data?.description || '').toUpperCase().includes(doc.code);
+      }
+    } catch (_) { ok = false; }
+    if (!ok) return res.json({ status: 'pending' });
+    doc = { ...doc, status: 'approved' };
+  }
+
+  if (doc.status !== 'approved' || !doc.discordId) return res.json({ status: 'pending' });
+
+  await altLogin.remove(id);
+  delete req.session.tmtAltLogin;
+  const user = await localUser(doc.discordId, { discordUsername: doc.discordUsername, discordAvatar: doc.discordAvatar });
+  await new Promise((resolve, reject) => req.login(user, (err) => (err ? reject(err) : resolve())));
+  touchProfile(user);
+  await new Promise((r) => (typeof req.session.save === 'function' ? req.session.save(() => r()) : r()));
+  console.log(`[TMTSite] Alternatif giriş (${doc.kind}): ${doc.discordId}`);
+  res.json({ status: 'done' });
+}));
+
+apiRouter.post('/giris/iptal', writeLimit, wrap(async (req, res) => {
+  if (req.session?.tmtAltLogin) { await altLogin.remove(req.session.tmtAltLogin); delete req.session.tmtAltLogin; }
+  res.json({ ok: true });
+}));
+
 apiRouter.post('/cikis', writeLimit, (req, res) => {
   const done = () => req.session ? req.session.destroy(() => res.json({ ok: true })) : res.json({ ok: true });
   if (typeof req.logout === 'function') req.logout(() => done());

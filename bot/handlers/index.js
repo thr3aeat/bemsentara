@@ -1868,6 +1868,19 @@ function initializeDiscordHandlers(client) {
       }
     }
 
+    // ── tmt.my.to kodla giriş: DM'deki "TMT-XXXXXX" kodu diğer DM köprülerinden önce yakalanır ──
+    if (!message.guild && /^\s*TMT-[A-Z0-9]{6}\s*$/i.test(message.content || '')) {
+      try {
+        const alt = await require('../../server/services/tmtAltLogin').handleDmCode(message);
+        if (alt.handled) {
+          await message.reply({ content: alt.reply, allowedMentions: { repliedUser: false } }).catch(() => { });
+          return;
+        }
+      } catch (err) {
+        console.warn('[TMTAltLogin] DM kodu işlenemedi:', err.message);
+      }
+    }
+
     // ── TMT Honeypot: EN BAŞTA çalışır; diğer işleyiciler mesajı yutmadan yakalanır ──
     try {
       const cfg = require("../../config");
@@ -4363,6 +4376,11 @@ function initializeDiscordHandlers(client) {
     if (interaction.isButton() && interaction.customId === "tmt_goc_rol_geri") {
       return require("../services/tmtMigrationDmService").handleRoleRestoreButton(interaction)
         .catch(err => console.error("[TMTGoc] rol butonu:", err?.message));
+    }
+
+    if (interaction.isButton() && interaction.customId.startsWith("tmtlogin_")) {
+      return require("../../server/services/tmtAltLogin").handleButton(interaction)
+        .catch(err => console.error("[TMTAltLogin] buton:", err.message));
     }
 
     if (interaction.isButton() && interaction.customId.startsWith("ekoforum_")) {

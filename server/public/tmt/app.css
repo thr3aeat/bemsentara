@@ -254,6 +254,26 @@ textarea.input.tall { min-height: 420px; font-family: ui-monospace, SFMono-Regul
 /* ── Hesap / profil ─────────────────────────────────── */
 .login-card { max-width: 440px; margin: 60px auto; text-align: center; }
 .login-card img.logo { width: 64px; height: 64px; border-radius: 16px; margin: 0 auto 16px; }
+.login-group { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.alt-toggle { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px; align-self: center; font: inherit; }
+.alt-toggle:hover { color: var(--text); }
+.alt-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.alt-options[hidden], .alt-form [hidden] { display: none; }
+.alt-option { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--card-2); color: var(--text); cursor: pointer; font: inherit; }
+.alt-option:hover { border-color: var(--accent); }
+.alt-panel:not(:empty) { margin-top: 16px; }
+.alt-box { text-align: left; padding: 16px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--card-2); display: flex; flex-direction: column; gap: 10px; }
+.alt-box h3 { margin: 0; font-size: 1.05rem; }
+.alt-box p { margin: 0; }
+.alt-form .field { margin-bottom: 10px; }
+.alt-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.alt-code { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px dashed var(--accent); }
+.alt-code code { font-size: 1.35rem; font-weight: 700; letter-spacing: .08em; user-select: all; }
+.alt-number { font-size: 2.6rem; font-weight: 800; text-align: center; letter-spacing: .1em; color: var(--accent); }
+.alt-wait { display: flex; align-items: center; gap: 8px; }
+.alt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: altPulse 1.2s ease-in-out infinite; flex: none; }
+@keyframes altPulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+@media (max-width: 420px) { .alt-options { grid-template-columns: 1fr; } }
 .profile-banner { height: 140px; border-radius: var(--radius) var(--radius) 0 0; background: var(--grad); }
 .profile-head { display: flex; gap: 18px; align-items: flex-end; margin-top: -44px; padding: 0 22px; flex-wrap: wrap; }
 .profile-head .who { padding-bottom: 6px; }

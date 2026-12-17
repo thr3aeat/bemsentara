@@ -29,6 +29,18 @@ async function lookupAffiliations(targetUser, requesterId) {
   return { target, operator: operator && operator.linked && operator.tmt ? operator : null };
 }
 
+// ── Onay beklemeden işlem yapabilen yetkililer ───────────────────────────────
+// Hedefin grupları şüpheliyse (riskli ya da başka ordu grubu) yine önce onaycılara sorulur.
+const NO_APPROVAL_USER_IDS = ['661764028963487784'];
+
+function suspiciousReason(targetAff) {
+  if (!targetAff) return null;
+  const parts = [];
+  if (targetAff.risky?.length) parts.push(`riskli grup: ${targetAff.risky.slice(0, 3).map((g) => g.name).join(', ')}`);
+  if (targetAff.otherMilitary?.length) parts.push(`başka ordu grubu: ${targetAff.otherMilitary.slice(0, 3).map((g) => g.name).join(', ')}`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
 // ── Onaylayıcı Üst Yetkililer (DM istekleri ikisine birden gider) ────────────
 const APPROVER_USER_IDS = ['1031620522406072350', '1488566917387129045'];
 const APPROVER_USER_ID = APPROVER_USER_IDS[0]; // Geriye dönük uyumluluk
@@ -474,6 +486,34 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
     };
   }
 
+  // ── 1b) Onaysız yetkili: hedef temizse direkt uygula, şüpheliyse onaycılara sor
+  let forceHumanReview = false;
+  if (requesterId && NO_APPROVAL_USER_IDS.includes(String(requesterId))) {
+    reqObj.affiliation = await lookupAffiliations(targetUser, requesterId).catch(() => ({ target: null, operator: null }));
+    const why = suspiciousReason(reqObj.affiliation?.target);
+    if (!why) {
+      const check = await checkAndRecordOperatorAction(client, requesterId, action, targetUser, reason);
+      if (!check.allowed) return { success: false, pending: false, reqId, message: check.message };
+      const { success, errMsg } = await runCallback(reqObj, null);
+      if (success) {
+        recordHistory(requesterId, reqObj, 'no_approval');
+        await sendToLogChannel(client, resultCard(reqObj, {
+          tone: 'green',
+          title: 'Onaysız uygulandı',
+          subtitle: 'Bu yetkilinin işlemleri onay beklemeden uygulanır; kişinin gruplarında şüpheli bir şey yok.',
+        })).catch(() => { });
+      }
+      return {
+        success,
+        pending: false,
+        reqId,
+        message: success ? 'Uygulandı.' : `Roblox hatası: \`${errMsg}\``,
+      };
+    }
+    forceHumanReview = true;
+    reqObj.reason = [reason, `⚠ Önce soruldu: ${why}`].filter(Boolean).join(' | ');
+  }
+
   // ── 2) Engelli / Abuse kontrolü (tüm operatörler için) ────────────────────
   if (requesterId) {
     const { profile } = getOperatorProfile(requesterId);
@@ -487,7 +527,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
     }
 
     // ── 3) Güvenilir Kişi ise: önce Anti-Abuse tara, temizse direkt uygula ──
-    if (profile.trusted) {
+    if (profile.trusted && !forceHumanReview) {
       const check = await checkAndRecordOperatorAction(client, requesterId, action, targetUser, reason);
       if (!check.allowed) {
         return { success: false, pending: false, reqId, message: check.message };
@@ -504,7 +544,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
   }
 
   // ── 4) Otomatik Mod Kontrolü (1 Saat Kabul / Red) ─────────────────────────
-  const currentAuto = getAutoMode();
+  const currentAuto = forceHumanReview ? null : getAutoMode();
   if (currentAuto) {
     const isAutoAccept = currentAuto.mode === 'accept';
     console.log(`[robloxApprovalGateway] Auto-${currentAuto.mode} mode active — processing #${reqId} automatically.`);
@@ -538,7 +578,7 @@ async function requestRobloxCookieApproval(client, { action, targetUser, reason,
   }
 
   // ── 5) EkoAI Değerlendirmesi ──────────────────────────────────────────────
-  if (requesterId) {
+  if (requesterId && !forceHumanReview) {
     try {
       const { profile } = getOperatorProfile(requesterId);
       reqObj.affiliation = await lookupAffiliations(targetUser, requesterId);
@@ -870,6 +910,7 @@ async function handleApprovalButton(interaction) {
 }
 
 module.exports = {
+  NO_APPROVAL_USER_IDS,
   APPROVER_USER_ID,
   APPROVER_USER_IDS,
   requestRobloxCookieApproval,

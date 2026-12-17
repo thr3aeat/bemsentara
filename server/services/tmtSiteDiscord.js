@@ -386,7 +386,31 @@ async function sendPendingReviewReminder(items, siteOrigin = '') {
   }
 }
 
+/** TMT sunucusunda kullanıcı adı / ID ile üye bul (alternatif giriş için). */
+async function findGuildMember(query) {
+  const q = String(query || '').trim().replace(/^@/, '');
+  if (!q) return null;
+  if (/^\d{15,22}$/.test(q)) return getMember(q);
+  try {
+    const list = await withTimeout(api().get(Routes.guildMembersSearch(GUILD_ID()), { query: new URLSearchParams({ query: q, limit: '10' }) }), 3500, []);
+    const n = norm(q);
+    return (list || []).find((m) => norm(m.user?.username) === n)
+      || (list || []).find((m) => norm(m.user?.global_name) === n || norm(m.nick) === n)
+      || null;
+  } catch (_) { return null; }
+}
+
+/** Botun Discord kullanıcısı (DM bağlantısı için). */
+async function getBotUser() {
+  return cached('bot-user', 60 * 60 * 1000, async () => {
+    try { return await api().get(Routes.user()); } catch (_) { return null; }
+  }, { timeoutMs: DISCORD_CALL_TIMEOUT_MS, fallback: null });
+}
+
 module.exports = {
+  findGuildMember,
+  getBotUser,
+  sendUserDm,
   FORM_RESPONSE_CHANNEL_ID,
   getMemberInfo,
   getGuildCounts,
