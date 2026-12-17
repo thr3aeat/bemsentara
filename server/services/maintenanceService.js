@@ -34,7 +34,7 @@ const STATE_FILE = path.join(DATA_DIR, 'maintenance.json');
 const PROBE_FILE = path.join(DATA_DIR, '.health-probe');
 
 const PROBE_INTERVAL_MS = 5000;
-const ENTER_AFTER_BAD = 3; // art arda kötü ölçüm → bakıma geç
+const ENTER_AFTER_BAD = 6; // art arda kötü ölçüm (~30 sn) → bakıma geç; kısa takılmalar siteyi kapatmasın
 // Açılışta bot ve paneller yüklenirken olay döngüsü doğal olarak yavaşlar; bu sürede otomatik
 // bakıma girmek sitenin tamamını gereksiz yere 503'e düşürüyordu.
 const STARTUP_GRACE_MS = 5 * 60 * 1000;

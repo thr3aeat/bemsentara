@@ -83,6 +83,11 @@ async function getRecordCategory(recordGuild) {
 
 // In-memory mutex/lock set to prevent race condition channel creation
 const activeChannelCreationLocks = new Set();
+const guildChannelsFullUntil = new Map(); // guildId -> timestamp
+const GUILD_FULL_BACKOFF_MS = 60 * 60 * 1000;
+function isGuildChannelsFull(err) {
+  return !!err && (err.code === 30013 || /Maximum number of server channels/i.test(err.message || ''));
+}
 
 /**
  * Safely pushes a log entry and caps scoreLogs array to 100 items max.
@@ -261,6 +266,10 @@ async function ensureUserTrustScore(userId, guildId, client, forceCreate = false
       const shouldCreate = forceCreate || isNew || (!record.profileChannelClosed && !record.profileChannelId);
 
       if (!channel && shouldCreate) {
+        // Sunucu 500 kanal sınırına dolduysa bir süre hiç deneme (her mesajda 3 başarısız istek + log olmasın)
+        if ((guildChannelsFullUntil.get(recordGuild.id) || 0) > Date.now()) {
+          return record;
+        }
         // Prevent race condition duplicate channel creation via in-memory lock
         if (activeChannelCreationLocks.has(userId)) {
           return record;
@@ -342,9 +351,16 @@ async function ensureUserTrustScore(userId, guildId, client, forceCreate = false
             reason: `Güvenlik & Kişisel Log Profili: ${record.username}`
           }).catch((err) => {
             createErr = err;
-            console.error("[TrustScore] Channel creation failed:", err.message);
+            if (!isGuildChannelsFull(err)) console.error("[TrustScore] Channel creation failed:", err.message);
             return null;
           });
+
+          if (!channel && isGuildChannelsFull(createErr)) {
+            const already = (guildChannelsFullUntil.get(recordGuild.id) || 0) > 0;
+            guildChannelsFullUntil.set(recordGuild.id, Date.now() + GUILD_FULL_BACKOFF_MS);
+            if (!already) console.warn(`[TrustScore] "${recordGuild.name}" sunucusu 500 kanal sınırında; yeni profil kanalları 1 saat ertelendi.`);
+            return record;
+          }
 
           // Attempt 2: Fallback if 50 channel limit or parent_id error occurs
           if (!channel && createErr && (

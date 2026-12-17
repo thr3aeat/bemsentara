@@ -104,6 +104,12 @@ async function triggerImmediateDeploy() {
 function startGitAutoDeployWatcher(intervalMs = 30000) {
   if (watcherTimer) clearInterval(watcherTimer);
 
+  // Render gibi git klasörü olmayan ortamlarda deploy platform tarafından yapılır; izleyiciye gerek yok
+  if (!fs.existsSync(path.join(process.cwd(), '.git'))) {
+    logger.info('[GitAutoDeploy] .git klasörü yok (platform deploy ediyor), izleyici kapalı.');
+    return;
+  }
+
   // İlk kontrol 5 sn sonra
   setTimeout(() => {
     checkAndDeploy().catch(() => {});
