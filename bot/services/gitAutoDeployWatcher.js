@@ -105,8 +105,13 @@ function startGitAutoDeployWatcher(intervalMs = 30000) {
   if (watcherTimer) clearInterval(watcherTimer);
 
   // Render gibi git klasörü olmayan ortamlarda deploy platform tarafından yapılır; izleyiciye gerek yok
-  if (!fs.existsSync(path.join(process.cwd(), '.git'))) {
-    logger.info('[GitAutoDeploy] .git klasörü yok (platform deploy ediyor), izleyici kapalı.');
+  let hasRemote = false;
+  try {
+    hasRemote = fs.existsSync(path.join(process.cwd(), '.git')) &&
+      !!execSync('git config --get remote.origin.url', { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch (_) { hasRemote = false; }
+  if (!hasRemote) {
+    logger.info('[GitAutoDeploy] Git uzak deposu yok (platform deploy ediyor), izleyici kapalı.');
     return;
   }
 
