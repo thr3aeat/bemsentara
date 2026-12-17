@@ -3,7 +3,18 @@ const { deferEphemeral } = require("../utils/interaction");
 
 async function handleModerationCommand(interaction) {
   if (!interaction.isChatInputCommand()) return null;
-  const { commandName } = interaction;
+  // Kayıtlı slash adları (allCommands.js) ile buradaki işleyiciler farklı isimde; eşle
+  const SLASH_ALIASES = {
+    ban: "tamban",
+    unban: "tamban_kaldir",
+    mute: "sustur",
+    unmute: "susturma_kaldir",
+    modaction: "modislem",
+    "bulk-delete": "mesaj_sil"
+  };
+  const commandName = SLASH_ALIASES[interaction.commandName] || interaction.commandName;
+
+  if (commandName === "karaliste") return handleKaralisteCommand(interaction);
 
   if (!["mesaj_sil", "sustur", "susturma_kaldir", "yasakla", "yasaklama_kaldir", "modislem", "tamban", "tamban_kaldir"].includes(commandName)) return null;
 
@@ -16,33 +27,41 @@ async function handleModerationCommand(interaction) {
         return interaction.editReply({ content: "❌ Bu komutu kullanmak için Eko veya Yönetici olmalısınız!" });
       }
     } else {
-      if (!interaction.member.permissions.has(PermissionFlagsBits.ManageMessages)) {
-        return interaction.editReply({ content: "❌ Mesaj Yöneticisi izni gerekli" });
+      const perms = interaction.member.permissions;
+      const allowed = commandName === "mesaj_sil"
+        ? perms.has(PermissionFlagsBits.ManageMessages)
+        : (perms.has(PermissionFlagsBits.ManageMessages) || perms.has(PermissionFlagsBits.ModerateMembers));
+      if (!allowed) {
+        return interaction.editReply({ content: "❌ Bu komut için moderasyon yetkisi gerekli" });
       }
     }
 
     if (commandName === "mesaj_sil") {
-      const miktar = interaction.options.getNumber("miktar");
+      const miktar = safeOption(interaction, "getInteger", "miktar") ?? safeOption(interaction, "getNumber", "miktar");
 
-      if (miktar < 1 || miktar > 100) {
+      if (!Number.isFinite(miktar) || miktar < 1 || miktar > 100) {
         return interaction.editReply({ content: "❌ 1-100 arasında bir sayı girin" });
       }
 
-      await interaction.channel.bulkDelete(miktar);
+      // 14 günden eski mesajlar toplu silinemez; onları atla (hata verme)
+      const deleted = await interaction.channel.bulkDelete(Math.floor(miktar), true);
+      const silinen = deleted?.size ?? miktar;
 
       const { TMT_GUILD_ID } = require("../../config");
       if (interaction.guild.id === TMT_GUILD_ID) {
         const { logTMTModAction } = require("../services/tmtLogger");
-        await logTMTModAction(interaction, commandName, null, `${miktar} mesaj silindi.`);
+        await logTMTModAction(interaction, commandName, null, `${silinen} mesaj silindi.`);
       } else if (interaction.guild.id === "1483482948320891074") {
         const { logAlliedModAction } = require("../services/alliedRoleSyncService");
-        await logAlliedModAction(interaction, commandName, null, `${miktar} mesaj silindi.`);
+        await logAlliedModAction(interaction, commandName, null, `${silinen} mesaj silindi.`);
       }
 
       const embed = new EmbedBuilder()
         .setTitle("✅ Mesajlar Silindi")
         .setColor(0xed4245)
-        .setDescription(`${miktar} mesaj başarıyla silindi.`)
+        .setDescription(silinen < miktar
+          ? `${silinen} mesaj silindi. (14 günden eski mesajlar toplu silinemez.)`
+          : `${silinen} mesaj başarıyla silindi.`)
         .setTimestamp();
 
       return interaction.editReply({ embeds: [embed] });
@@ -240,7 +259,11 @@ async function handleModerationCommand(interaction) {
     if (commandName === "modislem") {
       const kullanici = interaction.options.getUser("kullanici");
       const sebep = interaction.options.getString("sebep");
-      const kanit = interaction.options.getAttachment("kanit") || null;
+      let kanit = safeOption(interaction, "getAttachment", "kanit");
+      if (!kanit) {
+        const kanitText = safeOption(interaction, "getString", "kanit");
+        if (kanitText && /^https?:\/\//i.test(kanitText.trim())) kanit = { url: kanitText.trim() };
+      }
 
       if (!kullanici || !sebep) {
         return interaction.editReply({ content: "❌ Kullanıcı ve sebep belirtilmelidir." });
@@ -592,6 +615,79 @@ async function handleModerationCommand(interaction) {
   } catch (err) {
     console.error(`[${commandName}] Hata:`, err);
     return interaction.editReply({ content: `❌ Hata: ${err.message}` });
+  }
+}
+
+// Seçenek tipi beklenenden farklıysa discord.js hata atar; null dön
+function safeOption(interaction, getter, name) {
+  try {
+    const v = interaction.options[getter](name);
+    return v === undefined ? null : v;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function handleKaralisteCommand(interaction) {
+  await interaction.deferReply(deferEphemeral());
+  try {
+    if (!interaction.member.permissions.has(PermissionFlagsBits.ModerateMembers)) {
+      return interaction.editReply({ content: "❌ Bu komut için Üyeleri Zaman Aşımına Uğrat yetkisi gerekli." });
+    }
+    const Blacklist = require("../../models/Blacklist");
+    const sub = interaction.options.getSubcommand();
+    const esc = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const clean = (str) => String(str || "").replace(/[*~\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+
+    let msg;
+    if (sub === "ekle-kisi" || sub === "ekle-grup") {
+      const name = clean(interaction.options.getString(sub === "ekle-kisi" ? "isim" : "grup"));
+      const reason = clean(interaction.options.getString("sebep"));
+      if (!name) return interaction.editReply({ content: "❌ İsim boş olamaz." });
+      const type = sub === "ekle-kisi" ? "person" : "group";
+      const existing = await Blacklist.findOne({ name: { $regex: new RegExp(`^${esc(name)}$`, "i") } });
+      if (existing) {
+        existing.type = type;
+        existing.reason = reason;
+        existing.status = "active";
+        existing.removedAt = null;
+        await existing.save();
+        msg = `🔁 **${existing.name}** zaten karalistedeydi; bilgileri güncellendi ve aktif edildi.`;
+      } else {
+        await Blacklist.create({ name, type, reason, status: "active" });
+        msg = `🚫 **${name}**${type === "group" ? " grubu" : ""} karalisteye eklendi.\n📋 Sebep: ${reason || "Belirtilmedi"}`;
+      }
+    } else if (sub === "kaldir") {
+      const name = clean(interaction.options.getString("isim"));
+      const entry = await Blacklist.findOne({ name: { $regex: new RegExp(`^${esc(name)}$`, "i") } });
+      if (!entry || entry.status === "removed") {
+        return interaction.editReply({ content: `❌ **${name}** karalistede aktif değil.` });
+      }
+      entry.status = "removed";
+      entry.removedAt = new Date();
+      await entry.save();
+      msg = `✅ **${entry.name}** karalisteden kaldırıldı.`;
+    } else {
+      return interaction.editReply({ content: "❌ Bilinmeyen alt komut." });
+    }
+
+    try {
+      const { renderBlacklist } = require("../services/blacklistService");
+      await renderBlacklist(interaction.client);
+    } catch (renderErr) {
+      console.warn("[karaliste] Liste yenilenemedi:", renderErr.message);
+    }
+    try {
+      const logChannel = await interaction.client.channels.fetch("1518920074264842380").catch(() => null);
+      if (logChannel) {
+        await logChannel.send({ content: `📝 **[KARALİSTE /komut]** <@${interaction.user.id}>: ${msg}`, allowedMentions: { users: [] } }).catch(() => {});
+      }
+    } catch (_) { /* log önemsiz */ }
+
+    return interaction.editReply({ content: msg });
+  } catch (err) {
+    console.error("[karaliste] Hata:", err);
+    return interaction.editReply({ content: `❌ Karaliste işlemi başarısız: ${err.message}` });
   }
 }
 
