@@ -65,6 +65,15 @@ const TMT_SUB_SERVERS = [
     inviteUrl: 'https://discord.gg/4fccmnshE',
     description: 'Müttefiklik, diplomasi ve dış ilişkiler.',
   },
+  {
+    guildId: '1517157678495830118',
+    name: 'Özel Kuvvetler Komutanlığı',
+    category: 'brans',
+    robloxGroupId: 33708598,
+    verifyChannelId: '1517157678940426452',
+    inviteUrl: 'https://discord.gg/6VMPYSsNVZ',
+    description: 'Özel harekat ve seçkin komando operasyonları.',
+  },
 
   // ── 2) Özel Birimler, Timler & Filolar (Ana TMT Grubu: 11517908) ──
   {
