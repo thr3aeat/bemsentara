@@ -6463,10 +6463,18 @@ async function handleButtonInteraction(interaction) {
               parentId = cat.id;
             }
 
+            const { resolveTicketChannelName } = require("../services/ticketChannelNamingService");
+            const reopenChannelName = await resolveTicketChannelName({
+              ticket,
+              guild: tGuild,
+              client: interaction.client,
+            });
+
             const newCh = await tGuild.channels.create({
-              name: `ticket-${ticketId.toLowerCase()}`,
+              name: reopenChannelName,
               type: ChannelType.GuildText,
               parent: parentId,
+              topic: `🎫 Destek Talebi: #${ticketId} — ${ticket.userName || ticket.userId}`,
               permissionOverwrites,
             });
 

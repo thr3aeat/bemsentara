@@ -495,12 +495,21 @@ async function createDMTicket(user, summary, history, client, categoryName = 'Ge
         parentId = cat.id;
       }
 
+      const { buildTicketChannelName } = require('../../utils/ticketId');
+      const dmChannelName = buildTicketChannelName({
+        username: user.username,
+        userTag: user.tag,
+        displayName: user.globalName,
+        userId,
+        prefix: 'dm',
+      });
+
       const channel = await guild.channels.create({
-        name: `dm-${ticketId.toLowerCase()}`,
+        name: dmChannelName,
         type: ChannelType.GuildText,
         parent: parentId,
         permissionOverwrites,
-        topic: `DM Ticket | ${user.tag} (${userId}) | Kategori: ${categoryName}`,
+        topic: `DM Ticket #${ticketId} | ${user.tag} (${userId}) | Kategori: ${categoryName}`,
       });
 
       const convText = (history || [])

@@ -304,6 +304,18 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMT Ticket] taşıma:", err.message));
     }, 25000);
 
+    // Mevcut eski ticket-tk-... / dm-tk-... kanallarını kullanıcı adına çevir (idempotent)
+    setTimeout(() => {
+      require("../services/ticketChannelNamingService").renameLegacyTicketChannels(client)
+        .catch(err => console.error("[TicketNaming] eski kanal göçü:", err.message));
+    }, 32000);
+
+    // Eko AI başlangıç asistanı bilgi indeksini eski ticketlerden yerel ve tasarruflu hazırla (0 API çağrısı)
+    setTimeout(() => {
+      require("../../server/services/ticketKnowledgeTrainer").warmKnowledgeIndex()
+        .catch(err => console.error("[TicketKnowledge] indeks hazırlama:", err.message));
+    }, 45000);
+
     // TMT doğrulama yardım mesajı: her açılışta kontrol (varsa düzenler, yoksa bir kez gönderir)
     setTimeout(() => {
       require("../services/tmtVerifyHelpMessage").ensureTMTVerifyHelpMessage(client)

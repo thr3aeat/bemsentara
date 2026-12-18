@@ -150,10 +150,19 @@ async function handleEpostaModalSubmit(interaction, category) {
       }
     }
 
+    const { buildTicketChannelName } = require('../../utils/ticketId');
+    const ticketChannelName = buildTicketChannelName({
+      username: interaction.user.username,
+      userTag: interaction.user.tag,
+      displayName: interaction.user.globalName,
+      userId: interaction.user.id,
+    });
+
     const ticketChannel = await targetGuild.channels.create({
-      name: `ticket-${ticketId.toLowerCase()}`,
+      name: ticketChannelName,
       type: ChannelType.GuildText,
       parent: GUILD2_TICKET_CATEGORY_ID || undefined,
+      topic: `🎫 Destek Talebi: #${ticketId} — ${interaction.user.username} (${interaction.user.id})`,
       permissionOverwrites,
     });
 
@@ -166,6 +175,7 @@ async function handleEpostaModalSubmit(interaction, category) {
       subject,
       description,
       channelId: ticketChannel.id,
+      channelName: ticketChannel.name,
       userChannelId: null,
       status: 'open',
       guildId: GUILD2_ID,

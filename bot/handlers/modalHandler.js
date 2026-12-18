@@ -2745,13 +2745,22 @@ async function handleSupportModal(interaction) {
 
     // Geçersiz ID'leri filtrele
     const validOverwrites = permissionOverwrites.filter(o => o.id);
+    const { buildTicketChannelName } = require("../../utils/ticketId");
+    const ticketChannelName = buildTicketChannelName({
+      username: interaction.user.username,
+      userTag: interaction.user.tag,
+      displayName: interaction.user.globalName,
+      userId: interaction.user.id,
+    });
+    const ticketTopic = `🎫 Destek Talebi: #${ticketId} — ${interaction.user.username} (${interaction.user.id})`;
 
     if (isGuild2) {
       // EKOYILDIZ: GUILD2_TICKET_CATEGORY_ID kategorisine aç
       ticketChannel = await targetGuild.channels.create({
-        name: `ticket-${ticketId.toLowerCase()}`,
+        name: ticketChannelName,
         type: ChannelType.GuildText,
         parent: GUILD2_TICKET_CATEGORY_ID || undefined,
+        topic: ticketTopic,
         permissionOverwrites: validOverwrites,
       });
     } else if (isAllied) {
@@ -2766,9 +2775,10 @@ async function handleSupportModal(interaction) {
         });
       }
       ticketChannel = await targetGuild.channels.create({
-        name: `ticket-${ticketId.toLowerCase()}`,
+        name: ticketChannelName,
         type: ChannelType.GuildText,
         parent: ticketCategory.id,
+        topic: ticketTopic,
         permissionOverwrites: validOverwrites,
       });
     } else if (isTMT) {
@@ -2784,9 +2794,10 @@ async function handleSupportModal(interaction) {
         });
       }
       ticketChannel = await targetGuild.channels.create({
-        name: `ticket-${ticketId.toLowerCase()}`,
+        name: ticketChannelName,
         type: ChannelType.GuildText,
         parent: ticketCategory.id,
+        topic: ticketTopic,
         permissionOverwrites: validOverwrites,
       });
     } else {
@@ -2797,16 +2808,18 @@ async function handleSupportModal(interaction) {
 
       if (configuredChannel?.type === ChannelType.GuildCategory) {
         ticketChannel = await targetGuild.channels.create({
-          name: `ticket-${ticketId.toLowerCase()}`,
+          name: ticketChannelName,
           type: ChannelType.GuildText,
           parent: configuredChannel.id,
+          topic: ticketTopic,
           permissionOverwrites: validOverwrites,
         });
       } else if (configuredChannel?.type === ChannelType.GuildText) {
         ticketChannel = await targetGuild.channels.create({
-          name: `ticket-${ticketId.toLowerCase()}`,
+          name: ticketChannelName,
           type: ChannelType.GuildText,
           parent: configuredChannel.parentId,
+          topic: ticketTopic,
           permissionOverwrites: validOverwrites,
         });
       } else {
@@ -2820,9 +2833,10 @@ async function handleSupportModal(interaction) {
           });
         }
         ticketChannel = await targetGuild.channels.create({
-          name: `ticket-${ticketId.toLowerCase()}`,
+          name: ticketChannelName,
           type: ChannelType.GuildText,
           parent: ticketCategory.id,
+          topic: ticketTopic,
           permissionOverwrites: validOverwrites,
         });
       }
@@ -2837,6 +2851,7 @@ async function handleSupportModal(interaction) {
       description,
       priority,
       channelId: ticketChannel.id,
+      channelName: ticketChannel.name,
       guildId: targetGuildId,
       createdAt: new Date(),
     });

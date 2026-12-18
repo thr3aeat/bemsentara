@@ -740,10 +740,14 @@ router.post("/api/tickets/:ticketId/reopen", async (req, res) => {
               parentId = cat.id;
             }
 
+            const { resolveTicketChannelName } = require("../../bot/services/ticketChannelNamingService");
+            const reopenChannelName = await resolveTicketChannelName({ ticket, guild, client });
+
             const newChannel = await guild.channels.create({
-              name: `ticket-${ticket.ticketId.toLowerCase()}`,
+              name: reopenChannelName,
               type: ChannelType.GuildText,
               parent: parentId,
+              topic: `🎫 Destek Talebi: #${ticket.ticketId} — ${ticket.userName || ticket.userId}`,
               permissionOverwrites,
             });
 

@@ -1428,19 +1428,25 @@ apiRouter.post('/destek', needLogin,
       ...tmt.buildStaffOverwrites(guild, cat.key),
     ];
     const parentId = await tmt.resolveTicketParent(guild);
-    const { generateTicketId } = require('../../utils/ticketId');
+    const { generateTicketId, buildTicketChannelName } = require('../../utils/ticketId');
+    const me = publicUser(req.user);
     const ticketId = generateTicketId();
+    const channelName = buildTicketChannelName({
+      username: member?.user?.username || req.user?.discordUsername || me.name,
+      displayName: me.name,
+      userId,
+    });
     const channel = await guild.channels.create({
-      name: `ticket-${ticketId.toLowerCase()}`,
+      name: channelName,
       type: ChannelType.GuildText,
       parent: parentId || undefined,
+      topic: `🎫 TMT Destek Talebi: #${ticketId} — ${member?.user?.username || me.name} (${userId})`,
       permissionOverwrites: overwrites,
     });
 
-    const me = publicUser(req.user);
     const ticket = new Ticket({
-      ticketId, userId, userName: me.name, category: cat.key, subject, description,
-      priority: cat.key === 'ban' ? 'high' : 'medium', channelId: channel.id, guildId: String(config.TMT_GUILD_ID),
+      ticketId, userId, userName: member?.user?.username || me.name, category: cat.key, subject, description,
+      priority: cat.key === 'ban' ? 'high' : 'medium', channelId: channel.id, channelName: channel.name, guildId: String(config.TMT_GUILD_ID),
       source: 'tmt_site', createdAt: new Date(),
     });
     await ticket.save();

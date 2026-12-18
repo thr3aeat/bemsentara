@@ -11,7 +11,13 @@ class TicketSmartResolverService {
    */
   static async processTicketCreation(channel, user, ticketSubject = '') {
     try {
-      const ticket = {
+      let existingTicket = null;
+      try {
+        const Ticket = require('../../../models/Ticket');
+        existingTicket = await Ticket.findOne({ channelId: channel.id });
+      } catch (_) {}
+
+      const ticket = existingTicket || {
         ticketId: channel.name.replace('ticket-', '').replace('eposta-', ''),
         userId: user.id,
         channelId: channel.id,

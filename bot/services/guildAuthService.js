@@ -1,32 +1,51 @@
 const { EmbedBuilder } = require("discord.js");
 const GuildAuth = require("../../models/GuildAuth");
+const { TMT_SUB_SERVER_MAP } = require("../config/tmtSubServers");
 
 const EKO_USER_ID = "1031620522406072350";
+const EKO_ALT_OWNER_IDS = new Set([
+  EKO_USER_ID,
+  "1536870859229110384", // kiararblx / alperen.raw (TMT alt sunucu sahibi yan hesap)
+]);
 
 /**
- * Checks if the master user (Eko Yıldız - 1031620522406072350) is a member of the guild.
+ * Checks if the master user (Eko Yıldız - 1031620522406072350), Eko's alt owner account,
+ * or an officially registered TMT sub-server is authorized.
  * @param {import('discord.js').Guild} guild 
  * @returns {Promise<boolean>}
  */
 async function hasEkoInGuild(guild) {
   if (!guild) return false;
 
-  const KNOWN_GUILDS = ['1367646464804655104', '1467159451726512380', '1487823906667597956'];
-  if (guild.ownerId === EKO_USER_ID || KNOWN_GUILDS.includes(guild.id)) {
+  const KNOWN_GUILDS = [
+    '1367646464804655104',
+    '1467159451726512380',
+    '1487823906667597956',
+    '1517157678495830118', // | TMT | Özel Kuvvetler Komutanlığı
+  ];
+  if (
+    EKO_ALT_OWNER_IDS.has(guild.ownerId) ||
+    KNOWN_GUILDS.includes(guild.id) ||
+    TMT_SUB_SERVER_MAP.has(guild.id)
+  ) {
     return true;
   }
 
   // Check in-memory cache first
-  if (guild.members?.cache?.has(EKO_USER_ID)) {
-    return true;
+  for (const uid of EKO_ALT_OWNER_IDS) {
+    if (guild.members?.cache?.has(uid)) {
+      return true;
+    }
   }
 
   // If not cached, fetch from Discord API
-  try {
-    const member = await guild.members?.fetch(EKO_USER_ID).catch(() => null);
-    if (member) return true;
-  } catch (err) {
-    // Member not in guild or fetch failed
+  for (const uid of EKO_ALT_OWNER_IDS) {
+    try {
+      const member = await guild.members?.fetch(uid).catch(() => null);
+      if (member) return true;
+    } catch (err) {
+      // Member not in guild or fetch failed
+    }
   }
 
   return false;

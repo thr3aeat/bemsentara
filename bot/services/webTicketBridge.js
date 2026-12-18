@@ -250,9 +250,11 @@ async function provisionStaffChannel(client, ticket, guildKey) {
 
   const parentId = await resolveParentId(guild, target);
   const permissionOverwrites = await buildStaffOnlyOverwrites(guild, parentId);
+  const { resolveTicketChannelName } = require('./ticketChannelNamingService');
+  const channelName = await resolveTicketChannelName({ ticket, guild, client });
 
   let channel = await guild.channels.create({
-    name: `ticket-${String(ticket.ticketId).toLowerCase()}`,
+    name: channelName,
     type: ChannelType.GuildText,
     parent: parentId || undefined,
     topic: `🌐 Web talebi #${ticket.ticketId} • Kullanıcı: ${ticket.userId} • Yalnızca yetkililer görür`,
@@ -265,7 +267,7 @@ async function provisionStaffChannel(client, ticket, guildKey) {
   // Kategori doluysa (50 kanal) kategorisiz dene
   if (!channel) {
     channel = await guild.channels.create({
-      name: `ticket-${String(ticket.ticketId).toLowerCase()}`,
+      name: channelName,
       type: ChannelType.GuildText,
       topic: `🌐 Web talebi #${ticket.ticketId} • Kullanıcı: ${ticket.userId} • Yalnızca yetkililer görür`,
       permissionOverwrites
@@ -277,6 +279,7 @@ async function provisionStaffChannel(client, ticket, guildKey) {
   if (!channel) return null;
 
   ticket.channelId = channel.id;
+  ticket.channelName = channel.name;
   ticket.guildId = guild.id;
   ticket.guildKey = target.key;
   if (!MODES.includes(ticket.deliveryMode)) ticket.deliveryMode = 'web';

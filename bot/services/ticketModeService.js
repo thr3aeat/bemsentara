@@ -102,8 +102,15 @@ async function createDualModeTicket(interaction, ticketId, ticket) {
     }
 
     const botId = guild.members?.me?.id || interaction.client?.user?.id || user.client?.user?.id;
+    const { buildTicketChannelName } = require('../../utils/ticketId');
+    const ticketChannelName = buildTicketChannelName({
+      username: user.username,
+      userTag: user.tag,
+      displayName: user.globalName,
+      userId: user.id,
+    });
     const ticketChannel = await guild.channels.create({
-      name: `ticket-${ticketId.toLowerCase()}`,
+      name: ticketChannelName,
       type: ChannelType.GuildText,
       parent: category,
       topic: `🎫 Destek Talebi: ${ticketId} — ${user.tag}`,

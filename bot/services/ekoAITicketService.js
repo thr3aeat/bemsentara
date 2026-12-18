@@ -91,14 +91,31 @@ async function evaluateTicketWithAI(ticket, recentContext = '') {
   const desc = ticket.description || 'Belirtilmedi';
   const category = ticket.category || 'other';
 
+  let pastBlock = '';
+  try {
+    const { buildCompactKnowledgePromptBlock } = require('../../server/services/ticketKnowledgeTrainer');
+    const res = await buildCompactKnowledgePromptBlock({
+      query: `${subject} ${desc} ${recentContext}`,
+      category,
+      subject,
+      description: desc,
+      excludeTicketId: ticket.ticketId,
+      guildId: ticket.guildId,
+      maxExamples: 2,
+      maxTotalChars: 420,
+    });
+    if (res?.block) pastBlock = `\n${res.block}\n`;
+  } catch (_) {}
+
   const prompt =
     `Sen EKOai Destek Asistanısın. EkoYıldız topluluğunun Discord destek biletlerini denetlersin.\n\n` +
     `Bilet Bilgileri:\n` +
     `- Konu: ${subject}\n` +
     `- Açıklama: ${desc}\n` +
     `- Kategori: ${category}\n` +
-    (recentContext ? `- Son Mesajlar: ${recentContext}\n\n` : `\n`) +
-    `GÖREV:\n` +
+    (recentContext ? `- Son Mesajlar: ${String(recentContext).slice(0, 400)}\n` : '') +
+    pastBlock +
+    `\nGÖREV:\n` +
     `1. Bu biletteki soru / konu kolayca çözülebilecek, bilgilendirme yapılabilecek standart bir konu mu? ` +
     `(Örn: Yetkili alımları nasıl yapılır, Robux/mağaza teslimat süresi, rol alma, Discord/Roblox kuralları, genel bilgilendirme, bot komutları vb.)\n` +
     `2. Yoksa zor, finansal/hesap uyuşmazlığı, ceza itirazı, yetkili onayı gerektiren veya kullanıcının cevapsız kalıp mağdur olduğu bir konu mu?\n\n` +
@@ -110,7 +127,12 @@ async function evaluateTicketWithAI(ticket, recentContext = '') {
     `}`;
 
   try {
-    const aiRes = await chatWithAI(prompt, 'Sen EKOai bilet çözüm asistanısın. Yalnızca JSON formatında yanıt ver.');
+    const aiRes = await chatWithAI(
+      prompt,
+      'Sen EKOai bilet çözüm asistanısın. Yalnızca JSON formatında yanıt ver.',
+      'ticket',
+      { max_tokens: 300, temperature: 0.4 }
+    );
     if (aiRes) {
       const jsonMatch = aiRes.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
@@ -133,7 +155,8 @@ async function evaluateTicketWithAI(ticket, recentContext = '') {
  */
 async function escalateToEkoTelegram(ticket, channel, client, userNote = '') {
   const ticketId = ticket.ticketId;
-  const channelName = channel?.name || `ticket-${ticketId}`;
+  const { buildTicketChannelName } = require('../../utils/ticketId');
+  const channelName = channel?.name || buildTicketChannelName({ username: ticket.userName, userId: ticket.userId });
   const userName = ticket.userName || `<@${ticket.userId}>`;
   const subject = ticket.subject || 'Genel Destek';
 
@@ -229,9 +252,20 @@ async function findTicketChannel(client, ticket) {
     ? await client.channels.fetch(ticket.channelId).catch(() => null)
     : null;
   if (!channel && client.guilds?.cache) {
-    const nameNeedle = String(ticket.ticketId).toLowerCase();
+    const { buildTicketChannelName } = require('../../utils/ticketId');
+    const idNeedle = String(ticket.ticketId || '').toLowerCase();
+    const expectedUserChannel = ticket.userName || ticket.userId
+      ? buildTicketChannelName({ username: ticket.userName, userId: ticket.userId }).toLowerCase()
+      : null;
     for (const guild of client.guilds.cache.values()) {
-      channel = guild.channels.cache.find(c => c.name && c.name.toLowerCase().includes(nameNeedle));
+      channel = guild.channels.cache.find((c) => {
+        if (!c) return false;
+        const nameLower = String(c.name || '').toLowerCase();
+        const topicLower = String(c.topic || '').toLowerCase();
+        if (idNeedle && (nameLower.includes(idNeedle) || topicLower.includes(idNeedle))) return true;
+        if (expectedUserChannel && nameLower === expectedUserChannel) return true;
+        return false;
+      });
       if (channel) break;
     }
   }
