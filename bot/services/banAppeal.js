@@ -27,8 +27,9 @@ const APPEAL_GUILD_ID   = '1483482948320891074'; // Müttefik Orduları
 const APPEAL_CHANNEL_ID = '1516411840064782427'; // #itiraz-ban
 
 // ── TMT: itirazlar TMT Ban Affı Sunucusu'na gider (TMT tamamen ayrı) ─────────
-const TMT_APPEAL_GUILD_ID = '1567974420981752031'; // TMT Ban Affı Sunucusu
-const TMT_APPEAL_INVITE   = 'https://discord.gg/nxh8tqvh6';
+// Ban Affı Sunucusu ID'si ve daveti tek kaynaktan (config/tmtSubServers) okunur
+const { TMT_BAN_APPEAL_GUILD_ID: TMT_APPEAL_GUILD_ID, getTmtServer: getTmtServerCfg } = require('../config/tmtSubServers');
+const TMT_APPEAL_INVITE   = process.env.TMT_BAN_APPEAL_INVITE || getTmtServerCfg(TMT_APPEAL_GUILD_ID)?.inviteUrl || 'https://discord.gg/KpUKdnP7v';
 const TMT_APPEAL_CHANNEL_NAME = 'ban-itirazları';
 let tmtAppealChannelId = process.env.TMT_APPEAL_CHANNEL_ID || null;
 

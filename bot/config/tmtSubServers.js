@@ -297,10 +297,42 @@ function getTmtSubServer(guildId) {
   return TMT_SUB_SERVER_MAP.get(String(guildId || '').trim()) || null;
 }
 
+/**
+ * Çekirdek TMT sunucuları (Ana, Eski). ÖKK, branş olarak TMT_SUB_SERVERS içinde.
+ * Alt sunucu doğrulama paneli / rol senkronu bunlarda ÇALIŞMAMALI; bu yüzden TMT_SUB_SERVERS'tan ayrı tutulur.
+ * TMT moderasyonu (TMT ban, e! komutları, /tmt) ise TMT_ALL_SERVERS (35 sunucu) üzerinde çalışır.
+ */
+const TMT_CORE_SERVERS = [
+  { guildId: '1546319697526390806', name: 'TMT Ana Sunucu', category: 'merkez', robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID },
+  { guildId: '1514569307886063666', name: 'TMT Eski Sunucu', category: 'merkez', robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID },
+];
+
+const TMT_MAIN_GUILD_ID = TMT_CORE_SERVERS[0].guildId;
+const TMT_BAN_APPEAL_GUILD_ID = '1582818596411670590';
+
+const TMT_ALL_SERVERS = [...TMT_CORE_SERVERS, ...TMT_SUB_SERVERS.filter((s) => !TMT_CORE_SERVERS.some((c) => c.guildId === s.guildId))];
+const TMT_ALL_GUILD_IDS = new Set(TMT_ALL_SERVERS.map((s) => s.guildId));
+const TMT_ALL_SERVER_MAP = new Map(TMT_ALL_SERVERS.map((s) => [s.guildId, s]));
+
+function isTmtGuild(guildId) {
+  return TMT_ALL_GUILD_IDS.has(String(guildId || '').trim());
+}
+
+function getTmtServer(guildId) {
+  return TMT_ALL_SERVER_MAP.get(String(guildId || '').trim()) || null;
+}
+
 module.exports = {
   MAIN_TMT_ROBLOX_GROUP_ID,
   TMT_SERVER_GUIDE_CHANNEL_ID,
   TMT_SUB_SERVERS,
   TMT_SUB_SERVER_MAP,
   getTmtSubServer,
+  TMT_CORE_SERVERS,
+  TMT_MAIN_GUILD_ID,
+  TMT_BAN_APPEAL_GUILD_ID,
+  TMT_ALL_SERVERS,
+  TMT_ALL_GUILD_IDS,
+  isTmtGuild,
+  getTmtServer,
 };

@@ -18,7 +18,11 @@ function initializeVoiceAndBanHandlers(client) {
     if (tmtBan) {
       try {
         // Honeypot kendi DM'ini (kendi yasağını kaldırma / itiraz) zaten gönderiyor.
-        if (!String(ban.reason || "").startsWith("Honeypot:")) {
+        // TMT moderasyon sistemi (e!ban / e!tmtban) kendi V2 DM'ini zaten gönderiyor; TMT ban 34 sunucuda
+        // ban attığı için burada DM atılırsa kişiye onlarca DM gider.
+        const reasonText = String(ban.reason || "");
+        const bySystem = require("../services/tmtModeration").isSystemBan(ban.user.id) || /^\[(TMT )?BAN #\d+\]/.test(reasonText);
+        if (!reasonText.startsWith("Honeypot:") && !bySystem) {
           const { sendAppealDM } = require("../services/banAppeal");
           await sendAppealDM(ban.user, ban.guild.name, ban.guild.id, ban.reason || "Belirtilmedi", "ban");
         }

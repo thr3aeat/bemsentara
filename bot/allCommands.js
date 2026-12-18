@@ -1052,6 +1052,7 @@ const staffCommands = [
 ];
 
 const combinedCommands = [
+  require("./services/tmtSystem").buildSlashCommand(), // /tmt (tüm TMT alt komutları)
   ...generalCommands,
   ...economyCommands,
   ...funCommands,

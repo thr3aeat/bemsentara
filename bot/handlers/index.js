@@ -256,6 +256,8 @@ function initializeDiscordHandlers(client) {
       setInterval(runRecover, 10 * 60 * 1000).unref?.();
       require("../services/tmtSubServerSyncService").ensureTmtSubServerVerifyPanels(client)
         .catch(err => console.error("[TMT SubVerify] hata:", err.message));
+      // TMT sistemi: süreli ban taraması, ban affı paneli, eksik sunucu raporu
+      try { require("../services/tmtSystem").init(client); } catch (err) { console.error("[TMT] init:", err.message); }
     }, 12000);
 
     // Süresi dolan davetler rehberde ölü link olarak kalmasın
@@ -1902,6 +1904,13 @@ function initializeDiscordHandlers(client) {
       }
     } catch (hpErr) {
       console.error("[Honeypot] Erken kontrol hatası:", hpErr.message);
+    }
+
+    // ── TMT e! moderasyon komutları: yalnızca TMT sunucularında, diğer e!/s! işleyicilerinden ÖNCE ──
+    try {
+      if (message.guild && await require("../services/tmtSystem").handleMessage(message)) return;
+    } catch (tmtErr) {
+      console.error("[TMT e!] hata:", tmtErr.message);
     }
 
     // ── TFD → TMT tek seferlik toplu DM duyurusu (!tmtduyuru) ──────────────
@@ -4474,7 +4483,8 @@ function initializeDiscordHandlers(client) {
                                customId.startsWith('reklam_close_') ||
                                customId.startsWith('ticket_add_note_') ||
                                customId.startsWith('rate_ticket_') ||
-                               customId.startsWith('tmt_tr_');
+                               customId.startsWith('tmt_tr_') ||
+                               customId.startsWith('tmtx_m_');
             
             if (!opensModal) {
               // Kendi gizli (ephemeral) yanıtını veren butonlar: deferUpdate panel mesajının üstüne yazdırır.
@@ -4483,7 +4493,8 @@ function initializeDiscordHandlers(client) {
                 customId.startsWith('ticket_staff_panel_') ||
                 customId.startsWith('guild_support_account_status') ||
                 customId.startsWith('ticket_user_info_') ||
-                customId.startsWith('claim_ticket_');
+                customId.startsWith('claim_ticket_') ||
+                customId.startsWith('tmtx_b_');
               if (interaction.isButton() && isEphemeralReplyBtn) {
                 interaction._deferPromise = interaction.deferReply({ flags: 64 }).catch(() => {}); // 64 = Ephemeral
                 await interaction._deferPromise;
@@ -4861,6 +4872,11 @@ function initializeDiscordHandlers(client) {
         await handleAbuseButton(interaction);
         return;
       }
+      // ── TMT sistemi: ban affı talepleri ve oyun yasağı onayları (tmtx_*) ──
+      if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId?.startsWith('tmtx_')) {
+        await require("../services/tmtSystem").handleComponent(interaction);
+        return;
+      }
       // ── Ban İtiraz Butonu (DM'den tıklanan) ────────────────────────────────
       if (interaction.isButton() && interaction.customId?.startsWith('ban_appeal_')) {
         await handleAppealButton(interaction);
@@ -5226,6 +5242,9 @@ async function handleInteraction(interaction) {
   }
 
   if (interaction.isChatInputCommand()) {
+    if (interaction.commandName === "tmt") {
+      return require("../services/tmtSystem").handleSlash(interaction);
+    }
     if (interaction.commandName === "panel") {
       const { handlePanelSlashCommand } = require("./panelCommandHandler");
       return handlePanelSlashCommand(interaction);
