@@ -501,3 +501,22 @@ textarea.input.tall { min-height: 420px; font-family: ui-monospace, SFMono-Regul
   .oc-charts-grid { grid-template-columns: 1fr; }
   .oc-span-2 { grid-column: span 1; }
 }
+
+.oc-subtabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.oc-subtab { padding: 9px 16px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--card); color: var(--soft); font-weight: 600; font-size: .9rem; cursor: pointer; transition: all .15s ease; }
+.oc-subtab:hover { border-color: var(--accent); color: var(--text); }
+.oc-subtab.active { background: var(--grad); border-color: transparent; color: #fff; }
+
+.oc-star-box { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; margin-top: 12px; }
+.oc-star-score { text-align: center; min-width: 110px; }
+.oc-star-big { font-size: 2.6rem; font-weight: 700; line-height: 1; color: var(--warn); }
+.oc-star-icons { color: var(--warn); font-size: 1.05rem; letter-spacing: 2px; margin: 4px 0; }
+.oc-star-bars { flex: 1; min-width: 190px; display: flex; flex-direction: column; gap: 8px; }
+.oc-star-row { display: flex; align-items: center; gap: 10px; }
+.oc-star-lbl { width: 34px; font-weight: 600; font-size: .88rem; color: var(--warn); }
+.oc-star-cnt { width: 68px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.oc-comments-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
+.oc-comment-card { padding: 14px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.oc-comment-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.oc-comment-body { margin: 0; font-size: .94rem; line-height: 1.5; color: var(--text); white-space: pre-wrap; word-break: break-word; }

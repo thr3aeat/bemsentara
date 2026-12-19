@@ -119,6 +119,11 @@ async function handleButtonInteraction(interaction) {
     return require("../services/tmtOpeningCeremonyService").handleOpeningCeremonyButton(interaction);
   }
 
+  // TMT Oyundan Sonra Bilgilendirme DM butonları (yarın katılım, yıldız puanlama, yorum modalı)
+  if (customId && (customId.startsWith("tmt_post_rsvp:") || customId.startsWith("tmt_post_rate:") || customId === "tmt_post_comment_modal")) {
+    return require("../services/tmtPostGameService").handlePostGameButton(interaction);
+  }
+
   // TMT honeypot: istatistik/bilgi paneli
   if (customId === "tmt_honeypot_info") {
     return require("../services/tmtHoneypotService").handleHoneypotButton(interaction);

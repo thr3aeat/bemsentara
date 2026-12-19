@@ -1682,8 +1682,269 @@
     return wrapBox;
   }
 
-  // ── Açılış Töreni Bilgilendirme (Grafikler + Kişi Kişi RSVP Takip) ────────
+  // ── Açılış Töreni Bilgilendirme (1: Öncesi RSVP · 2: Oyundan Sonra Bilgilendirme) ──
   function adminOpeningCeremony() {
+    var shell = h('div', { class: 'oc-shell' });
+    var subBar = h('div', { class: 'oc-subtabs', role: 'tablist' });
+    var panel = h('div');
+
+    var subDefs = [
+      ['oncesi', '1. Açılış Töreni Bilgilendirme (RSVP)', renderOpeningPreView],
+      ['sonrasi', '2. Oyundan Sonra Bilgilendirme', renderPostGameView],
+    ];
+
+    function openSub(key) {
+      subBar.querySelectorAll('.oc-subtab').forEach(function (b) { b.classList.toggle('active', b.dataset.key === key); });
+      clear(panel);
+      var def = subDefs.filter(function (x) { return x[0] === key; })[0];
+      panel.appendChild(def[2]());
+    }
+
+    subDefs.forEach(function (d) {
+      subBar.appendChild(h('button', {
+        class: 'oc-subtab', type: 'button', role: 'tab', 'data-key': d[0], text: d[1],
+        onclick: function () { openSub(d[0]); }
+      }));
+    });
+
+    shell.appendChild(subBar);
+    shell.appendChild(panel);
+    openSub('oncesi');
+    return shell;
+  }
+
+  function renderPostGameView() {
+    var root = h('div', { class: 'oc-root' });
+    var pf = { choice: 'all', star: 'all', q: '' };
+    var lastData = null;
+
+    function svgEl(tag, attrs) {
+      var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      if (attrs) Object.keys(attrs).forEach(function (k) { el.setAttribute(k, String(attrs[k])); });
+      return el;
+    }
+
+    function buildChoiceDonut(s) {
+      var items = [
+        { label: 'Hatalar Düzelince FULL', val: s.fixFullPlay || 0, color: '#3fbf7f' },
+        { label: 'Böyle de Güzel', val: s.fineAsIs || 0, color: '#6e86d8' },
+        { label: 'Yarın Gelemeyeceğim', val: s.notComing || 0, color: '#e5566a' },
+        { label: 'Yanıt Yok', val: s.noResponse || 0, color: '#5c6478' },
+      ];
+      var total = items.reduce(function (a, b) { return a + b.val; }, 0);
+      var r = 64, cx = 86, cy = 86, circ = 2 * Math.PI * r, offset = 0;
+      var svg = svgEl('svg', { viewBox: '0 0 172 172', class: 'oc-donut-svg' });
+      svg.appendChild(svgEl('circle', { cx: cx, cy: cy, r: r, fill: 'none', stroke: 'var(--line-2)', 'stroke-width': 20 }));
+      if (total > 0) {
+        items.forEach(function (it) {
+          if (!it.val) return;
+          var len = (it.val / total) * circ;
+          svg.appendChild(svgEl('circle', {
+            cx: cx, cy: cy, r: r, fill: 'none', stroke: it.color, 'stroke-width': 20,
+            'stroke-dasharray': len.toFixed(2) + ' ' + circ.toFixed(2),
+            'stroke-dashoffset': (-offset).toFixed(2),
+            transform: 'rotate(-90 ' + cx + ' ' + cy + ')',
+          }));
+          offset += len;
+        });
+      }
+      var coming = (s.fixFullPlay || 0) + (s.fineAsIs || 0);
+      var pct = total > 0 ? Math.round((coming / total) * 100) : 0;
+      var t1 = svgEl('text', { x: cx, y: cy - 3, 'text-anchor': 'middle', class: 'oc-donut-pct' });
+      t1.textContent = '%' + pct;
+      var t2 = svgEl('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', class: 'oc-donut-sub' });
+      t2.textContent = 'Yarın Geliyor';
+      svg.appendChild(t1);
+      svg.appendChild(t2);
+
+      var legend = h('div', { class: 'oc-legend' }, items.map(function (it) {
+        var p = total > 0 ? Math.round((it.val / total) * 100) : 0;
+        return h('div', { class: 'oc-legend-item' },
+          h('span', { class: 'oc-dot', style: 'background:' + it.color }),
+          h('span', { class: 'oc-legend-label', text: it.label }),
+          h('b', { class: 'oc-legend-val', text: it.val + ' (%' + p + ')' }));
+      }));
+      return h('div', { class: 'oc-donut-wrap' }, svg, legend);
+    }
+
+    function buildStarHistogram(s, starDist) {
+      var totalRated = Math.max(1, s.ratedCount || 0);
+      return h('div', { class: 'oc-star-box' },
+        h('div', { class: 'oc-star-score' },
+          h('div', { class: 'oc-star-big', text: s.ratedCount ? String(s.avgRating) : '—' }),
+          h('div', { class: 'oc-star-icons', text: '★★★★★' }),
+          h('div', { class: 'muted small', text: (s.ratedCount || 0) + ' oy · ' + (s.commentCount || 0) + ' yorum' })),
+        h('div', { class: 'oc-star-bars' }, (starDist || []).map(function (row) {
+          var pct = s.ratedCount ? Math.round((row.count / totalRated) * 100) : 0;
+          return h('div', { class: 'oc-star-row' },
+            h('span', { class: 'oc-star-lbl', text: row.stars + ' ★' }),
+            h('div', { class: 'oc-funnel-track', style: 'flex:1' },
+              h('div', { class: 'oc-funnel-fill warn', style: 'width:' + pct + '%' })),
+            h('span', { class: 'oc-star-cnt muted small', text: row.count + ' (%' + pct + ')' }));
+        })));
+    }
+
+    function renderView(data) {
+      lastData = data;
+      var s = data.summary || {};
+      var job = data.job || {};
+
+      var header = h('div', { class: 'card pad-lg oc-hero' },
+        h('div', { class: 'oc-hero-top' },
+          h('div', null,
+            h('span', { class: 'badge accent', text: 'OYUNDAN SONRA · YARIN PROGRAMI & YILDIZLAR' }),
+            h('h2', { text: 'Oyundan Sonra Bilgilendirme', style: 'margin-top:8px' }),
+            h('p', { class: 'muted small', text: (data.campaign && data.campaign.subtitle) || '' })),
+          h('div', { class: 'btn-row' },
+            h('button', { class: 'btn', type: 'button', text: '↻ Yenile', onclick: load }),
+            h('button', {
+              class: 'btn', type: 'button', text: 'Bana Test DM',
+              onclick: function (e) {
+                var b = e.currentTarget; b.disabled = true;
+                api('POST', '/yonetim/oyun-sonrasi/test', {})
+                  .then(function () { toast('Test DM\'i Discord hesabına gönderildi.'); })
+                  .catch(function (err) { toast(err.message, 'bad'); })
+                  .finally(function () { b.disabled = false; });
+              }
+            }),
+            h('button', {
+              class: 'btn grad', type: 'button', text: job.running ? 'Gönderiliyor (' + job.processed + '/' + job.total + ')' : 'Eksiklere DM Gönder',
+              disabled: !!job.running,
+              onclick: function (e) {
+                var b = e.currentTarget; b.disabled = true;
+                api('POST', '/yonetim/oyun-sonrasi/gonder', { onlyMissing: true, segment: 'all' })
+                  .then(function () { toast('Oyundan sonra DM gönderimi başlatıldı!'); setTimeout(load, 1500); })
+                  .catch(function (err) { toast(err.message, 'bad'); b.disabled = false; });
+              }
+            }))),
+        job.running ? h('div', { class: 'oc-job-banner' },
+          'Gönderim sürüyor: ', h('b', { text: job.processed + ' / ' + job.total }),
+          ' (İletilen: ' + job.sent + ', Kapalı DM: ' + job.failed + ')') : null);
+
+      var kpis = h('div', { class: 'oc-kpis' },
+        h('div', { class: 'card oc-kpi' }, h('div', { class: 'k', text: 'Toplam / DM' }), h('div', { class: 'v', text: String(s.dmSent || 0) + '/' + String(s.total || 0) }), h('div', { class: 'sub muted', text: 'DM kapalı: ' + (s.dmFailed || 0) })),
+        h('div', { class: 'card oc-kpi warn' }, h('div', { class: 'k', text: 'Açılış Töreni Puanı' }), h('div', { class: 'v', text: s.ratedCount ? ('★ ' + s.avgRating) : '—' }), h('div', { class: 'sub muted', text: (s.ratedCount || 0) + ' kişi puan verdi' })),
+        h('div', { class: 'card oc-kpi ok' }, h('div', { class: 'k', text: 'Hatalar Düzelince FULL' }), h('div', { class: 'v', text: String(s.fixFullPlay || 0) }), h('div', { class: 'sub muted', text: 'Yarın full oynayacak' })),
+        h('div', { class: 'card oc-kpi' }, h('div', { class: 'k', text: 'Böyle de Güzel' }), h('div', { class: 'v', text: String(s.fineAsIs || 0) }), h('div', { class: 'sub muted', text: 'Hâlihazırda memnun' })),
+        h('div', { class: 'card oc-kpi bad' }, h('div', { class: 'k', text: 'Gelemeyeceğim / Yorum' }), h('div', { class: 'v', text: String(s.commentCount || 0) + ' yorum' }), h('div', { class: 'sub muted', text: 'Gelemeyecek: ' + (s.notComing || 0) })));
+
+      var charts = h('div', { class: 'oc-charts-grid' },
+        h('div', { class: 'card pad-lg' }, h('h3', { text: 'Yarın Katılım & Oyun Tercihi' }), buildChoiceDonut(s)),
+        h('div', { class: 'card pad-lg' }, h('h3', { text: 'Açılış Töreni Yıldız Dağılımı' }), buildStarHistogram(s, data.starDist)));
+
+      // Yorumlar akışı
+      var comments = data.comments || [];
+      var commentsCard = h('div', { class: 'card pad-lg' },
+        h('h3', { text: 'Açılış Töreni Yorumları (' + comments.length + ')' }),
+        comments.length
+          ? h('div', { class: 'oc-comments-grid' }, comments.map(function (c) {
+              var stars = c.rating ? ('★'.repeat(c.rating) + '☆'.repeat(5 - c.rating)) : 'Puan yok';
+              return h('div', { class: 'oc-comment-card' },
+                h('div', { class: 'oc-comment-head' },
+                  h('div', { class: 'oc-user-cell' },
+                    c.avatar ? h('img', { class: 'oc-avatar', src: c.avatar, alt: '', loading: 'lazy' }) : null,
+                    h('div', null,
+                      h('div', { class: 'oc-uname', text: c.displayName || c.username }),
+                      h('div', { class: 'muted small', text: '@' + c.username + ' · ' + c.segmentLabel }))),
+                  h('span', { class: 'oc-pill warn', text: stars })),
+                h('p', { class: 'oc-comment-body', text: c.comment }),
+                h('div', { class: 'muted small', text: (c.choiceLabel || '') + (c.at ? ' · ' + fmtDate(c.at, true) : '') }));
+            }))
+          : h('p', { class: 'muted small', text: 'Henüz yazılı yorum gelmedi — üyeler DM\'deki "Yorum Yaz" butonundan gönderdikçe burada anlık görünür.' }));
+
+      // Kişi kişi tablo
+      var searchInput = h('input', {
+        class: 'input', type: 'search', placeholder: 'İsim, kullanıcı adı veya yorum ara...', value: pf.q,
+        oninput: function () { pf.q = searchInput.value.trim().toLowerCase(); renderTable(); }
+      });
+      var choiceSelect = h('select', {
+        class: 'input archive-select', onchange: function () { pf.choice = choiceSelect.value; renderTable(); }
+      },
+        h('option', { value: 'all', text: 'Tüm Seçimler' }),
+        h('option', { value: 'fix_full_play', text: '✅ Hatalar Düzelince FULL' }),
+        h('option', { value: 'fine_as_is', text: '🔥 Böyle de Güzel' }),
+        h('option', { value: 'not_coming', text: '❌ Yarın Gelemeyeceğim' }),
+        h('option', { value: 'pending', text: '⏳ Yanıt Yok' }));
+      choiceSelect.value = pf.choice;
+
+      var starSelect = h('select', {
+        class: 'input archive-select', onchange: function () { pf.star = starSelect.value; renderTable(); }
+      },
+        h('option', { value: 'all', text: 'Tüm Yıldızlar' }),
+        h('option', { value: '5', text: '5 ★' }),
+        h('option', { value: '4', text: '4 ★' }),
+        h('option', { value: '3', text: '3 ★' }),
+        h('option', { value: '2', text: '2 ★' }),
+        h('option', { value: '1', text: '1 ★' }),
+        h('option', { value: 'commented', text: '✍️ Yorum Yazanlar' }));
+      starSelect.value = pf.star;
+
+      var tableWrap = h('div', { class: 'oc-table-wrap' });
+      var countLabel = h('span', { class: 'muted small' });
+
+      function renderTable() {
+        var rows = (lastData && lastData.records) || [];
+        var filtered = rows.filter(function (r) {
+          if (pf.choice !== 'all' && r.choice !== pf.choice) return false;
+          if (pf.star === 'commented' && !r.comment) return false;
+          else if (pf.star !== 'all' && pf.star !== 'commented' && String(r.rating || '') !== pf.star) return false;
+          if (pf.q) {
+            var hay = ((r.displayName || '') + ' ' + (r.username || '') + ' ' + (r.comment || '')).toLowerCase();
+            if (hay.indexOf(pf.q) === -1) return false;
+          }
+          return true;
+        });
+        countLabel.textContent = filtered.length + ' / ' + rows.length + ' kişi gösteriliyor';
+        clear(tableWrap);
+        if (!filtered.length) {
+          tableWrap.appendChild(h('p', { class: 'muted small', style: 'padding:16px 0', text: 'Bu filtreye uyan kayıt yok.' }));
+          return;
+        }
+        tableWrap.appendChild(h('table', { class: 'oc-table' },
+          h('thead', null, h('tr', null,
+            h('th', { text: 'Üye' }),
+            h('th', { text: 'Yarın Tercihi' }),
+            h('th', { text: 'Yıldız' }),
+            h('th', { text: 'Yorum' }),
+            h('th', { text: 'Zaman' }))),
+          h('tbody', null, filtered.map(function (r) {
+            var cCls = r.choice === 'fix_full_play' ? 'ok' : (r.choice === 'fine_as_is' ? 'blue' : (r.choice === 'not_coming' ? 'bad' : 'pend'));
+            var shortChoice = r.choice === 'fix_full_play' ? 'Hatalar Düzelince FULL' : (r.choice === 'fine_as_is' ? 'Böyle de Güzel' : (r.choice === 'not_coming' ? 'Gelemeyeceğim' : 'Yanıt Yok'));
+            return h('tr', null,
+              h('td', null, h('div', { class: 'oc-user-cell' },
+                r.avatar ? h('img', { class: 'oc-avatar', src: r.avatar, alt: '', loading: 'lazy' }) : null,
+                h('div', null, h('div', { class: 'oc-uname', text: r.displayName || r.username }), h('div', { class: 'muted small', text: '@' + (r.username || r.userId) })))),
+              h('td', null, h('span', { class: 'oc-pill ' + cCls, text: shortChoice })),
+              h('td', null, r.rating ? h('span', { class: 'oc-pill warn', text: r.rating + ' ★' }) : h('span', { class: 'muted small', text: '—' })),
+              h('td', { class: 'small', text: r.comment ? r.comment.slice(0, 140) : '—' }),
+              h('td', { class: 'muted small', text: r.respondedAt ? fmtDate(r.respondedAt, true) : (r.sentAt ? 'DM: ' + fmtDate(r.sentAt, true) : '-') }));
+          }))));
+      }
+
+      renderTable();
+
+      var peopleCard = h('div', { class: 'card pad-lg' },
+        h('div', { class: 'toolbar', style: 'margin-bottom:12px' },
+          h('div', null, h('h3', { text: 'Kişi Kişi Sonuçlar', style: 'margin:0' }), countLabel),
+          h('div', { class: 'btn-row', style: 'flex-wrap:wrap' }, choiceSelect, starSelect, searchInput)),
+        tableWrap);
+
+      clear(root).appendChild(h('div', { class: 'oc-stack' }, header, kpis, charts, commentsCard, peopleCard));
+      if (job.running) setTimeout(load, 2500);
+    }
+
+    function load() {
+      api('GET', '/yonetim/oyun-sonrasi')
+        .then(renderView)
+        .catch(function (err) { clear(root).appendChild(errorBox(err)); });
+    }
+
+    root.appendChild(spinner());
+    load();
+    return root;
+  }
+
+  function renderOpeningPreView() {
     var root = h('div', { class: 'oc-root' });
     var stateFilter = { segment: 'all', status: 'all', q: '' };
     var lastData = null;

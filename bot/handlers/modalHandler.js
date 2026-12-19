@@ -69,6 +69,10 @@ function ensureStaffProgressShape(progress) {
 }
 
 async function handleModalSubmit(interaction) {
+  // TMT Oyundan Sonra Bilgilendirme — Açılış Töreni Yorum & Yıldız modalı
+  if (interaction.customId === "tmt_post_comment_submit") {
+    return require("../services/tmtPostGameService").handlePostGameModal(interaction);
+  }
   if (interaction.customId.startsWith("tmt_tr_")) {
     const handled = await require("../services/tmtTransferFlowService").handleModal(interaction);
     if (handled !== false) return handled;

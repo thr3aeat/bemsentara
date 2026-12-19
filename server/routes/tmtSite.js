@@ -1715,6 +1715,46 @@ apiRouter.post('/internal/acilis-toreni/gonder', needBotBearer, wrap(async (req,
   res.json(result);
 }));
 
+// ── Oyundan Sonra Bilgilendirme (Yarın Etkinlik + Açılış Töreni Yıldız & Yorum) ──
+admin.get('/oyun-sonrasi', wrap(async (req, res) => {
+  const postSvc = require('../../bot/services/tmtPostGameService');
+  const report = await postSvc.getPostGameReport();
+  res.json(report);
+}));
+
+admin.post('/oyun-sonrasi/gonder', wrap(async (req, res) => {
+  const postSvc = require('../../bot/services/tmtPostGameService');
+  const client = require('../../bot/discordClient').getDiscordClient();
+  const onlyMissing = req.body?.onlyMissing !== false;
+  const segment = oneOf(str(req.body?.segment, 20), ['all', 'tmt_yk', 'transfer', 'normal'], 'all');
+  const result = await postSvc.sendPostGameDms(client, { onlyMissing, segment });
+  res.json(result);
+}));
+
+admin.post('/oyun-sonrasi/test', wrap(async (req, res) => {
+  const postSvc = require('../../bot/services/tmtPostGameService');
+  const client = require('../../bot/discordClient').getDiscordClient();
+  const userId = req.tmtUser?.id;
+  if (!userId) throw httpError(400, 'Kullanıcı kimliği bulunamadı.');
+  const result = await postSvc.sendTestPostGameDm(client, userId);
+  res.json(result);
+}));
+
+apiRouter.get('/internal/oyun-sonrasi', needBotBearer, wrap(async (req, res) => {
+  const postSvc = require('../../bot/services/tmtPostGameService');
+  const report = await postSvc.getPostGameReport();
+  res.json({ summary: report.summary, starDist: report.starDist, commentsCount: report.comments.length, job: report.job });
+}));
+
+apiRouter.post('/internal/oyun-sonrasi/gonder', needBotBearer, wrap(async (req, res) => {
+  const postSvc = require('../../bot/services/tmtPostGameService');
+  const client = require('../../bot/discordClient').getDiscordClient();
+  const onlyMissing = req.body?.onlyMissing !== false;
+  const segment = oneOf(str(req.body?.segment, 20), ['all', 'tmt_yk', 'transfer', 'normal'], 'all');
+  const result = await postSvc.sendPostGameDms(client, { onlyMissing, segment });
+  res.json(result);
+}));
+
 apiRouter.use((req, res) => res.status(404).json({ error: 'Bulunamadı.' }));
 
 // ── Sayfalar: tek HTML, istemci tarafı yönlendirme ─────────────────────────
