@@ -1659,7 +1659,6 @@ admin.get('/acilis-toreni', wrap(async (req, res) => {
 admin.post('/acilis-toreni/gonder', wrap(async (req, res) => {
   const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
   const client = require('../../bot/discordClient').getDiscordClient();
-  if (!client || !client.isReady()) throw httpError(503, 'Discord botu şu an hazır değil.');
   const onlyMissing = req.body?.onlyMissing !== false;
   const segment = oneOf(str(req.body?.segment, 20), ['all', 'tmt_yk', 'transfer', 'normal'], 'all');
   const result = await openingSvc.sendOpeningCeremonyDms(client, { onlyMissing, segment });
@@ -1669,7 +1668,6 @@ admin.post('/acilis-toreni/gonder', wrap(async (req, res) => {
 admin.post('/acilis-toreni/test', wrap(async (req, res) => {
   const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
   const client = require('../../bot/discordClient').getDiscordClient();
-  if (!client || !client.isReady()) throw httpError(503, 'Discord botu şu an hazır değil.');
   const segment = oneOf(str(req.body?.segment, 20), ['tmt_yk', 'transfer', 'normal'], 'tmt_yk');
   const userId = req.tmtUser?.id;
   if (!userId) throw httpError(400, 'Kullanıcı kimliği bulunamadı.');
@@ -1701,7 +1699,6 @@ apiRouter.get('/internal/acilis-toreni', needBotBearer, wrap(async (req, res) =>
 apiRouter.post('/internal/acilis-toreni/gonder', needBotBearer, wrap(async (req, res) => {
   const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
   const client = require('../../bot/discordClient').getDiscordClient();
-  if (!client || !client.isReady()) throw httpError(503, 'Discord botu şu an hazır değil.');
   const onlyMissing = req.body?.onlyMissing !== false;
   const segment = oneOf(str(req.body?.segment, 20), ['all', 'tmt_yk', 'transfer', 'normal'], 'all');
   const result = await openingSvc.sendOpeningCeremonyDms(client, { onlyMissing, segment });

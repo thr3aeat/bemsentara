@@ -210,37 +210,125 @@ async function collectTransferUserIds(guild) {
   return ids;
 }
 
+async function discordRest(method, path, body) {
+  const token = process.env.TOKEN;
+  if (!token) throw new Error('Bot TOKEN bulunamadı.');
+  const r = await fetch(`https://discord.com/api/v10${path}`, {
+    method,
+    headers: {
+      Authorization: `Bot ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch (_) {}
+  if (!r.ok) {
+    const err = new Error(json?.message || `Discord REST ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
+  return json;
+}
+
+function buildOpeningCeremonyRestPayload(segment, displayName, selectedStatus = null) {
+  const payload = buildOpeningCeremonyDmPayload(segment, displayName, selectedStatus);
+  return {
+    embeds: payload.embeds.map((e) => (typeof e.toJSON === 'function' ? e.toJSON() : e)),
+    components: payload.components.map((c) => (typeof c.toJSON === 'function' ? c.toJSON() : c)),
+  };
+}
+
+async function sendDmViaRest(userId, segment, displayName, selectedStatus = null) {
+  const dmCh = await discordRest('POST', '/users/@me/channels', { recipient_id: String(userId) });
+  const body = buildOpeningCeremonyRestPayload(segment, displayName, selectedStatus);
+  return discordRest('POST', `/channels/${dmCh.id}/messages`, body);
+}
+
 /**
  * Ana TMT sunucusundaki tüm (bot olmayan) üyeleri tmt_yk / transfer / normal olarak sınıflandırır.
+ * Discord client hazır değilse (HA standby / web-only) doğrudan Discord REST API ile çalışır.
  */
 async function classifyTmtMembers(client) {
-  const guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
-  if (!guild) throw new Error('Ana TMT sunucusu bulunamadı.');
+  const ready = Boolean(client && typeof client.isReady === 'function' && client.isReady());
+  let guild = null;
+  let rawMembers = [];
 
-  const [members, transferIds] = await Promise.all([
-    guild.members.fetch(),
-    collectTransferUserIds(guild),
-  ]);
-
-  const list = [];
-  for (const m of members.values()) {
-    if (m.user.bot) continue;
-    const roleIds = m.roles?.cache ? [...m.roles.cache.keys()] : [];
-    let segment = 'normal';
-    if (roleIds.some((id) => TMT_YK_ROLE_IDS.has(id))) {
-      segment = 'tmt_yk';
-    } else if (transferIds.has(m.user.id)) {
-      segment = 'transfer';
+  if (ready) {
+    guild = await client.guilds.fetch(TMT_GUILD_ID).catch(() => null);
+    if (guild) {
+      const members = await guild.members.fetch();
+      for (const m of members.values()) {
+        if (m.user.bot) continue;
+        rawMembers.push({
+          member: m,
+          userId: m.user.id,
+          username: m.user.username,
+          displayName: m.displayName || m.user.globalName || m.user.username,
+          avatar: m.user.displayAvatarURL({ size: 64 }),
+          roleIds: m.roles?.cache ? [...m.roles.cache.keys()] : [],
+        });
+      }
     }
-    list.push({
-      member: m,
-      userId: m.user.id,
-      username: m.user.username,
-      displayName: m.displayName || m.user.globalName || m.user.username,
-      avatar: m.user.displayAvatarURL({ size: 64 }),
-      segment,
-    });
   }
+
+  if (rawMembers.length === 0) {
+    // REST API fallback
+    let after = '0';
+    while (true) {
+      const batch = await discordRest('GET', `/guilds/${TMT_GUILD_ID}/members?limit=1000&after=${after}`);
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      for (const m of batch) {
+        if (m.user?.bot) continue;
+        const avatarHash = m.user?.avatar;
+        const avatarUrl = avatarHash
+          ? `https://cdn.discordapp.com/avatars/${m.user.id}/${avatarHash}.png?size=64`
+          : `https://cdn.discordapp.com/embed/avatars/0.png`;
+        rawMembers.push({
+          member: null,
+          userId: m.user.id,
+          username: m.user.username,
+          displayName: m.nick || m.user.global_name || m.user.username,
+          avatar: avatarUrl,
+          roleIds: Array.isArray(m.roles) ? m.roles : [],
+        });
+      }
+      if (batch.length < 1000) break;
+      after = batch[batch.length - 1].user.id;
+    }
+  }
+
+  const transferIds = await collectTransferUserIds(guild);
+
+  // REST fallback: açık transfer kanallarını da REST üzerinden tara
+  if (!guild) {
+    try {
+      const chs = await discordRest('GET', `/guilds/${TMT_GUILD_ID}/channels`);
+      for (const ch of (Array.isArray(chs) ? chs : [])) {
+        if (!ch?.name || !/transfer/i.test(ch.name)) continue;
+        const topicMatch = String(ch.topic || '').match(/\b(\d{17,20})\b/);
+        if (topicMatch) transferIds.add(topicMatch[1]);
+        for (const ow of (Array.isArray(ch.permission_overwrites) ? ch.permission_overwrites : [])) {
+          if (ow.type === 1 && ow.id) transferIds.add(String(ow.id));
+        }
+      }
+    } catch (_) {}
+  }
+
+  const list = rawMembers.map((u) => {
+    let segment = 'normal';
+    if (u.roleIds.some((id) => TMT_YK_ROLE_IDS.has(id))) segment = 'tmt_yk';
+    else if (transferIds.has(u.userId)) segment = 'transfer';
+    return {
+      member: u.member,
+      userId: u.userId,
+      username: u.username,
+      displayName: u.displayName,
+      avatar: u.avatar,
+      segment,
+    };
+  });
 
   // YK → Transfer → Normal sırasıyla gönder
   const order = { tmt_yk: 0, transfer: 1, normal: 2 };
@@ -363,11 +451,16 @@ async function sendOpeningCeremonyDms(client, options = {}) {
           continue;
         }
 
-        const payload = buildOpeningCeremonyDmPayload(t.segment, t.displayName, prev?.status && prev.status !== 'pending' ? prev.status : null);
+        const selectedPrev = prev?.status && prev.status !== 'pending' ? prev.status : null;
         let dmSent = false;
         let dmError = null;
         try {
-          await t.member.user.send(payload);
+          if (t.member && t.member.user) {
+            const payload = buildOpeningCeremonyDmPayload(t.segment, t.displayName, selectedPrev);
+            await t.member.user.send(payload);
+          } else {
+            await sendDmViaRest(t.userId, t.segment, t.displayName, selectedPrev);
+          }
           dmSent = true;
           activeJob.sent++;
         } catch (err) {
@@ -426,10 +519,15 @@ async function sendOpeningCeremonyDms(client, options = {}) {
  * Tek bir kullanıcıya test DM'i gönderir (admin önizleme için).
  */
 async function sendTestOpeningDm(client, userId, segment = 'tmt_yk') {
-  const user = await client.users.fetch(userId);
-  const payload = buildOpeningCeremonyDmPayload(segment, user.globalName || user.username, null);
-  await user.send(payload);
-  return { ok: true, userId, segment };
+  if (client && typeof client.isReady === 'function' && client.isReady()) {
+    const user = await client.users.fetch(userId);
+    const payload = buildOpeningCeremonyDmPayload(segment, user.globalName || user.username, null);
+    await user.send(payload);
+    return { ok: true, userId, segment };
+  }
+  const u = await discordRest('GET', `/users/${userId}`);
+  await sendDmViaRest(userId, segment, u?.global_name || u?.username || '', null);
+  return { ok: true, userId, segment, via: 'rest' };
 }
 
 /**
