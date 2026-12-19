@@ -346,6 +346,7 @@ const { router: applicationApprovalRoutes } = require("./routes/applicationAppro
 
 // ── TMT sitesi: tmt.my.to (TMT_SITE_HOSTS) kökte, ana sitede /tmtsite altında ──
 app.use(require("./routes/tmtSite"));
+app.use(require("../bot/services/tmtMadalyaService").buildRouter()); // oyun ↔ bot: /api/tmt/profil, /api/tmt/madalya-log
 app.use(maintenance.adminRouter);
 app.use(adRoutes);
 app.use(giveawayRoutes);
