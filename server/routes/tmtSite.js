@@ -1649,6 +1649,65 @@ admin.get('/arsiv/:id', wrap(async (req, res) => {
   });
 }));
 
+// ── Açılış Töreni Bilgilendirme: DM gönderimi, RSVP grafikleri ve kişi kişi sonuçlar ──
+admin.get('/acilis-toreni', wrap(async (req, res) => {
+  const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
+  const report = await openingSvc.getOpeningCeremonyReport();
+  res.json(report);
+}));
+
+admin.post('/acilis-toreni/gonder', wrap(async (req, res) => {
+  const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
+  const client = require('../../bot/discordClient').getDiscordClient();
+  if (!client || !client.isReady()) throw httpError(503, 'Discord botu şu an hazır değil.');
+  const onlyMissing = req.body?.onlyMissing !== false;
+  const segment = oneOf(str(req.body?.segment, 20), ['all', 'tmt_yk', 'transfer', 'normal'], 'all');
+  const result = await openingSvc.sendOpeningCeremonyDms(client, { onlyMissing, segment });
+  res.json(result);
+}));
+
+admin.post('/acilis-toreni/test', wrap(async (req, res) => {
+  const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
+  const client = require('../../bot/discordClient').getDiscordClient();
+  if (!client || !client.isReady()) throw httpError(503, 'Discord botu şu an hazır değil.');
+  const segment = oneOf(str(req.body?.segment, 20), ['tmt_yk', 'transfer', 'normal'], 'tmt_yk');
+  const userId = req.tmtUser?.id;
+  if (!userId) throw httpError(400, 'Kullanıcı kimliği bulunamadı.');
+  const result = await openingSvc.sendTestOpeningDm(client, userId, segment);
+  res.json(result);
+}));
+
+// Bot token doğrulamalı dahili tetikleyici (deployment sonrası otomatik DM başlatma ve durum kontrolü için)
+function needBotBearer(req, res, next) {
+  const auth = String(req.headers.authorization || '');
+  const expected = `Bearer ${String(process.env.TOKEN || '')}`;
+  if (!process.env.TOKEN || auth.length !== expected.length) return res.status(401).json({ error: 'Yetkisiz.' });
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(auth), Buffer.from(expected))) {
+      return res.status(401).json({ error: 'Yetkisiz.' });
+    }
+  } catch (_) {
+    return res.status(401).json({ error: 'Yetkisiz.' });
+  }
+  return next();
+}
+
+apiRouter.get('/internal/acilis-toreni', needBotBearer, wrap(async (req, res) => {
+  const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
+  const report = await openingSvc.getOpeningCeremonyReport();
+  res.json({ summary: report.summary, bySegment: report.bySegment, job: report.job });
+}));
+
+apiRouter.post('/internal/acilis-toreni/gonder', needBotBearer, wrap(async (req, res) => {
+  const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');
+  const client = require('../../bot/discordClient').getDiscordClient();
+  if (!client || !client.isReady()) throw httpError(503, 'Discord botu şu an hazır değil.');
+  const onlyMissing = req.body?.onlyMissing !== false;
+  const segment = oneOf(str(req.body?.segment, 20), ['all', 'tmt_yk', 'transfer', 'normal'], 'all');
+  const result = await openingSvc.sendOpeningCeremonyDms(client, { onlyMissing, segment });
+  res.json(result);
+}));
+
 apiRouter.use((req, res) => res.status(404).json({ error: 'Bulunamadı.' }));
 
 // ── Sayfalar: tek HTML, istemci tarafı yönlendirme ─────────────────────────

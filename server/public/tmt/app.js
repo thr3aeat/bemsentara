@@ -1195,6 +1195,7 @@
       ['yetkiler', 'Yetkiler & Kısıtlamalar', adminRoles],
       ['destek', 'Açık Talepler', adminSupport],
       ['arsiv', 'Ticket Arşivi', adminArchive],
+      ['acilis', 'Açılış Töreni Bilgilendirme', adminOpeningCeremony],
     ];
     var tabBar = h('div', { class: 'tabs', role: 'tablist' });
     function open(key) {
@@ -1679,6 +1680,249 @@
     load();
     wrapBox.appendChild(listView);
     return wrapBox;
+  }
+
+  // ── Açılış Töreni Bilgilendirme (Grafikler + Kişi Kişi RSVP Takip) ────────
+  function adminOpeningCeremony() {
+    var root = h('div', { class: 'oc-root' });
+    var stateFilter = { segment: 'all', status: 'all', q: '' };
+    var lastData = null;
+
+    function svgEl(tag, attrs, children) {
+      var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      if (attrs) Object.keys(attrs).forEach(function (k) { el.setAttribute(k, String(attrs[k])); });
+      if (children) children.forEach(function (c) { if (c) el.appendChild(c); });
+      return el;
+    }
+
+    function buildDonutChart(summary) {
+      var items = [
+        { key: 'attending', label: 'Katılacak', val: summary.attending || 0, color: '#3fbf7f' },
+        { key: 'maybe', label: 'Belki / Geç', val: summary.maybe || 0, color: '#e8b04a' },
+        { key: 'notAttending', label: 'Katılmayacak', val: summary.notAttending || 0, color: '#e5566a' },
+        { key: 'noResponse', label: 'Yanıt Yok', val: summary.noResponse || 0, color: '#5c6478' },
+      ];
+      var total = items.reduce(function (acc, it) { return acc + it.val; }, 0);
+      var r = 64, cx = 86, cy = 86, circ = 2 * Math.PI * r;
+      var offset = 0;
+      var svg = svgEl('svg', { viewBox: '0 0 172 172', class: 'oc-donut-svg', role: 'img', 'aria-label': 'Katılım dağılımı grafiği' });
+      svg.appendChild(svgEl('circle', { cx: cx, cy: cy, r: r, fill: 'none', stroke: 'var(--line-2)', 'stroke-width': 20 }));
+      if (total > 0) {
+        items.forEach(function (it) {
+          if (!it.val) return;
+          var len = (it.val / total) * circ;
+          svg.appendChild(svgEl('circle', {
+            cx: cx, cy: cy, r: r, fill: 'none',
+            stroke: it.color, 'stroke-width': 20,
+            'stroke-dasharray': len.toFixed(2) + ' ' + circ.toFixed(2),
+            'stroke-dashoffset': (-offset).toFixed(2),
+            transform: 'rotate(-90 ' + cx + ' ' + cy + ')',
+          }));
+          offset += len;
+        });
+      }
+      var pct = total > 0 ? Math.round(((summary.attending || 0) / total) * 100) : 0;
+      var t1 = svgEl('text', { x: cx, y: cy - 3, 'text-anchor': 'middle', class: 'oc-donut-pct' });
+      t1.textContent = '%' + pct;
+      var t2 = svgEl('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', class: 'oc-donut-sub' });
+      t2.textContent = 'Katılacak';
+      svg.appendChild(t1);
+      svg.appendChild(t2);
+
+      var legend = h('div', { class: 'oc-legend' }, items.map(function (it) {
+        var p = total > 0 ? Math.round((it.val / total) * 100) : 0;
+        return h('div', { class: 'oc-legend-item' },
+          h('span', { class: 'oc-dot', style: 'background:' + it.color }),
+          h('span', { class: 'oc-legend-label', text: it.label }),
+          h('b', { class: 'oc-legend-val', text: it.val + ' (%' + p + ')' }));
+      }));
+
+      return h('div', { class: 'oc-donut-wrap' }, svg, legend);
+    }
+
+    function buildSegmentChart(bySegment) {
+      return h('div', { class: 'oc-seg-bars' }, (bySegment || []).map(function (seg) {
+        var tot = Math.max(1, seg.total || 0);
+        var pAtt = Math.round(((seg.attending || 0) / tot) * 100);
+        var pMay = Math.round(((seg.maybe || 0) / tot) * 100);
+        var pNot = Math.round(((seg.notAttending || 0) / tot) * 100);
+        var pPen = Math.max(0, 100 - pAtt - pMay - pNot);
+        return h('div', { class: 'oc-seg-row' },
+          h('div', { class: 'oc-seg-head' },
+            h('span', { class: 'oc-seg-title', text: seg.label }),
+            h('span', { class: 'muted small', text: 'Toplam: ' + seg.total + ' · DM: ' + seg.dmSent + ' · Katılacak: ' + seg.attending + ' · Belki: ' + seg.maybe + ' · Katılmayacak: ' + seg.notAttending })),
+          h('div', { class: 'oc-stack-track', title: seg.label },
+            seg.attending ? h('div', { class: 'oc-stack-seg ok', style: 'width:' + pAtt + '%' }) : null,
+            seg.maybe ? h('div', { class: 'oc-stack-seg warn', style: 'width:' + pMay + '%' }) : null,
+            seg.notAttending ? h('div', { class: 'oc-stack-seg bad', style: 'width:' + pNot + '%' }) : null,
+            seg.noResponse ? h('div', { class: 'oc-stack-seg pend', style: 'width:' + pPen + '%' }) : null));
+      }));
+    }
+
+    function buildFunnel(summary) {
+      var tot = Math.max(1, summary.total || 0);
+      var rows = [
+        { label: 'Toplam Hedef Üye', val: summary.total || 0, pct: 100, cls: 'accent' },
+        { label: 'DM Başarıyla İletilen', val: summary.dmSent || 0, pct: Math.round(((summary.dmSent || 0) / tot) * 100), cls: 'blue' },
+        { label: 'Yanıt Veren (Butona Basan)', val: summary.responded || 0, pct: Math.round(((summary.responded || 0) / tot) * 100), cls: 'warn' },
+        { label: 'Katılacağını Bildiren', val: summary.attending || 0, pct: Math.round(((summary.attending || 0) / tot) * 100), cls: 'ok' },
+      ];
+      return h('div', { class: 'oc-funnel' }, rows.map(function (r) {
+        return h('div', { class: 'oc-funnel-row' },
+          h('div', { class: 'oc-funnel-head' },
+            h('span', { text: r.label }),
+            h('b', { text: r.val + ' (%' + r.pct + ')' })),
+          h('div', { class: 'oc-funnel-track' },
+            h('div', { class: 'oc-funnel-fill ' + r.cls, style: 'width:' + r.pct + '%' })));
+      }));
+    }
+
+    function renderView(data) {
+      lastData = data;
+      var s = data.summary || {};
+      var job = data.job || {};
+
+      var header = h('div', { class: 'card pad-lg oc-hero' },
+        h('div', { class: 'oc-hero-top' },
+          h('div', null,
+            h('span', { class: 'badge accent', text: 'AÇIK BETA · BUGÜN 19.30' }),
+            h('h2', { text: 'Açılış Töreni Bilgilendirme', style: 'margin-top:8px' }),
+            h('p', { class: 'muted small', text: (data.campaign && data.campaign.betaNotice) || 'Hatalar çıkabilir — bu bir Açık Beta açılışıdır.' })),
+          h('div', { class: 'btn-row' },
+            h('button', { class: 'btn', type: 'button', text: '↻ Yenile', onclick: load }),
+            h('button', {
+              class: 'btn', type: 'button', text: 'Bana Test DM',
+              onclick: function (e) {
+                var b = e.currentTarget; b.disabled = true;
+                api('POST', '/yonetim/acilis-toreni/test', { segment: 'tmt_yk' })
+                  .then(function () { toast('Test DM\'i Discord hesabına gönderildi.'); })
+                  .catch(function (err) { toast(err.message, 'bad'); })
+                  .finally(function () { b.disabled = false; });
+              }
+            }),
+            h('button', {
+              class: 'btn grad', type: 'button', text: job.running ? 'Gönderiliyor (' + job.processed + '/' + job.total + ')' : 'Eksiklere DM Gönder',
+              disabled: !!job.running,
+              onclick: function (e) {
+                var b = e.currentTarget; b.disabled = true;
+                api('POST', '/yonetim/acilis-toreni/gonder', { onlyMissing: true, segment: 'all' })
+                  .then(function () { toast('Toplu DM gönderimi başlatıldı!'); setTimeout(load, 1500); })
+                  .catch(function (err) { toast(err.message, 'bad'); b.disabled = false; });
+              }
+            }))),
+        job.running ? h('div', { class: 'oc-job-banner' },
+          'Gönderim sürüyor: ', h('b', { text: job.processed + ' / ' + job.total }),
+          ' (İletilen: ' + job.sent + ', Kapalı DM: ' + job.failed + ', Atlanan: ' + job.skipped + ')') : null);
+
+      var kpis = h('div', { class: 'oc-kpis' },
+        h('div', { class: 'card oc-kpi' }, h('div', { class: 'k', text: 'Toplam Kişi' }), h('div', { class: 'v', text: String(s.total || 0) }), h('div', { class: 'sub muted', text: 'DM İletilen: ' + (s.dmSent || 0) })),
+        h('div', { class: 'card oc-kpi ok' }, h('div', { class: 'k', text: 'Katılacak' }), h('div', { class: 'v', text: String(s.attending || 0) }), h('div', { class: 'sub muted', text: 'Yanıtlayanların %' + (s.attendanceRate || 0) + '\'i' })),
+        h('div', { class: 'card oc-kpi warn' }, h('div', { class: 'k', text: 'Belki / Geç' }), h('div', { class: 'v', text: String(s.maybe || 0) }), h('div', { class: 'sub muted', text: 'Kararsız / geç kalabilir' })),
+        h('div', { class: 'card oc-kpi bad' }, h('div', { class: 'k', text: 'Katılmayacak' }), h('div', { class: 'v', text: String(s.notAttending || 0) }), h('div', { class: 'sub muted', text: 'Mazeretli / gelmiyor' })),
+        h('div', { class: 'card oc-kpi' }, h('div', { class: 'k', text: 'Yanıt Oranı' }), h('div', { class: 'v', text: '%' + (s.responseRate || 0) }), h('div', { class: 'sub muted', text: 'Yanıt yok: ' + (s.noResponse || 0) + ' · Hata: ' + (s.dmFailed || 0) })));
+
+      var charts = h('div', { class: 'oc-charts-grid' },
+        h('div', { class: 'card pad-lg' }, h('h3', { text: 'Katılım Dağılımı' }), buildDonutChart(s)),
+        h('div', { class: 'card pad-lg' }, h('h3', { text: 'Kitle Bazlı Dağılım (YK / Transfer / Normal)' }), buildSegmentChart(data.bySegment)),
+        h('div', { class: 'card pad-lg oc-span-2' }, h('h3', { text: 'DM İletim ve Katılım Hunisi' }), buildFunnel(s)));
+
+      // Kişi kişi sonuç tablosu
+      var searchInput = h('input', {
+        class: 'input', type: 'search', placeholder: 'İsim, kullanıcı adı veya ID ara...', value: stateFilter.q,
+        oninput: function () { stateFilter.q = searchInput.value.trim().toLowerCase(); renderTable(); }
+      });
+      var segSelect = h('select', {
+        class: 'input archive-select', onchange: function () { stateFilter.segment = segSelect.value; renderTable(); }
+      },
+        h('option', { value: 'all', text: 'Tüm Kitleler' }),
+        h('option', { value: 'tmt_yk', text: 'TMT YK' }),
+        h('option', { value: 'transfer', text: 'Transfer Olanlar' }),
+        h('option', { value: 'normal', text: 'Normal Üyeler' }));
+      segSelect.value = stateFilter.segment;
+
+      var statusSelect = h('select', {
+        class: 'input archive-select', onchange: function () { stateFilter.status = statusSelect.value; renderTable(); }
+      },
+        h('option', { value: 'all', text: 'Tüm Yanıtlar' }),
+        h('option', { value: 'attending', text: '✅ Katılacak' }),
+        h('option', { value: 'maybe', text: '🕒 Belki / Geç' }),
+        h('option', { value: 'not_attending', text: '❌ Katılmayacak' }),
+        h('option', { value: 'pending', text: '⏳ Yanıt Yok' }),
+        h('option', { value: 'dm_failed', text: '🚫 DM İletilemedi' }));
+      statusSelect.value = stateFilter.status;
+
+      var tableWrap = h('div', { class: 'oc-table-wrap' });
+      var countLabel = h('span', { class: 'muted small' });
+
+      function renderTable() {
+        var rows = (lastData && lastData.records) || [];
+        var filtered = rows.filter(function (r) {
+          if (stateFilter.segment !== 'all' && r.segment !== stateFilter.segment) return false;
+          if (stateFilter.status === 'dm_failed' && r.dmSent) return false;
+          else if (stateFilter.status !== 'all' && stateFilter.status !== 'dm_failed' && r.status !== stateFilter.status) return false;
+          if (stateFilter.q) {
+            var hay = ((r.displayName || '') + ' ' + (r.username || '') + ' ' + (r.userId || '')).toLowerCase();
+            if (hay.indexOf(stateFilter.q) === -1) return false;
+          }
+          return true;
+        });
+        countLabel.textContent = filtered.length + ' / ' + rows.length + ' kişi gösteriliyor';
+
+        clear(tableWrap);
+        if (!filtered.length) {
+          tableWrap.appendChild(h('p', { class: 'muted small', style: 'padding:16px 0', text: 'Bu filtreye uyan kayıt yok.' }));
+          return;
+        }
+
+        var tbody = h('tbody', null, filtered.map(function (r) {
+          var stClass = r.status === 'attending' ? 'ok' : (r.status === 'not_attending' ? 'bad' : (r.status === 'maybe' ? 'warn' : 'pend'));
+          var segClass = r.segment === 'tmt_yk' ? 'accent' : (r.segment === 'transfer' ? 'blue' : 'pend');
+          return h('tr', null,
+            h('td', null,
+              h('div', { class: 'oc-user-cell' },
+                r.avatar ? h('img', { class: 'oc-avatar', src: r.avatar, alt: '', loading: 'lazy' }) : null,
+                h('div', null,
+                  h('div', { class: 'oc-uname', text: r.displayName || r.username }),
+                  h('div', { class: 'muted small', text: '@' + (r.username || r.userId) })))),
+            h('td', null, h('span', { class: 'oc-pill ' + segClass, text: r.segmentLabel })),
+            h('td', null, r.dmSent
+              ? h('span', { class: 'oc-pill ok', text: 'DM İletildi' })
+              : h('span', { class: 'oc-pill bad', title: r.dmError || 'DM kapalı', text: 'DM Kapalı' })),
+            h('td', null, h('span', { class: 'oc-pill ' + stClass, text: r.statusLabel })),
+            h('td', { class: 'muted small', text: r.respondedAt ? fmtDate(r.respondedAt, true) : (r.sentAt ? 'DM: ' + fmtDate(r.sentAt, true) : '-') }));
+        }));
+
+        tableWrap.appendChild(h('table', { class: 'oc-table' },
+          h('thead', null, h('tr', null,
+            h('th', { text: 'Üye' }),
+            h('th', { text: 'Kitle' }),
+            h('th', { text: 'DM Durumu' }),
+            h('th', { text: 'Katılım Yanıtı' }),
+            h('th', { text: 'Zaman' }))),
+          tbody));
+      }
+
+      renderTable();
+
+      var peopleCard = h('div', { class: 'card pad-lg' },
+        h('div', { class: 'toolbar', style: 'margin-bottom:12px' },
+          h('div', null, h('h3', { text: 'Kişi Kişi Sonuçlar', style: 'margin:0' }), countLabel),
+          h('div', { class: 'btn-row', style: 'flex-wrap:wrap' }, segSelect, statusSelect, searchInput)),
+        tableWrap);
+
+      clear(root).appendChild(h('div', { class: 'oc-stack' }, header, kpis, charts, peopleCard));
+      if (job.running) setTimeout(load, 2500);
+    }
+
+    function load() {
+      api('GET', '/yonetim/acilis-toreni')
+        .then(renderView)
+        .catch(function (err) { clear(root).appendChild(errorBox(err)); });
+    }
+
+    root.appendChild(spinner());
+    load();
+    return root;
   }
 
   // ── Başlat ───────────────────────────────────────────────────────────────

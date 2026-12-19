@@ -114,6 +114,11 @@ try {
 async function handleButtonInteraction(interaction) {
   const { customId } = interaction;
 
+  // TMT Açılış Töreni DM RSVP butonları
+  if (customId && customId.startsWith("tmt_open_rsvp:")) {
+    return require("../services/tmtOpeningCeremonyService").handleOpeningCeremonyButton(interaction);
+  }
+
   // TMT honeypot: istatistik/bilgi paneli
   if (customId === "tmt_honeypot_info") {
     return require("../services/tmtHoneypotService").handleHoneypotButton(interaction);
