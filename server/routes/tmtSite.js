@@ -1649,6 +1649,16 @@ admin.get('/arsiv/:id', wrap(async (req, res) => {
   });
 }));
 
+// ── Tören aktarma: TMT oyununa girenleri açılış töreni alanına aktarma aç / kapa ──
+admin.get('/toren-aktarim', wrap(async (req, res) => {
+  res.json({ aktif: require('../../bot/services/tmtMadalyaService').torenAktarimAktif() });
+}));
+admin.post('/toren-aktarim', wrap(async (req, res) => {
+  const svc = require('../../bot/services/tmtMadalyaService');
+  await svc.torenAktarimAyarla(req.body?.aktif === true, req.tmtUser?.id || '');
+  res.json({ aktif: svc.torenAktarimAktif() });
+}));
+
 // ── Açılış Töreni Bilgilendirme: DM gönderimi, RSVP grafikleri ve kişi kişi sonuçlar ──
 admin.get('/acilis-toreni', wrap(async (req, res) => {
   const openingSvc = require('../../bot/services/tmtOpeningCeremonyService');

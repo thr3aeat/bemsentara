@@ -1910,7 +1910,26 @@
           h('div', { class: 'btn-row', style: 'flex-wrap:wrap' }, segSelect, statusSelect, searchInput)),
         tableWrap);
 
-      clear(root).appendChild(h('div', { class: 'oc-stack' }, header, kpis, charts, peopleCard));
+      var aktLabel = h('strong', { text: '…' });
+      var aktBtn = h('button', { class: 'btn', type: 'button', text: '…' });
+      var aktDurum = null;
+      function aktGoster(a) { aktDurum = a; aktLabel.textContent = a ? 'AÇIK' : 'KAPALI'; aktLabel.style.color = a ? '#3fbf7f' : '#e5566a'; aktBtn.textContent = a ? 'Aktarmayı Kapat' : 'Aktarmayı Aç'; }
+      api('GET', '/yonetim/toren-aktarim').then(function (d) { aktGoster(!!d.aktif); }).catch(function () { aktLabel.textContent = 'okunamadı'; });
+      aktBtn.addEventListener('click', function () {
+        if (aktDurum === null) return;
+        aktBtn.disabled = true;
+        api('POST', '/yonetim/toren-aktarim', { aktif: !aktDurum })
+          .then(function (d) { aktGoster(!!d.aktif); toast('Tören aktarma ' + (d.aktif ? 'açıldı' : 'kapatıldı') + '. Oyun ~20 sn içinde algılar.'); })
+          .catch(function (err) { toast(err.message || 'Hata', 'error'); })
+          .then(function () { aktBtn.disabled = false; });
+      });
+      var aktCard = h('div', { class: 'card pad-lg' },
+        h('div', { class: 'toolbar' },
+          h('div', null, h('h3', { text: 'Oyundan Tören Alanına Aktarma', style: 'margin:0' }),
+            h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'TMT oyununa girenler tören alanına aktarılır (easter egg ile dönenler hariç). Durum: ', aktLabel)),
+          aktBtn));
+
+      clear(root).appendChild(h('div', { class: 'oc-stack' }, header, aktCard, kpis, charts, peopleCard));
       if (job.running) setTimeout(load, 2500);
     }
 
