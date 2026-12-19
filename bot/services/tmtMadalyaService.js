@@ -193,6 +193,23 @@ function medalChoices() {
 }
 
 /** HANDLERS: tmtSystem'deki /tmt alt komutları ({ reply, replyOk, replyErr, card, game }) ile çalışır. */
+// ─── Tören aktarma (TMT'ye girenleri açılış töreni alanına gönderir) ─────────
+// Oyundaki ServerScriptService.TorenAktarim bu ayarı GET /api/tmt/toren-aktarim ile okur.
+function ayarlar() { return require('../../models/Store').collections.tmtAyar; }
+function torenAktarimAktif() {
+  const r = ayarlar().findOne({ anahtar: 'torenAktarim' });
+  return !!(r && r.aktif);
+}
+function torenAktarimAyarla(aktif, kim) {
+  const col = ayarlar();
+  let r = col.findOne({ anahtar: 'torenAktarim' });
+  if (!r) r = col.create({ anahtar: 'torenAktarim', aktif: false });
+  r.aktif = !!aktif;
+  r.degistiren = String(kim || '');
+  r.zaman = Date.now();
+  return r.save();
+}
+
 function buildHandlers(h) {
   return {
     async 'madalya ver'(i) {
@@ -209,6 +226,21 @@ function buildHandlers(h) {
         `**Alan:** ${h.userLine(u)}\n**Madalya:** ${MADALYA_AD.get(id)}\n**Sebep:** ${sebep}\n**Veren:** <@${i.user.id}>`));
       return h.replyOk(i, 'Madalya gönderildi', `${h.userLine(u)} → **${MADALYA_AD.get(id)}**\nOyundaysa hemen, değilse oyuna girince cutscene ile alacak.\n**Sebep:** ${sebep}`);
     },
+    async 'toren-aktarim ayarla'(i) {
+      if (!(await canGiveMedal(i))) return h.replyErr(i, 'Bu ayar için TMT grubunda **Yönetim Kurulu** veya üstü olmalısın (Roblox hesabın bota bağlı olmalı).');
+      const durum = i.options.getString('durum', true);
+      if (durum === 'sorgu') {
+        const r = ayarlar().findOne({ anahtar: 'torenAktarim' });
+        return h.reply(i, '🎌 Tören Aktarma', `Durum: **${torenAktarimAktif() ? 'AÇIK' : 'KAPALI'}**${r?.degistiren ? `\nSon değiştiren: <@${r.degistiren}>` : ''}`);
+      }
+      const ac = durum === 'ac';
+      await torenAktarimAyarla(ac, i.user.id);
+      await logChannelSend(i.client, h.card(ac ? 0x22c55e : 0xef4444, '🎌 Tören Aktarma',
+        `**Durum:** ${ac ? 'AÇILDI' : 'KAPATILDI'}\n**Değiştiren:** <@${i.user.id}>`));
+      return h.replyOk(i, `Tören aktarma ${ac ? 'açıldı' : 'kapatıldı'}`,
+        ac ? 'TMT\'ye giren oyuncular (easter egg ile dönenler hariç) tören alanına aktarılacak. Açık sunucular ~20 sn içinde algılar.'
+          : 'TMT artık kimseyi tören alanına aktarmıyor. Açık sunucular ~20 sn içinde algılar.');
+    },
     async 'madalya liste'(i) {
       return h.reply(i, '🎖️ TMT Madalyaları', MADALYALAR.map((m) => `• **${m.ad}** — \`${m.id}\``).join('\n'));
     },
@@ -221,7 +253,11 @@ function addSlashGroup(builder) {
       .addStringOption((o) => o.setName('kullanici').setDescription('Roblox kullanıcı adı veya ID').setRequired(true))
       .addStringOption((o) => o.setName('madalya').setDescription('Madalya').setRequired(true).addChoices(...medalChoices()))
       .addStringOption((o) => o.setName('sebep').setDescription('Sebep (oyunda ve logda görünür)').setRequired(true).setMaxLength(120)))
-    .addSubcommand((s) => s.setName('liste').setDescription('Tüm TMT madalyalarını listeler')));
+    .addSubcommand((s) => s.setName('liste').setDescription('Tüm TMT madalyalarını listeler')))
+    .addSubcommandGroup((g) => g.setName('toren-aktarim').setDescription('TMT → açılış töreni otomatik aktarma')
+      .addSubcommand((s) => s.setName('ayarla').setDescription('Oyuna girenleri tören alanına aktarmayı açar / kapatır (YK+)')
+        .addStringOption((o) => o.setName('durum').setDescription('Durum').setRequired(true)
+          .addChoices({ name: 'Aç', value: 'ac' }, { name: 'Kapat', value: 'kapat' }, { name: 'Sorgula', value: 'sorgu' }))));
 }
 
 // ─── HTTP (server/app.js'e bağlanır) ─────────────────────────────────────────
@@ -250,6 +286,11 @@ function buildRouter() {
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  router.get('/api/tmt/toren-aktarim', (req, res) => {
+    if (!checkKey(req, res)) return;
+    res.json({ aktif: torenAktarimAktif() });
   });
 
   router.post('/api/tmt/madalya-log', async (req, res) => {
@@ -336,4 +377,4 @@ function init() {
   flushTimer.unref?.();
 }
 
-module.exports = { MADALYALAR, trackMessage, flushActivity, activityOf, buildProfile, queueMedal, buildHandlers, addSlashGroup, buildRouter, init };
+module.exports = { MADALYALAR, torenAktarimAktif, torenAktarimAyarla, trackMessage, flushActivity, activityOf, buildProfile, queueMedal, buildHandlers, addSlashGroup, buildRouter, init };
