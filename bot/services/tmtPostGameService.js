@@ -305,6 +305,9 @@ async function handlePostGameButton(interaction) {
     return;
   }
 
+  updateFields.choice = nextChoice;
+  updateFields.rating = nextRating;
+
   await col.updateOne(
     { campaignKey: CAMPAIGN_KEY, userId: user.id },
     {
@@ -312,8 +315,6 @@ async function handlePostGameButton(interaction) {
       $setOnInsert: {
         campaignKey: CAMPAIGN_KEY,
         userId: user.id,
-        choice: nextChoice,
-        rating: nextRating,
         comment: null,
         sentAt: now,
         dmError: null,
@@ -370,17 +371,22 @@ async function handlePostGameModal(interaction) {
     setFields.ratedAt = now;
   }
 
+  const setOnInsertModal = {
+    campaignKey: CAMPAIGN_KEY,
+    userId: user.id,
+    choice: existing?.choice || 'pending',
+    sentAt: now,
+    dmError: null,
+  };
+  if (finalRating === null) {
+    setOnInsertModal.rating = null;
+  }
+
   await col.updateOne(
     { campaignKey: CAMPAIGN_KEY, userId: user.id },
     {
       $set: setFields,
-      $setOnInsert: {
-        campaignKey: CAMPAIGN_KEY,
-        userId: user.id,
-        choice: existing?.choice || 'pending',
-        sentAt: now,
-        dmError: null,
-      },
+      $setOnInsert: setOnInsertModal,
     },
     { upsert: true }
   );
