@@ -290,7 +290,7 @@ async function handlePostGameButton(interaction) {
     } else if (choice === 'fine_as_is') {
       confirmMsg = '🔥 Süper! **Hayır, hataların düzeltilmesine gerek yok böyle de güzel** olarak kaydedildi — yine de yarın daha akıcı ve lagsız hâliyle bekliyoruz!';
     } else {
-      confirmMsg = '❌ Bilgilendirme için teşekkürler, **Yarın gelemeyeceğim** olarak kaydedildi. Fikrin değişirse butonlardan güncelleyebilirsin.';
+      confirmMsg = '😔 Yarın gelemeyeceğin için çok üzgünüm! Eğer gelememe sebebin oyundaki hatalardan dolayıysa lütfen hatanın ekran görüntüsünü (SS) sunucudaki **hata kanalına** at ya da aşağıdaki **✍️ Yorum Yaz** butonundan neden sevmediğini / hatayı yaz — yarın senin için hemen düzeltelim!';
     }
   } else if (customId.startsWith('tmt_post_rate:')) {
     const n = parseInt(customId.split(':')[1], 10);
@@ -300,7 +300,11 @@ async function handlePostGameButton(interaction) {
     nextRating = n;
     updateFields.rating = n;
     updateFields.ratedAt = now;
-    confirmMsg = `⭐ Açılış Törenine **${n}/5 yıldız** verdin! İstersen **✍️ Yorum Yaz** butonundan kısa bir yorum da bırakabilirsin.`;
+    if (n <= 2) {
+      confirmMsg = `😢 **${n}/5 yıldız verdiğin için çok üzgünüm!** Eğer bu puan oyundaki hatalardan dolayıysa lütfen hatanın SS'ini sunucudaki **hata kanalına** at ya da hemen aşağıdaki **✍️ Hatayı / Neden Sevmediğini Yaz** butonuna basıp neyi sevmediğini veya yaşadığın hatayı yaz — yarınki güncellemede ilk iş bunu çözelim!`;
+    } else {
+      confirmMsg = `⭐ Açılış Törenine **${n}/5 yıldız** verdin! İstersen **✍️ Yorum Yaz** butonundan kısa bir yorum da bırakabilirsin.`;
+    }
   } else {
     return;
   }
@@ -333,7 +337,19 @@ async function handlePostGameButton(interaction) {
     await interaction.deferUpdate().catch(() => {});
   });
 
-  await interaction.followUp({ content: confirmMsg, ephemeral: true }).catch(() => {});
+  const needsFeedbackBtn = (customId === 'tmt_post_rsvp:not_coming') || (customId.startsWith('tmt_post_rate:') && nextRating <= 2);
+  const followUpPayload = { content: confirmMsg, ephemeral: true };
+  if (needsFeedbackBtn) {
+    followUpPayload.components = [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('tmt_post_comment_modal')
+          .setLabel('✍️ Hatayı / Neden Sevmediğini Yaz')
+          .setStyle(ButtonStyle.Primary)
+      ),
+    ];
+  }
+  await interaction.followUp(followUpPayload).catch(() => {});
 }
 
 /**
