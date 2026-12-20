@@ -298,7 +298,9 @@ async function initializeRoblox() {
   }
 
   try {
-    const currentUser = await noblox.setCookie(cookie);
+    // Ağ hatasında (ESOCKETTIMEDOUT, TLS kopması) birkaç kez yeniden dener; başarısızsa bekçi sonra tekrar dener.
+    const currentUser = await require("../../utils/robloxAutoHeal").relogin({ attempts: 4 });
+    if (!currentUser) throw new Error("Roblox girişi birkaç denemede de başarısız (bekçi arka planda tekrar deneyecek)");
     const username = currentUser?.UserName || currentUser?.username || "Bilinmiyor";
     const userId = currentUser?.UserID || currentUser?.userId || currentUser?.id || "Bilinmiyor";
     botRobloxId = userId;

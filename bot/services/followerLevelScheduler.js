@@ -30,6 +30,7 @@ const ADAM_DAYS_THRESHOLD  = 90; // 90 gün grupta olan -> Rank 4
 const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 Saatte bir otomatik çalışır
 let _schedulerTimer = null;
 let _isRunning = false;
+let _jar = null;
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -64,7 +65,7 @@ async function fetchRank2DatesMap() {
   while (page < 35) {
     page++;
     try {
-      const logs = await noblox.getAuditLog({ group: GROUP_ID, cursor: logCursor, limit: 100 });
+      const logs = await noblox.getAuditLog({ group: GROUP_ID, cursor: logCursor, limit: 100, ...(_jar ? { jar: _jar } : {}) });
       if (!logs.data || logs.data.length === 0) break;
 
       for (const item of logs.data) {
@@ -110,7 +111,10 @@ async function runFollowerLevelCheck(client = null) {
   }
 
   try {
-    await noblox.setCookie(cookie);
+    // Genel noblox oturumunu (TMTCOOKIE) DEĞİŞTİRME: bu hesap yalnızca bu işlem için jar ile kullanılır.
+    // Eskiden setCookie genel oturumu bu hesaba çeviriyor, TMT rütbe işlemleri yanlış hesapla yapılıyordu.
+    await require('noblox.js/lib/util/getAuthenticatedUser.js').func({ jar: { session: cookie } });
+    _jar = { session: cookie };
   } catch (err) {
     console.error('[FollowerLevelScheduler] ❌ Noblox oturum açma hatası:', err.message);
     _isRunning = false;
@@ -183,7 +187,7 @@ async function runFollowerLevelCheck(client = null) {
     for (const m of promoteToRank4) {
       try {
         console.log(`[LEVEL UP] 🌟 ${m.username} (${m.userId}) -> Rank 4 (${ROLES.ADAM.name}) yapılıyor (${m.days} gündür üye)...`);
-        await noblox.setRank({ group: GROUP_ID, target: m.userId, rank: ROLES.ADAM.rank });
+        await noblox.setRank({ group: GROUP_ID, target: m.userId, rank: ROLES.ADAM.rank, jar: _jar });
         updatedCount++;
         await sleep(1500);
       } catch (err) {
@@ -196,7 +200,7 @@ async function runFollowerLevelCheck(client = null) {
     for (const m of promoteToRank3) {
       try {
         console.log(`[LEVEL UP] ✨ ${m.username} (${m.userId}) -> Rank 3 (${ROLES.BOMBA.name}) yapılıyor (${m.days} gündür üye)...`);
-        await noblox.setRank({ group: GROUP_ID, target: m.userId, rank: ROLES.BOMBA.rank });
+        await noblox.setRank({ group: GROUP_ID, target: m.userId, rank: ROLES.BOMBA.rank, jar: _jar });
         updatedCount++;
         await sleep(1500);
       } catch (err) {
