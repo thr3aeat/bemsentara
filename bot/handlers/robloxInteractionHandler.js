@@ -738,7 +738,10 @@ async function handleRobloxInteractions(interaction) {
              } else if (err.message.includes("permission") || err.message.includes("403")) {
                results.push(`❌ **${groupName}**: Yetki yetersiz veya kullanıcının rütbesi eşit/yüksek`);
              } else {
-               results.push(`❌ **${groupName}**: Hata oluştu`);
+               const m = String(err?.message || err).replace(/\s+/g, " ");
+               if (/same role|code\":26/i.test(m)) results.push(`✅ **${groupName}**: Zaten bu rütbede`);
+               else if (/code\":3\b|invalid or does not exist/i.test(m)) results.push(`❌ **${groupName}**: Kullanıcı bu grupta değil`);
+               else results.push(`❌ **${groupName}**: ${m.slice(0, 120)}`);
              }
           }
         }

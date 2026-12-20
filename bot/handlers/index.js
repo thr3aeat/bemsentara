@@ -4442,6 +4442,19 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMTAltLogin] buton:", err.message));
     }
 
+    // Roblox grup yönetimi (YK alımı, rütbe değiştir vb.): form açan butonlar 3 sn içinde yanıt
+    // vermeli; aşağıdaki uzun kontrol zincirine girmeden hemen işle.
+    if (
+      (interaction.isStringSelectMenu() && (interaction.customId === "roblox_group_select" || interaction.customId === "rbx_sel_verify_method" || interaction.customId.startsWith("roblox_rank_select"))) ||
+      (interaction.isButton() && interaction.customId.startsWith("rbx_btn_")) ||
+      (interaction.isModalSubmit() && interaction.customId.startsWith("rbx_mod_"))
+    ) {
+      return handleRobloxInteractions(interaction).catch(err => {
+        if (err?.code === 10062 || err?.code === 40060) return;
+        console.error("[RobloxInteraction]", err?.message);
+      });
+    }
+
     if (interaction.isButton() && interaction.customId.startsWith("ekoforum_")) {
       const { handleInteraction } = require("../services/ekoForumAdService");
       return handleInteraction(interaction).catch(err => console.error("[EkoForumAd] interaction:", err.message));
@@ -4766,7 +4779,10 @@ function initializeDiscordHandlers(client) {
 
       const isDogrulaCmd = interaction.isCommand() && interaction.commandName === 'dogrula';
 
-      if (interaction.isCommand() && !isDogrulaCmd && (!botUser || !botUser.botVerified)) {
+      // Doğrulama zorunluluğu kapalı: her güncelleme/yeniden başlatmadan sonra kullanıcıya tekrar
+      // doğrulama sorulmasın. Gerekirse BOT_VERIFY_GATE=1 ortam değişkeniyle yeniden açılır.
+      const verifyGateOn = process.env.BOT_VERIFY_GATE === '1';
+      if (verifyGateOn && interaction.isCommand() && !isDogrulaCmd && (!botUser || !botUser.botVerified)) {
         if (interaction.isRepliable()) {
           const VerificationCode = require("../../models/VerificationCode");
           const { BASE_URL } = require("../../config");
