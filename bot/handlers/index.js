@@ -4461,6 +4461,13 @@ function initializeDiscordHandlers(client) {
 
     // /update, /verify: rol güncelleme en sık kullanılan komut; uzun kontrol zincirine girmeden hemen işle
     // (runSyncForMember ilk iş olarak deferReply yapar).
+    // Ticket kapat / personel çağır / bilgi butonları: sıranın EN BAŞINDA işlenir (form 3 sn içinde açılmalı).
+    if (interaction.isButton() && /^ticket_(user_close|staff_call|owner_info)_/.test(interaction.customId)) {
+      return require("./buttonHandler").handleTicketUserPanelAction(interaction).catch(err => {
+        if (err?.code === 10062 || err?.code === 40060) return;
+        console.error("[TicketPanel] erken yönlendirme hatası:", err?.message || err);
+      });
+    }
     if (interaction.isChatInputCommand() && ["update", "verify", "debug-update"].includes(interaction.commandName)) {
       const rh = require("./roleHandler");
       const fn = interaction.commandName === "verify" ? rh.handleVerify
