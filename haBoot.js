@@ -82,6 +82,16 @@ async function runHa() {
       const finish = () => realExit(code);
       setTimeout(finish, 4000).unref(); // takılırsa yine de çık
       (async () => {
+        // Discord bağlantısını kapat ve kilidi HEMEN bırak: yeni kopya ~50 sn kilit süresini beklemesin
+        // (o arada komutlar 'Uygulama yanıt vermedi' alıyordu).
+        try {
+          const gl = require.cache[require.resolve('./bot/services/gatewayLock')] ? require('./bot/services/gatewayLock') : null;
+          if (gl && gl.isGatewayOwner && gl.isGatewayOwner()) {
+            try { const dc = require('./bot/discordClient'); const c = dc.getDiscordClient && dc.getDiscordClient(); if (c) await Promise.race([c.destroy(), sleep(1500)]); } catch (_) {}
+            await Promise.race([gl.releaseGateway(), sleep(1500)]);
+            log('Çıkış: Discord kilidi bırakıldı.');
+          }
+        } catch (_) { /* en iyi çaba */ }
         try {
           if (!ctx.fenced && ctx.backend && ctx.holder) {
             if (ctx.pusher) await ctx.pusher.flush();
