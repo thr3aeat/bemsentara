@@ -17,6 +17,8 @@
  */
 
 const crypto = require('crypto');
+const os = require('os');
+const HOST = os.hostname();
 
 const LEASE_ID = 'leader';
 
@@ -30,18 +32,25 @@ class MongoLeaseBackend {
    * Kirayı al veya yenile.
    * @returns {Promise<{acquired: boolean, previous: object|null}>}
    */
-  async acquire({ holder, node, ttlMs, now, preemptSameNode = false }) {
+  async acquire({ holder, node, ttlMs, now, preemptSameNode = false, host = HOST }) {
     const or = [{ holder }, { expiresAt: { $lte: now } }];
     // Aynı makine adı (ör. Render'da deploy sırasında eski + yeni örnek): yeni örnek beklemeden devralır,
     // eski örnek bir sonraki yenilemede kirayı kaybettiğini görüp kendini kapatır.
-    if (preemptSameNode && node) or.push({ node });
+    // Devrilen örnek (aynı konteyner, yeniden başlamış süreç) tekrar devralmaz: yoksa iki örnek
+    // birbirini sonsuza dek düşürür ve deploy 'Application exited early' ile başarısız olur.
+    if (preemptSameNode && node) or.push({ node, evictedHosts: { $ne: host } });
     const filter = { _id: LEASE_ID, $or: or };
     try {
       const previous = await this.col.findOneAndUpdate(
         filter,
-        { $set: { holder, node, expiresAt: now + ttlMs, renewedAt: now } },
+        { $set: { holder, node, host, expiresAt: now + ttlMs, renewedAt: now } },
         { upsert: true, returnDocument: 'before' }
       );
+      if (isPreemption(previous, holder, host, now)) {
+        await this.col.updateOne({ _id: LEASE_ID, holder }, {
+          $push: { evictedHosts: { $each: [previous.host], $slice: -20 } },
+        }).catch(() => {});
+      }
       return { acquired: true, previous: previous || null };
     } catch (err) {
       if (err && err.code === 11000) return { acquired: false, previous: null }; // kira başkasında
@@ -58,16 +67,23 @@ class MongoLeaseBackend {
   }
 }
 
+/** Canlı bir kirayı başka bir konteynerden (host) devraldık mı? */
+function isPreemption(previous, holder, host, now) {
+  return !!(previous && previous.holder !== holder && previous.expiresAt > now && previous.host && previous.host !== host);
+}
+
 /** Test ve tek makineli deneme için bellek içi uygulama (aynı sözleşme). */
 class MemoryLeaseBackend {
   constructor() { this.doc = null; }
 
-  async acquire({ holder, node, ttlMs, now, preemptSameNode = false }) {
+  async acquire({ holder, node, ttlMs, now, preemptSameNode = false, host = HOST }) {
+    const evicted = (this.doc && this.doc.evictedHosts) || [];
     const free = !this.doc || this.doc.holder === holder || this.doc.expiresAt <= now ||
-      (preemptSameNode && node && this.doc.node === node);
+      (preemptSameNode && node && this.doc.node === node && !evicted.includes(host));
     if (!free) return { acquired: false, previous: null };
     const previous = this.doc ? { ...this.doc } : null;
-    this.doc = { _id: LEASE_ID, holder, node, expiresAt: now + ttlMs, renewedAt: now };
+    const evictedHosts = isPreemption(previous, holder, host, now) ? [...evicted, previous.host].slice(-20) : evicted;
+    this.doc = { _id: LEASE_ID, holder, node, host, expiresAt: now + ttlMs, renewedAt: now, evictedHosts };
     return { acquired: true, previous };
   }
 
@@ -86,12 +102,12 @@ function newHolderId(node) {
  * Lider olana kadar bekler.
  * @returns {Promise<{holder: string, takeover: boolean}>} takeover: önceki lider başka makineydi
  */
-async function waitForLeadership({ backend, node, holder = newHolderId(node), ttlMs = 35000, pollMs = 10000, log = () => {}, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = Date.now, preemptSameNode = false }) {
+async function waitForLeadership({ backend, node, holder = newHolderId(node), ttlMs = 35000, pollMs = 10000, log = () => {}, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = Date.now, preemptSameNode = false, host }) {
   let lastState = null;
   for (;;) {
     let state;
     try {
-      const res = await backend.acquire({ holder, node, ttlMs, now: now(), preemptSameNode });
+      const res = await backend.acquire({ holder, node, ttlMs, now: now(), preemptSameNode, ...(host ? { host } : {}) });
       if (res.acquired) {
         const takeover = !!res.previous && res.previous.node !== node;
         return { holder, takeover, firstEver: !res.previous };
