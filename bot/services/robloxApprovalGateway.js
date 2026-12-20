@@ -521,6 +521,8 @@ async function runCallbackOnce(req, approverUser) {
     let friendly = raw;
     if (/user is invalid or does not exist|code"?:\s*3\b/i.test(raw)) {
       friendly = 'Kişi bu Roblox grubunda üye değil (gruptan çıkmış ya da hiç katılmamış). Önce gruba katılması gerekiyor.';
+    } else if (/roleset is invalid|"code"?:\s*2\b/i.test(raw)) {
+      friendly = 'Seçilen rütbe bu grupta artık yok (grup rütbeleri değişmiş olabilir). Rütbe listesini yeniden açıp tekrar seçin.';
     } else if (/two or more roles with the rank/i.test(raw)) {
       friendly = 'Grupta aynı numaralı birden fazla rütbe var; rütbe adıyla tekrar deneyin.';
     } else if (/403|forbidden|permission|cannot set the rank|not assignable/i.test(raw)) {
