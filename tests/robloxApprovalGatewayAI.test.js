@@ -145,12 +145,12 @@ test('bulk verification: 20 join approvals in a row are not abuse', async () => 
   assert.equal(profile.revokedForAbuse, false);
 });
 
-test('rapid kicks are still caught as abuse', async () => {
+test('mass kicks (raid) are still caught as abuse', async () => {
   const uid = '200000000000000006';
   const { profile } = gateway.getOperatorProfile(uid);
   profile.trusted = true;
   let last;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 15; i++) {
     last = await gateway.requestRobloxCookieApproval(fakeClient(), {
       ...REQ(uid, () => {}),
       action: 'Roblox Gruptan Atma (TMT)',

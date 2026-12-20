@@ -126,13 +126,15 @@ const TRUST_AUTOACCEPT_THRESHOLD = 5;  // 1 saat onay modunda 5+ sorunsuz işlem
 
 // Abuse tespit pencereleri (güvenilir kişi / 1 saat modu / EkoAI onayı)
 const ABUSE_BURST_WINDOW_MS = 2 * 60 * 1000;   // 2 dk içinde >= 6 işlem
-const ABUSE_BURST_LIMIT = 6;
+const ABUSE_BURST_LIMIT = 15;
 const ABUSE_SUSTAIN_WINDOW_MS = 10 * 60 * 1000; // 10 dk içinde >= 12 işlem
-const ABUSE_SUSTAIN_LIMIT = 12;
+const ABUSE_SUSTAIN_LIMIT = 30;
 const ABUSE_DESTRUCTIVE_WINDOW_MS = 5 * 60 * 1000; // 5 dk içinde >= 3 atma/red/tenzil
-const ABUSE_DESTRUCTIVE_LIMIT = 3;
+const ABUSE_DESTRUCTIVE_LIMIT = 8;
 const ABUSE_HIGHRANK_WINDOW_MS = 5 * 60 * 1000; // 5 dk içinde >= 2 üst rütbe (>=80) değişikliği
-const ABUSE_HIGHRANK_LIMIT = 2;
+const ABUSE_HIGHRANK_LIMIT = 6;
+// Gerçek baskın (toplu atma/tenzil): yalnızca bu durumda yetki kapatılır ve yetkili rolleri alınır.
+const RAID_DESTRUCTIVE_LIMIT = 15; // 5 dk içinde
 
 // ── Kalıcı Güvenilir Kişi Deposu ─────────────────────────────────────────────
 function getTrustStore() {
@@ -165,7 +167,16 @@ function getOperatorProfile(userId) {
       history: [],
     };
   }
-  return { doc, profile: ops[uid] };
+  const profile = ops[uid];
+  // Eski (fazla katı) kuralla haksız kapatılan yetkileri otomatik geri aç; yalnızca baskın kaydı kalır.
+  if (profile.revokedForAbuse && !/baskın/i.test(String(profile.revokedReason || ''))) {
+    profile.revokedForAbuse = false;
+    profile.unrevokedAt = new Date().toISOString();
+    profile.unrevokedReason = 'Eski katı kural (normal hızlı çalışma) — otomatik geri açıldı';
+    try { saveTrustDoc(doc); } catch (_) {}
+    console.log(`[robloxApprovalGateway] ${uid} için haksız kötüye kullanım engeli otomatik kaldırıldı (${profile.revokedReason}).`);
+  }
+  return { doc, profile };
 }
 
 function saveTrustDoc(doc) {
@@ -371,12 +382,18 @@ async function checkAndRecordOperatorAction(client, userId, action, targetUser, 
     abuseReason = `5 dakikada ${highRankCount} üst rütbe (Rank ≥ 80) işlemi`;
   }
 
-  if (abuseReason) {
-    await revokeAbuserAuthority(client, userId, abuseReason, action, targetUser);
+  // Yalnızca gerçek baskında (toplu atma/tenzil) yetki kapatılır ve roller alınır.
+  if (destructiveCount >= RAID_DESTRUCTIVE_LIMIT) {
+    const raidReason = `5 dakikada ${destructiveCount} red/atma/tenzil işlemi (toplu baskın şüphesi)`;
+    await revokeAbuserAuthority(client, userId, raidReason, action, targetUser);
     return {
       allowed: false,
-      message: `İşlem durduruldu: ${abuseReason}.\nYetkin kaldırıldı ve üst yönetime bildirildi.`,
+      message: `İşlem durduruldu: ${raidReason}.\nYetkin kaldırıldı ve üst yönetime bildirildi.`,
     };
+  }
+  // Normal ama hızlı çalışma: hiçbir şey alınmaz, bu işlem yalnızca onaya gider.
+  if (abuseReason) {
+    return { allowed: true, forceApproval: true, rateReason: abuseReason };
   }
 
   return { allowed: true };
@@ -586,6 +603,7 @@ async function requestRobloxCookieApprovalInner(client, { action, targetUser, re
     if (!why) {
       const check = await checkAndRecordOperatorAction(client, requesterId, action, targetUser, reason);
       if (!check.allowed) return { success: false, pending: false, reqId, message: check.message };
+      if (check.forceApproval) return sendRateLimited(client, reqObj, check);
       const { success, errMsg } = await runCallback(reqObj, null);
       if (success) {
         recordHistory(requesterId, reqObj, 'no_approval');
@@ -656,6 +674,7 @@ async function requestRobloxCookieApprovalInner(client, { action, targetUser, re
       if (!check.allowed) {
         return { success: false, pending: false, reqId, message: check.message };
       }
+      if (check.forceApproval) return sendRateLimited(client, reqObj, check);
       const { success, errMsg } = await runCallback(reqObj, null);
       if (success) recordHistory(requesterId, reqObj, 'trusted');
       return {
@@ -679,6 +698,7 @@ async function requestRobloxCookieApprovalInner(client, { action, targetUser, re
         if (!check.allowed) {
           return { success: false, pending: false, reqId, message: check.message };
         }
+        if (check.forceApproval) return sendRateLimited(client, reqObj, check);
       }
       const { success, errMsg } = await runCallback(reqObj, null);
       if (success && requesterId) {
@@ -724,6 +744,7 @@ async function requestRobloxCookieApprovalInner(client, { action, targetUser, re
       if (!check.allowed) {
         return { success: false, pending: false, reqId, message: check.message };
       }
+      if (check.forceApproval) return sendRateLimited(client, reqObj, check);
       const { success, errMsg } = await runCallback(reqObj, null);
       if (success) {
         recordHistory(requesterId, reqObj, 'ai_approved');
@@ -745,6 +766,21 @@ async function requestRobloxCookieApprovalInner(client, { action, targetUser, re
     }
   }
 
+  return sendForApproval(client, reqObj);
+}
+
+// Hız eşiği aşıldı: işlem engellenmez, yalnızca onaycı onayına gönderilir (rol/yetki alınmaz).
+async function sendRateLimited(client, reqObj, check) {
+  reqObj.selfConfirm = false;
+  reqObj.reason = [reqObj.reason, `⏱ Hızlı seri işlem: ${check.rateReason} — onaya gönderildi`].filter(Boolean).join(' | ');
+  const res = await sendForApproval(client, reqObj);
+  if (res && res.pending) res.message = `⏱ Kısa sürede çok sayıda hassas işlem yaptın (${check.rateReason}); bu işlem onaycı onayına gönderildi. Yetkin kapatılmadı.\n${res.message}`;
+  return res;
+}
+
+// Normal akış: isteği onaycılara DM ile gönderir.
+async function sendForApproval(client, reqObj) {
+  const { reqId, expiresAt } = reqObj;
   // ── 6) Normal Akış: İKİ ÜST YETKİLİYE BİRDEN DM Gönder ────────────────────
   pendingRequests.set(reqId, reqObj);
 
