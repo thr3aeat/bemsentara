@@ -19,6 +19,7 @@
 const crypto = require('crypto');
 const os = require('os');
 const HOST = os.hostname();
+const SVC = process.env.RENDER_SERVICE_ID || null; // Render servis kimliği (iki ayrı servis aynı MongoDB'yi paylaşabilir)
 
 const LEASE_ID = 'leader';
 
@@ -34,17 +35,18 @@ class MongoLeaseBackend {
    */
   async acquire({ holder, node, ttlMs, now, preemptSameNode = false, preemptAny = false, host = HOST }) {
     const or = [{ holder }, { expiresAt: { $lte: now } }];
-    if (preemptAny) or.push({ evictedHosts: { $ne: host } });
+    // Ana servis: başka servisteki kirayı her zaman, kendi servisindekini ise devrilmemişse devralır.
+    if (preemptAny) or.push(SVC ? { $or: [{ svc: { $ne: SVC } }, { evictedHosts: { $ne: host } }] } : { evictedHosts: { $ne: host } });
     // Aynı makine adı (ör. Render'da deploy sırasında eski + yeni örnek): yeni örnek beklemeden devralır,
     // eski örnek bir sonraki yenilemede kirayı kaybettiğini görüp kendini kapatır.
     // Devrilen örnek (aynı konteyner, yeniden başlamış süreç) tekrar devralmaz: yoksa iki örnek
     // birbirini sonsuza dek düşürür ve deploy 'Application exited early' ile başarısız olur.
-    if (preemptSameNode && node) or.push({ node, evictedHosts: { $ne: host } });
+    if (preemptSameNode && node) or.push({ node, evictedHosts: { $ne: host }, ...(SVC ? { svc: SVC } : {}) });
     const filter = { _id: LEASE_ID, $or: or };
     try {
       const previous = await this.col.findOneAndUpdate(
         filter,
-        { $set: { holder, node, host, expiresAt: now + ttlMs, renewedAt: now } },
+        { $set: { holder, node, host, svc: SVC, expiresAt: now + ttlMs, renewedAt: now } },
         { upsert: true, returnDocument: 'before' }
       );
       if (isPreemption(previous, holder, host, now)) {
