@@ -212,31 +212,57 @@ async function runSyncForMember(interaction, { ephemeral = true, commandName = "
     return interaction.reply(replyEphemeral("❌ Bu komut yalnızca sunucuda kullanılabilir."));
   }
 
+  // Discord 3 sn tanır: veritabanı / Roblox sorgularından ÖNCE yanıtı beklet
+  if (!interaction.deferred && !interaction.replied) {
+    await interaction.deferReply(ephemeral ? deferEphemeral() : {});
+  }
+
   const target = targetUser || user;
   const isSelf = target.id === user.id;
-  const dbUser = await findUserByDiscordId(target.id);
+  let dbUser = await findUserByDiscordId(target.id);
 
   const { isProtectedUser } = require("../services/profanityAutomodService");
   if (isSelf && dbUser && dbUser.isJailed && !isProtectedUser(user.id)) {
-    return interaction.reply(
-      replyEphemeral("❌ Hapiste olduğunuz için rollerinizi güncelleyemezsiniz veya senkronize edemezsiniz!")
-    );
+    return interaction.editReply({ content: "❌ Hapiste olduğunuz için rollerinizi güncelleyemezsiniz veya senkronize edemezsiniz!" });
+  }
+
+  // Kendi kaydımızda yoksa RoWifi / Bloxlink bağlantısına bak; bulunursa kaydet ve devam et
+  if (!hasRobloxLink(dbUser)) {
+    try {
+      const member = isSelf && interaction.member && !interaction.member.partial
+        ? interaction.member
+        : await guild.members.fetch(target.id).catch(() => null);
+      if (member) {
+        const { resolveRobloxInfo } = require("../services/rowifiService");
+        const info = await resolveRobloxInfo(member);
+        if (info?.robloxId) {
+          if (!dbUser) {
+            dbUser = new User({ discordId: String(target.id), discordUsername: target.username });
+          }
+          dbUser.robloxId = String(info.robloxId);
+          if (info.robloxUsername) dbUser.robloxUsername = info.robloxUsername;
+          await dbUser.save();
+          try { require("../../models/Store").saveStoreNow(); } catch (_) { /* kayıt arka planda da yazılır */ }
+        }
+      }
+    } catch (err) {
+      console.warn("[RoleSync] dış bağlantı kontrolü:", err.message);
+    }
   }
 
   if (!hasRobloxLink(dbUser)) {
     logUpdate(interaction, { commandName, dbUser, notLinked: true });
     if (!isSelf) {
-      return interaction.reply(
-        replyEphemeral(`❌ <@${target.id}> kullanıcısının Roblox hesabı bağlı değil. \`/verify\` ile bağlaması gerekiyor.`)
-      );
+      return interaction.editReply({
+        content: `❌ <@${target.id}> kullanıcısının Roblox hesabı bağlı değil. \`/verify\` ile bağlaması gerekiyor.`
+      });
     }
     // TMT/BEM için tek sayfalık akış: Discord → Roblox bağla → roller otomatik güncellenir
-    return interaction.reply({
-      ...replyEphemeral(
+    return interaction.editReply({
+      content:
         `❌ Roblox hesabın bağlı değil.\n\n` +
-          `Aşağıdaki butona tıkla; sayfa sana özel açılır. Roblox ile giriş, arkadaşlık isteği veya profil kodu ile ` +
-          `hesabını bağla, rollerin otomatik verilir.`
-      ),
+        `Aşağıdaki butona tıkla; sayfa sana özel açılır. Roblox ile giriş, arkadaşlık isteği veya profil kodu ile ` +
+        `hesabını bağla, rollerin otomatik verilir.`,
       components: [
         new ActionRowBuilder().addComponents(
           new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Hesabımı Bağla").setURL(linkUrlForGuild(guild))
@@ -244,8 +270,6 @@ async function runSyncForMember(interaction, { ephemeral = true, commandName = "
       ]
     });
   }
-
-  await interaction.deferReply(ephemeral ? deferEphemeral() : {});
 
   try {
     const member = isSelf && interaction.member && !interaction.member.partial
