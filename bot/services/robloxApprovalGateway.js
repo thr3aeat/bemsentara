@@ -64,6 +64,11 @@ function isUserActive(client, userId) {
 
 function canHandleRequest(userId, customId) {
   if (isApprover(userId)) return true;
+  const retry = /^rbx_appr_retry_(.+)$/.exec(customId);
+  if (retry) {
+    const r = failedRequests.get(retry[1]);
+    return !r || String(r.requesterId) === String(userId); // istek yoksa handler 'geçersiz' der
+  }
   // Şüpheli hedefte onaysız yetkilinin kendi isteğini onaylaması
   const self = /^rbx_appr_(accept|reject)_(.+)$/.exec(customId);
   const selfReq = self && pendingRequests.get(self[2]);
@@ -434,8 +439,57 @@ async function editAllApproverMsgs(client, req, embed, components = [], skipMsgI
   }
 }
 
+// Geçici hatalar (oturum düşmesi, ağ, Roblox 5xx/429): bot önce kendisi birkaç kez tekrar dener.
+const TRANSIENT_ERR = /not logged in|csrf|401|429|too many|5\d\d|timeout|timed out|ESOCKET|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|TLS|network|internal server/i;
+const PERMANENT_ERR = /same role|code"?:\s*26|user is invalid or does not exist|code"?:\s*3\b|two or more roles|403|forbidden|permission|cannot set the rank|not assignable/i;
+// Tüm denemelere rağmen başarısız olan istekler: 'Tekrar Dene' butonu için 6 saat saklanır.
+const failedRequests = new Map();
+const RETRY_KEEP_MS = 6 * 60 * 60 * 1000;
+
+function retryRow(reqId) {
+  const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+  return [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`rbx_appr_retry_${reqId}`).setLabel('Tekrar Dene').setEmoji('🔁').setStyle(ButtonStyle.Primary)
+  )];
+}
+
+function rememberFailed(req) {
+  req.failedAt = Date.now();
+  failedRequests.set(req.reqId, req);
+  for (const [id, r] of failedRequests) if (Date.now() - (r.failedAt || 0) > RETRY_KEEP_MS) failedRequests.delete(id);
+}
+
+// İsteyen kişiye 'Tekrar Dene' butonlu DM gönderir (onaycı değilse ya da kendi işlemi ise).
+async function offerRetryDm(client, req, errMsg) {
+  if (!client || !req.requesterId) return false;
+  const u = await client.users.fetch(String(req.requesterId)).catch(() => null);
+  if (!u) return false;
+  const embed = resultCard(req, {
+    tone: 'orange',
+    title: 'İşlem yapılamadı · tekrar deneyebilirsin',
+    subtitle: `Roblox hatası: \`${errMsg}\`\nBot otomatik olarak da denedi. Sorun giderildiyse (ör. kişi gruba katıldıysa) aşağıdaki **Tekrar Dene** butonuna bas (6 saat geçerli).`,
+  });
+  const sent = await u.send({ embeds: [embed], components: retryRow(req.reqId) }).catch(() => null);
+  return !!sent;
+}
+
 async function runCallback(req, approverUser) {
   if (typeof req.executeCallback !== 'function') return { success: true, errMsg: null };
+  let res = await runCallbackOnce(req, approverUser);
+  for (let i = 0; !res.success && i < 2 && TRANSIENT_ERR.test(res.raw || '') && !PERMANENT_ERR.test(res.raw || ''); i++) {
+    if (/not logged in|csrf|401/i.test(res.raw)) {
+      await require('../../utils/robloxAutoHeal').relogin({ reason: `#${req.reqId} tekrar denemesi` }).catch(() => null);
+    }
+    await new Promise((r) => setTimeout(r, i === 0 ? 3000 : 8000));
+    console.log(`[robloxApprovalGateway] #${req.reqId} otomatik tekrar deneniyor (${i + 2}/3)...`);
+    res = await runCallbackOnce(req, approverUser);
+  }
+  if (res.success) failedRequests.delete(req.reqId);
+  else rememberFailed(req);
+  return { success: res.success, errMsg: res.errMsg };
+}
+
+async function runCallbackOnce(req, approverUser) {
   try {
     const result = await req.executeCallback(approverUser);
     console.log(`[robloxApprovalGateway] Callback completed for #${req.reqId}:`, result);
@@ -445,7 +499,7 @@ async function runCallback(req, approverUser) {
     // Kişi zaten istenen rütbedeyse işlem fiilen tamam: hata sayma
     if (/same role|code"?:\s*26/i.test(raw)) {
       console.log(`[robloxApprovalGateway] #${req.reqId}: kişi zaten bu rütbede, işlem tamam sayıldı.`);
-      return { success: true, errMsg: null };
+      return { success: true, errMsg: null, raw };
     }
     let friendly = raw;
     if (/user is invalid or does not exist|code"?:\s*3\b/i.test(raw)) {
@@ -456,7 +510,7 @@ async function runCallback(req, approverUser) {
       friendly = 'Botun Roblox hesabının bu rütbeyi verme yetkisi yok.';
     }
     console.warn(`[robloxApprovalGateway] #${req.reqId} tamamlanamadı: ${friendly} (${raw.slice(0, 160)})`);
-    return { success: false, errMsg: friendly };
+    return { success: false, errMsg: friendly, raw };
   }
 }
 
@@ -484,7 +538,21 @@ function resultCard(req, { tone, title, subtitle, extra = [] }) {
 /**
  * Roblox Cookie İşlem Onay İsteği Gönder (Approval Gateway + EkoAI + Güvenilir Kişi + Anti-Abuse)
  */
-async function requestRobloxCookieApproval(client, { action, targetUser, reason, executeCallback, requesterId }) {
+async function requestRobloxCookieApproval(client, opts) {
+  const result = await requestRobloxCookieApprovalInner(client, opts);
+  try {
+    const req = result && !result.success && !result.pending && result.reqId ? failedRequests.get(result.reqId) : null;
+    if (req) {
+      const m = /Roblox hatası: `([^`]*)`/.exec(result.message || '');
+      const dm = await offerRetryDm(client, req, m ? m[1] : (result.message || 'bilinmeyen'));
+      if (dm) result.message = `${result.message}\n🔁 DM'ne **Tekrar Dene** butonu gönderildi.`;
+      result.retryId = req.reqId;
+    }
+  } catch (_) {}
+  return result;
+}
+
+async function requestRobloxCookieApprovalInner(client, { action, targetUser, reason, executeCallback, requesterId }) {
   const reqId = Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
   const expiresAt = Date.now() + REQUEST_TIMEOUT_MS;
 
@@ -780,7 +848,8 @@ async function handleApprovalButton(interaction) {
     customId.startsWith('rbx_appr_autoaccept_') ||
     customId.startsWith('rbx_appr_autoreject_') ||
     customId.startsWith('rbx_appr_trustrevoke_') ||
-    customId.startsWith('rbx_appr_trustrestore_');
+    customId.startsWith('rbx_appr_trustrestore_') ||
+    customId.startsWith('rbx_appr_retry_');
 
   if (!isKnownButton) return false;
 
@@ -792,6 +861,10 @@ async function handleApprovalButton(interaction) {
   }
 
   // ── GÜVENİLİR STATÜSÜNÜ KALDIR ───────────────────────────────────────────
+  if (customId.startsWith('rbx_appr_retry_')) {
+    return handleRetryButton(interaction);
+  }
+
   if (customId.startsWith('rbx_appr_trustrevoke_')) {
     const targetUid = customId.replace('rbx_appr_trustrevoke_', '');
     const { doc, profile } = getOperatorProfile(targetUid);
@@ -945,8 +1018,12 @@ async function handleApprovalButton(interaction) {
       extra: [['Onaylayan', `<@${user.id}>`], ['Zaman', ui.fullTime(now())]],
     });
 
-    await interaction.message.edit({ embeds: [finalEmbed], components: [] }).catch(() => {});
-    await editAllApproverMsgs(interaction.client, reqObj, finalEmbed, [], interaction.message.id);
+    const finalRows = success ? [] : retryRow(reqObj.reqId);
+    await interaction.message.edit({ embeds: [finalEmbed], components: finalRows }).catch(() => {});
+    await editAllApproverMsgs(interaction.client, reqObj, finalEmbed, finalRows, interaction.message.id);
+    if (!success && reqObj.requesterId && String(reqObj.requesterId) !== String(user.id)) {
+      await offerRetryDm(interaction.client, reqObj, errMsg).catch(() => {});
+    }
   } else {
     reqObj.status = 'rejected';
     pendingRequests.delete(reqId);
@@ -972,7 +1049,44 @@ async function handleApprovalButton(interaction) {
   return true;
 }
 
+async function handleRetryButton(interaction) {
+  const reqId = interaction.customId.replace('rbx_appr_retry_', '');
+  const req = failedRequests.get(reqId);
+  if (!req) {
+    return interaction.reply({ content: 'Bu işlem artık tekrar denenemiyor (süresi geçti ya da bot yeniden başladı). Komutu baştan kullan.', ephemeral: true }).catch(() => {});
+  }
+  if (req.retrying) {
+    return interaction.reply({ content: 'Bu işlem şu an zaten tekrar deneniyor, birkaç saniye bekle.', ephemeral: true }).catch(() => {});
+  }
+  req.retrying = true;
+  try {
+    await interaction.update({ embeds: [resultCard(req, { tone: 'gray', title: 'Tekrar deneniyor…' })], components: [] }).catch(() => {});
+    const { success, errMsg } = await runCallback(req, interaction.user);
+    if (success && req.requesterId) recordHistory(req.requesterId, req, 'retried');
+    const embed = resultCard(req, {
+      tone: success ? 'green' : 'orange',
+      title: success ? 'Tekrar denendi · başarılı' : 'Tekrar denendi · yine hata',
+      subtitle: success ? 'İşlem Roblox\'ta uygulandı.' : `Roblox hatası: \`${errMsg}\``,
+      extra: [['Deneyen', `<@${interaction.user.id}>`], ['Zaman', ui.fullTime(Date.now())]],
+    });
+    const rows = success ? [] : retryRow(reqId);
+    await interaction.message.edit({ embeds: [embed], components: rows }).catch(() => {});
+    if (Array.isArray(req.sentMessages) && req.sentMessages.length) {
+      await editAllApproverMsgs(interaction.client, req, embed, rows, interaction.message.id).catch(() => {});
+    }
+    if (success) {
+      await sendToLogChannel(interaction.client, resultCard(req, {
+        tone: 'green', title: 'Tekrar denemeyle uygulandı', subtitle: `<@${interaction.user.id}> başarısız işlemi tekrar denedi.`,
+      })).catch(() => {});
+    }
+  } finally {
+    req.retrying = false;
+  }
+  return true;
+}
+
 module.exports = {
+  failedRequests,
   NO_APPROVAL_USER_IDS,
   APPROVER_USER_ID,
   APPROVER_USER_IDS,
