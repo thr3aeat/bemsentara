@@ -30,8 +30,12 @@ class MongoLeaseBackend {
    * Kirayı al veya yenile.
    * @returns {Promise<{acquired: boolean, previous: object|null}>}
    */
-  async acquire({ holder, node, ttlMs, now }) {
-    const filter = { _id: LEASE_ID, $or: [{ holder }, { expiresAt: { $lte: now } }] };
+  async acquire({ holder, node, ttlMs, now, preemptSameNode = false }) {
+    const or = [{ holder }, { expiresAt: { $lte: now } }];
+    // Aynı makine adı (ör. Render'da deploy sırasında eski + yeni örnek): yeni örnek beklemeden devralır,
+    // eski örnek bir sonraki yenilemede kirayı kaybettiğini görüp kendini kapatır.
+    if (preemptSameNode && node) or.push({ node });
+    const filter = { _id: LEASE_ID, $or: or };
     try {
       const previous = await this.col.findOneAndUpdate(
         filter,
@@ -58,8 +62,9 @@ class MongoLeaseBackend {
 class MemoryLeaseBackend {
   constructor() { this.doc = null; }
 
-  async acquire({ holder, node, ttlMs, now }) {
-    const free = !this.doc || this.doc.holder === holder || this.doc.expiresAt <= now;
+  async acquire({ holder, node, ttlMs, now, preemptSameNode = false }) {
+    const free = !this.doc || this.doc.holder === holder || this.doc.expiresAt <= now ||
+      (preemptSameNode && node && this.doc.node === node);
     if (!free) return { acquired: false, previous: null };
     const previous = this.doc ? { ...this.doc } : null;
     this.doc = { _id: LEASE_ID, holder, node, expiresAt: now + ttlMs, renewedAt: now };
@@ -81,12 +86,12 @@ function newHolderId(node) {
  * Lider olana kadar bekler.
  * @returns {Promise<{holder: string, takeover: boolean}>} takeover: önceki lider başka makineydi
  */
-async function waitForLeadership({ backend, node, holder = newHolderId(node), ttlMs = 35000, pollMs = 10000, log = () => {}, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = Date.now }) {
+async function waitForLeadership({ backend, node, holder = newHolderId(node), ttlMs = 35000, pollMs = 10000, log = () => {}, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = Date.now, preemptSameNode = false }) {
   let lastState = null;
   for (;;) {
     let state;
     try {
-      const res = await backend.acquire({ holder, node, ttlMs, now: now() });
+      const res = await backend.acquire({ holder, node, ttlMs, now: now(), preemptSameNode });
       if (res.acquired) {
         const takeover = !!res.previous && res.previous.node !== node;
         return { holder, takeover, firstEver: !res.previous };

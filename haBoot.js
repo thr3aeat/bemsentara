@@ -212,7 +212,12 @@ async function runHa() {
   const snapshots = conn.db.collection('ha_file_snapshots');
 
   // 3) Lider olana kadar bekle
-  const { holder, takeover, firstEver } = await waitForLeadership({ backend, node, ttlMs, pollMs: renewMs, log });
+  // Render deploy'unda yeni örnek, aynı adlı (render) eski örneğin kirasını beklemeden devralır;
+  // aksi halde 30-40 sn boyunca kullanıcılar 'Bu düğüm yedek modda' sayfası görüyordu.
+  const preemptSameNode = process.env.HA_PREEMPT_SAME_NODE
+    ? process.env.HA_PREEMPT_SAME_NODE === '1'
+    : !!process.env.RENDER;
+  const { holder, takeover, firstEver } = await waitForLeadership({ backend, node, ttlMs, pollMs: Math.min(renewMs, 3000), log, preemptSameNode });
   log(`LİDER oldum (${firstEver ? 'ilk lider' : takeover ? 'devralma' : 'aynı makine yeniden başladı'}).`);
   await closeStandby();
 
