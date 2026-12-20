@@ -36,8 +36,12 @@ async function claimInteraction(interaction) {
   }
 
   try {
-    await col.insertOne({ _id: interaction.id, node: NODE, pid: process.pid, at: new Date() });
-    return true;
+    // Veritabanı yavaşsa Discord'un 3 sn süresini yemesin: 700 ms'de cevap yoksa işle (fail-open)
+    const res = await Promise.race([
+      col.insertOne({ _id: interaction.id, node: NODE, pid: process.pid, at: new Date() }).then(() => true),
+      new Promise((r) => setTimeout(() => r('timeout'), 700))
+    ]);
+    return res === true || res === 'timeout';
   } catch (err) {
     if (err && err.code === 11000) return false; // başka süreç zaten işliyor
     return true;

@@ -64,8 +64,25 @@ function initializeDiscordHandlers(client) {
               options = { content: options };
             }
             patchInteractionOptions(options);
+            // Emniyet ağı (otomatik erteleme) önce davrandıysa reply hata verir; yanıtı yine de ilet
+            if (this.replied) return this.followUp(options);
+            if (this.deferred) {
+              const { flags, ...rest } = options || {};
+              return this.editReply(rest);
+            }
             return origReply.call(this, options);
           };
+          const origUpdate = cls.prototype.update;
+          if (origUpdate) {
+            cls.prototype.update = function (options) {
+              if (this.deferred || this.replied) {
+                if (typeof options === "string") options = { content: options };
+                const { flags, ...rest } = options || {};
+                return this.editReply(rest);
+              }
+              return origUpdate.call(this, options);
+            };
+          }
         }
 
         const origDeferReply = cls.prototype.deferReply;
@@ -4462,6 +4479,17 @@ function initializeDiscordHandlers(client) {
 
     // ── 1.8s AUTO-DEFERRAL SAFETY NET (DISCORD TIMEOUT ENGELLEYİCİ) ──
     let deferTimer = null;
+    // Form (modal) gönderimleri: 2 sn içinde yanıt yoksa gizli "düşünüyor" ile beklet; işleyicinin
+    // sonraki reply/update çağrıları yukarıdaki yama sayesinde editReply'a dönüşür.
+    let modalDeferTimer = null;
+    if (interaction.isModalSubmit()) {
+      modalDeferTimer = setTimeout(() => {
+        if (interaction.deferred || interaction.replied || interaction._ackInFlight) return;
+        interaction._deferPromise = interaction.deferReply({ flags: 64 }).catch(() => {});
+        interaction._deferPromise.then(() => { interaction._deferSettled = true; });
+      }, 2000);
+      modalDeferTimer.unref?.();
+    }
     if (interaction.isRepliable() && !interaction.isModalSubmit()) {
       deferTimer = setTimeout(async () => {
         try {
@@ -5205,6 +5233,7 @@ function initializeDiscordHandlers(client) {
       }
     } finally {
       if (deferTimer) clearTimeout(deferTimer);
+      if (modalDeferTimer) clearTimeout(modalDeferTimer);
     }
   });
 }
