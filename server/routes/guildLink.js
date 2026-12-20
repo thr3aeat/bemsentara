@@ -11,6 +11,36 @@ const TMT_HOSTS = String(process.env.TMT_SITE_HOSTS || 'tmt.my.to').split(',').m
 
 const pendingWebBioCodes = new Map();
 
+// Bekleyen doğrulama kodları MongoDB'de de saklanır: bot yeniden başlasa / başka kopyaya geçse de
+// kullanıcının ürettiği kod 'süresi doldu' hatasına düşmez.
+function pendingCol() {
+  try {
+    const db = require('mongoose').connection?.db;
+    return db ? db.collection('web_verify_pending') : null;
+  } catch (_) { return null; }
+}
+async function pendingGet(key) {
+  const local = pendingWebBioCodes.get(key);
+  if (local && local.expiresAt > Date.now()) return local;
+  const col = pendingCol();
+  if (!col) return null;
+  const doc = await col.findOne({ _id: key }).catch(() => null);
+  if (!doc || !(doc.expiresAt > Date.now())) return null;
+  const { _id, ...v } = doc;
+  pendingWebBioCodes.set(key, v);
+  return v;
+}
+function pendingSet(key, value) {
+  pendingWebBioCodes.set(key, value);
+  const col = pendingCol();
+  if (col) col.replaceOne({ _id: key }, { ...value, expireAtDate: new Date(value.expiresAt) }, { upsert: true }).catch(() => {});
+}
+function pendingDel(key) {
+  pendingWebBioCodes.delete(key);
+  const col = pendingCol();
+  if (col) col.deleteOne({ _id: key }).catch(() => {});
+}
+
 function cleanupPending() {
   const now = Date.now();
   for (const [k, v] of pendingWebBioCodes) if (!v || v.expiresAt < now) pendingWebBioCodes.delete(k);
@@ -149,12 +179,12 @@ router.post('/api/roblox/verify/start', async (req, res) => {
 
     if (method === 'bio') {
       // Aynı hesap için geçerli bir kod varsa onu tekrar ver (kullanıcı açıklamaya yazdıysa bozulmasın)
-      const existing = pendingWebBioCodes.get(`${req.user.discordId}:${robloxId}`);
+      const existing = await pendingGet(`${req.user.discordId}:${robloxId}`);
       if (existing && existing.expiresAt > Date.now()) {
         return res.json({ success: true, robloxId, username: resolvedUsername, code: existing.code });
       }
       const code = `EKO-${require('crypto').randomBytes(4).toString('hex').toUpperCase().slice(0, 6)}`;
-      pendingWebBioCodes.set(`${req.user.discordId}:${robloxId}`, {
+      pendingSet(`${req.user.discordId}:${robloxId}`, {
         robloxId,
         username: resolvedUsername,
         code,
@@ -171,7 +201,7 @@ router.post('/api/roblox/verify/start', async (req, res) => {
     }
     const botRobloxId = (await getOrFetchFriendBotId().catch(() => null)) || 11940372682;
     const botProfileUrl = `https://www.roblox.com/users/${botRobloxId}/profile`;
-    pendingWebBioCodes.set(`friend:${req.user.discordId}:${robloxId}`, {
+    pendingSet(`friend:${req.user.discordId}:${robloxId}`, {
       robloxId,
       username: resolvedUsername,
       expiresAt: Date.now() + 20 * 60 * 1000,
@@ -198,7 +228,7 @@ router.post('/api/roblox/verify/check', async (req, res) => {
   try {
     let resolvedUsername = null;
     if (method === 'bio') {
-      const pending = pendingWebBioCodes.get(`${req.user.discordId}:${robloxId}`);
+      const pending = await pendingGet(`${req.user.discordId}:${robloxId}`);
       if (!pending || pending.expiresAt < Date.now()) {
         return res.status(400).json({ verified: false, error: 'Doğrulama kodunun süresi doldu, tekrar Kod Oluştur butonuna bas.' });
       }
@@ -208,7 +238,7 @@ router.post('/api/roblox/verify/check', async (req, res) => {
         return res.status(400).json({ verified: false, error: `Kod (${pending.code}) profil açıklamanda bulunamadı. Açıklamayı kaydettiğinden emin ol; Roblox bazen güncellemeyi 1 dakika kadar geç gösterir, sonra tekrar dene.` });
       }
       resolvedUsername = pending.username || profile.data?.name;
-      pendingWebBioCodes.delete(`${req.user.discordId}:${robloxId}`);
+      pendingDel(`${req.user.discordId}:${robloxId}`);
     } else {
       const { verifyViaFriendRequest, isFriendWithBot, unfriendUser } = require('../../bot/services/robloxGroupManager');
       const viaReq = await verifyViaFriendRequest(robloxId).catch(() => null);
@@ -219,7 +249,7 @@ router.post('/api/roblox/verify/check', async (req, res) => {
           error: 'Arkadaşlık isteği henüz bulunamadı. yildiznqt profiline arkadaşlık isteği gönderdiğinden emin ol ve tekrar dene.',
         });
       }
-      const fPending = pendingWebBioCodes.get(`friend:${req.user.discordId}:${robloxId}`);
+      const fPending = await pendingGet(`friend:${req.user.discordId}:${robloxId}`);
       if (fPending?.username) {
         resolvedUsername = fPending.username;
       } else {

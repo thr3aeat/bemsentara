@@ -106,6 +106,31 @@ function getDetailedRobloxError(err) {
 
 // Roblox açıklama doğrulaması için bekleyen kodlar: discordId -> { robloxId, username, code }
 const pendingBioCodes = new Map();
+// Bekleyen açıklama kodları MongoDB'de de tutulur (yeniden başlatmada kaybolmasın).
+function bioCol() {
+  try { const db = require("mongoose").connection?.db; return db ? db.collection("web_verify_pending") : null; } catch (_) { return null; }
+}
+function bioSet(userId, value) {
+  const v = { ...value, expiresAt: Date.now() + 30 * 60 * 1000 };
+  pendingBioCodes.set(userId, v);
+  const col = bioCol();
+  if (col) col.replaceOne({ _id: `dc:${userId}` }, { ...v, expireAtDate: new Date(v.expiresAt) }, { upsert: true }).catch(() => {});
+}
+async function bioGet(userId) {
+  const local = pendingBioCodes.get(userId);
+  if (local && local.expiresAt > Date.now()) return local;
+  const col = bioCol();
+  const doc = col ? await col.findOne({ _id: `dc:${userId}` }).catch(() => null) : null;
+  if (!doc || !(doc.expiresAt > Date.now())) return null;
+  const { _id, ...v } = doc;
+  pendingBioCodes.set(userId, v);
+  return v;
+}
+function bioDel(userId) {
+  pendingBioCodes.delete(userId);
+  const col = bioCol();
+  if (col) col.deleteOne({ _id: `dc:${userId}` }).catch(() => {});
+}
 
 function v2Reply(container, ephemeral = true) {
   const flags = MessageFlags.IsComponentsV2 | (ephemeral ? MessageFlags.Ephemeral : 0);
@@ -286,7 +311,7 @@ async function handleRobloxInteractions(interaction) {
         return interaction.editReply({ content: "❌ Roblox kullanıcı adı bulunamadı. Lütfen doğru yazdığınızdan emin olun." });
       }
       const code = `EKO-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-      pendingBioCodes.set(interaction.user.id, { robloxId: String(robloxId), username, code });
+      bioSet(interaction.user.id, { robloxId: String(robloxId), username, code });
 
       const container = new ContainerBuilder()
         .setAccentColor(0xf1c40f)
@@ -308,7 +333,7 @@ async function handleRobloxInteractions(interaction) {
 
   if (interaction.isButton() && interaction.customId === "rbx_btn_verify_bio_confirm") {
     await interaction.deferReply({ ephemeral: true });
-    const pending = pendingBioCodes.get(interaction.user.id);
+    const pending = await bioGet(interaction.user.id);
     if (!pending) {
       return interaction.editReply({ content: "❌ Bekleyen doğrulama bulunamadı. Lütfen yöntemi baştan seçin." });
     }
@@ -317,7 +342,7 @@ async function handleRobloxInteractions(interaction) {
       if (!info?.description || !info.description.includes(pending.code)) {
         return interaction.editReply({ content: `❌ Kod açıklamanda bulunamadı. \`${pending.code}\` kodunu ekleyip kaydettiğinden emin ol ve tekrar dene.` });
       }
-      pendingBioCodes.delete(interaction.user.id);
+      bioDel(interaction.user.id);
       const syncSuccess = await linkAndSyncRoblox(interaction, pending.robloxId, pending.username);
       return interaction.editReply({ content: linkResultText(pending.username, syncSuccess) });
     } catch (err) {
