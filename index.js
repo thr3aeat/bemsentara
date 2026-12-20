@@ -3,6 +3,11 @@
 require("dotenv").config();
 require("./utils/nobloxRankPatch");
 require("./utils/robloxAutoHeal");
+const _passiveIds = String(process.env.PASSIVE_SERVICE_IDS || "srv-d9s59g67bikc738tq910").split(",").map((x) => x.trim());
+if (!process.env.HA_BOOTED && process.env.RENDER_SERVICE_ID && _passiveIds.includes(process.env.RENDER_SERVICE_ID) && process.env.PASSIVE_OVERRIDE !== "1") {
+  require("./haBoot"); // pasif servis: yalnızca yönlendirme sunucusu açılır, bot çalışmaz
+  return;
+}
 if (!process.env.HA_BOOTED && process.env.MONGODB_URI && process.env.HA_ENABLED === "1") {
   process.env.HA_BOOTED = "1";
   require("./haBoot"); // seçimden sonra bu dosyayı bayrak set edilmiş halde yeniden çalıştırır

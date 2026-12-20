@@ -36,7 +36,20 @@ function loadApp() {
   require('./index');
 }
 
-if (!HA_ENABLED) {
+// Pasif servisler (başka Render hesabındaki ikinci kopya): bot/veri/liderlik YOK, yalnızca ana siteye yönlendirir.
+// O hesapta servis durdurulamadığı için kopya kodda kapatılır. Kapatmayı geri almak için PASSIVE_OVERRIDE=1.
+const PASSIVE_SERVICE_IDS = String(process.env.PASSIVE_SERVICE_IDS || 'srv-d9s59g67bikc738tq910').split(',').map((x) => x.trim()).filter(Boolean);
+const IS_PASSIVE = !!process.env.RENDER_SERVICE_ID && PASSIVE_SERVICE_IDS.includes(process.env.RENDER_SERVICE_ID) && process.env.PASSIVE_OVERRIDE !== '1';
+
+if (IS_PASSIVE) {
+  const target = (process.env.PRIMARY_BASE_URL || 'https://eko.hs.vc').replace(/\/$/, '');
+  const port = Number(process.env.PORT) || 3000;
+  http.createServer((req, res) => {
+    if (req.url === '/health' || req.url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+    res.writeHead(302, { Location: target + (req.url || '/') });
+    res.end();
+  }).listen(port, () => console.log(`[Pasif] Bu servis (${process.env.RENDER_SERVICE_ID}) pasif: bot çalışmıyor, istekler ${target} adresine yönlendiriliyor.`));
+} else if (!HA_ENABLED) {
   if (process.env.HA_ENABLED === '1') console.warn('[HA] HA_ENABLED=1 ama MONGODB_URI yok; HA devre dışı, normal başlatılıyor.');
   process.env.HA_BOOTED = '1';
   loadApp();
