@@ -32,8 +32,9 @@ class MongoLeaseBackend {
    * Kirayı al veya yenile.
    * @returns {Promise<{acquired: boolean, previous: object|null}>}
    */
-  async acquire({ holder, node, ttlMs, now, preemptSameNode = false, host = HOST }) {
+  async acquire({ holder, node, ttlMs, now, preemptSameNode = false, preemptAny = false, host = HOST }) {
     const or = [{ holder }, { expiresAt: { $lte: now } }];
+    if (preemptAny) or.push({ evictedHosts: { $ne: host } });
     // Aynı makine adı (ör. Render'da deploy sırasında eski + yeni örnek): yeni örnek beklemeden devralır,
     // eski örnek bir sonraki yenilemede kirayı kaybettiğini görüp kendini kapatır.
     // Devrilen örnek (aynı konteyner, yeniden başlamış süreç) tekrar devralmaz: yoksa iki örnek
@@ -76,9 +77,10 @@ function isPreemption(previous, holder, host, now) {
 class MemoryLeaseBackend {
   constructor() { this.doc = null; }
 
-  async acquire({ holder, node, ttlMs, now, preemptSameNode = false, host = HOST }) {
+  async acquire({ holder, node, ttlMs, now, preemptSameNode = false, preemptAny = false, host = HOST }) {
     const evicted = (this.doc && this.doc.evictedHosts) || [];
     const free = !this.doc || this.doc.holder === holder || this.doc.expiresAt <= now ||
+      (preemptAny && !evicted.includes(host)) ||
       (preemptSameNode && node && this.doc.node === node && !evicted.includes(host));
     if (!free) return { acquired: false, previous: null };
     const previous = this.doc ? { ...this.doc } : null;
@@ -102,12 +104,12 @@ function newHolderId(node) {
  * Lider olana kadar bekler.
  * @returns {Promise<{holder: string, takeover: boolean}>} takeover: önceki lider başka makineydi
  */
-async function waitForLeadership({ backend, node, holder = newHolderId(node), ttlMs = 35000, pollMs = 10000, log = () => {}, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = Date.now, preemptSameNode = false, host }) {
+async function waitForLeadership({ backend, node, holder = newHolderId(node), ttlMs = 35000, pollMs = 10000, log = () => {}, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = Date.now, preemptSameNode = false, preemptAny = false, host }) {
   let lastState = null;
   for (;;) {
     let state;
     try {
-      const res = await backend.acquire({ holder, node, ttlMs, now: now(), preemptSameNode, ...(host ? { host } : {}) });
+      const res = await backend.acquire({ holder, node, ttlMs, now: now(), preemptSameNode, preemptAny, ...(host ? { host } : {}) });
       if (res.acquired) {
         const takeover = !!res.previous && res.previous.node !== node;
         return { holder, takeover, firstEver: !res.previous };

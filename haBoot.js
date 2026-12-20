@@ -53,7 +53,12 @@ async function runHa() {
   const { MongoLeaseBackend, waitForLeadership, startRenewal, newHolderId } = require('./bot/services/haLeaseService');
   const { restoreSnapshots, startSnapshotPusher, needsRestore, markLeader } = require('./bot/services/dataSnapshotService');
 
-  const node = process.env.HA_NODE_NAME || (process.env.RENDER ? 'render' : os.hostname());
+  // Render'da düğüm adı servis kimliğini içerir: başka hesaptaki ikinci servis (aynı MongoDB) bu servisin
+// kirasını 'aynı makine' sanıp çalamaz.
+  const node = process.env.HA_NODE_NAME || (process.env.RENDER ? `render:${process.env.RENDER_SERVICE_ID || 'x'}` : os.hostname());
+  // Tercih edilen (ana) servis, kirayı başka servisten de beklemeden devralır.
+  const preferredSvc = process.env.GATEWAY_PREFERRED_SERVICE_ID || 'srv-dcg0186gekts73ejp1pg';
+  const preemptAny = !!process.env.RENDER && process.env.RENDER_SERVICE_ID === preferredSvc;
   const role = process.env.HA_ROLE || (process.env.RENDER ? 'standby' : 'primary');
   const ttlMs = Number(process.env.HA_LEASE_TTL_MS) || 35000;
   const renewMs = Number(process.env.HA_RENEW_MS) || Math.floor(ttlMs / 3.5); // TTL'nin çok altında yenile
@@ -149,14 +154,14 @@ async function runHa() {
     if (isApi) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       return res.end(JSON.stringify({
-        error: 'Bu düğüm yedek modda; aktif düğüm başka makinede çalışıyor.',
+        error: 'Site birkaç saniyeliğine güncelleniyor, lütfen tekrar dene.',
         activeUrl: primaryBaseUrl ? primaryBaseUrl.origin : null,
       }));
     }
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     const targetHref = primaryBaseUrl ? `${primaryBaseUrl.origin}${reqUrl}` : reqUrl;
-    res.end(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="5"><title>EkoYıldız · Bağlanılıyor</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#000;color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif;text-align:center;padding:24px}.card{max-width:460px;padding:32px;border-radius:24px;background:rgba(28,28,30,.9);border:1px solid rgba(255,255,255,.12)}h1{font-size:22px;margin:0 0 10px}p{font-size:15px;color:#a1a1a6;line-height:1.5;margin:0 0 20px}.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#0a84ff;color:#fff;text-decoration:none;font-weight:600;font-size:14px}</style></head><body><div class="card"><h1>Aktif Sunucuya Geçiliyor</h1><p>Bu düğüm şu anda yedek modda bekliyor. Sayfa 5 saniye içinde otomatik olarak yenilenecek.</p><a class="btn" href="${targetHref.replace(/"/g, '&quot;')}">Aktif Siteye Git</a></div></body></html>`);
+    res.end(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="3"><title>EkoYıldız · Güncelleniyor</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#000;color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif;text-align:center;padding:24px}.card{max-width:460px;padding:32px;border-radius:24px;background:rgba(28,28,30,.9);border:1px solid rgba(255,255,255,.12)}h1{font-size:22px;margin:0 0 10px}p{font-size:15px;color:#a1a1a6;line-height:1.5;margin:0 0 20px}.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#0a84ff;color:#fff;text-decoration:none;font-weight:600;font-size:14px}</style></head><body><div class="card"><h1>Site güncelleniyor</h1><p>Birkaç saniye içinde açılacak. Sayfa otomatik olarak yenilenecek, bir şey yapmana gerek yok.</p><a class="btn" href="${targetHref.replace(/"/g, '&quot;')}">Yenile</a></div></body></html>`);
   });
   if (standby) {
     await new Promise((resolve) => {
@@ -217,7 +222,7 @@ async function runHa() {
   const preemptSameNode = process.env.HA_PREEMPT_SAME_NODE
     ? process.env.HA_PREEMPT_SAME_NODE === '1'
     : !!process.env.RENDER;
-  const { holder, takeover, firstEver } = await waitForLeadership({ backend, node, ttlMs, pollMs: Math.min(renewMs, 3000), log, preemptSameNode });
+  const { holder, takeover, firstEver } = await waitForLeadership({ backend, node, ttlMs, pollMs: Math.min(renewMs, 3000), log, preemptSameNode, preemptAny });
   log(`LİDER oldum (${firstEver ? 'ilk lider' : takeover ? 'devralma' : 'aynı makine yeniden başladı'}).`);
   await closeStandby();
 
