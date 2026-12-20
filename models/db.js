@@ -100,6 +100,29 @@ async function loadCollectionFromMongo(collectionName) {
 
 // ── Tek kayıt kaydet/güncelle ────────────────────────────────────────────────
 
+
+// Bir kaydı MongoDB'ye alan alan yazar (tüm 'data' nesnesini ezmez).
+// Eski veriyle çalışan bir kopya (ikinci Render servisi, deploy sırasında eski örnek) kayıt yaptığında
+// başka kopyanın eklediği Roblox bağlantısını boş değerle SİLEMEZ. Bilerek kaldırma (/auth/roblox/unlink)
+// robloxUnlinkedAt ile işaretlenir ve 10 dk içinde yazılırsa kabul edilir.
+const PROTECTED_USER_FIELDS = ['robloxId', 'robloxUsername'];
+function isEmptyVal(v) {
+  return v === null || v === undefined || v === '' || v === 'null' || v === 'undefined';
+}
+function buildDataUpdate(collectionName, clean) {
+  const keys = Object.keys(clean);
+  if (keys.some((k) => k.includes('.') || k.startsWith('$'))) return { $set: { data: clean } };
+  const set = {};
+  const allowClear = collectionName === 'users' && clean.robloxUnlinkedAt &&
+    Date.now() - new Date(clean.robloxUnlinkedAt).getTime() < 10 * 60 * 1000;
+  for (const k of keys) {
+    if (collectionName === 'users' && PROTECTED_USER_FIELDS.includes(k) && isEmptyVal(clean[k]) && !allowClear) continue;
+    set[`data.${k}`] = clean[k];
+  }
+  if (!Object.keys(set).length) return null;
+  return { $set: set };
+}
+
 async function upsertRecord(collectionName, storeId, data) {
   if (!isMongoActive()) return;
   try {
@@ -109,7 +132,7 @@ async function upsertRecord(collectionName, storeId, data) {
     try {
       await Record.findOneAndUpdate(
         { collection: collectionName, _storeId: storeId },
-        { $set: { data: clean } },
+        buildDataUpdate(collectionName, clean) || { $set: { 'data._id': storeId } },
         { upsert: true, new: true, session: null }
       );
     } catch (err) {
@@ -117,7 +140,7 @@ async function upsertRecord(collectionName, storeId, data) {
         // Concurrency retry
         await Record.findOneAndUpdate(
           { collection: collectionName, _storeId: storeId },
-          { $set: { data: clean } },
+          buildDataUpdate(collectionName, clean) || { $set: { 'data._id': storeId } },
           { upsert: true, new: true, session: null }
         );
       } else {
@@ -149,10 +172,12 @@ async function saveCollectionToMongo(collectionName, map) {
     for (const [storeId, data] of map.entries()) {
       const clean = JSON.parse(JSON.stringify(data));
       delete clean.save;
+      const update = buildDataUpdate(collectionName, clean);
+      if (!update) continue;
       ops.push({
         updateOne: {
           filter: { collection: collectionName, _storeId: storeId },
-          update: { $set: { data: clean } },
+          update,
           upsert: true,
         },
       });
@@ -166,6 +191,7 @@ async function saveCollectionToMongo(collectionName, map) {
 }
 
 module.exports = {
+  buildDataUpdate,
   connectMongo,
   isMongoActive,
   getRecord,

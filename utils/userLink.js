@@ -12,11 +12,45 @@ async function findUserByDiscordId(discordId) {
   const id = normalizeId(discordId);
   if (!id) return null;
 
-  let user = await User.findOne({ discordId: id });
-  if (user) return user;
-
+  // Aynı Discord ID'si için birden fazla kayıt olabilir (eski /dogrula, site girişi vb.):
+  // Roblox bağlantısı olanı tercih et.
   const all = await User.find({});
-  return all.find((u) => normalizeId(u.discordId) === id) || null;
+  const matches = all.filter((u) => normalizeId(u.discordId) === id);
+  let user = matches.find((u) => hasRobloxLink(u)) || matches[0] || null;
+  if (user && hasRobloxLink(user)) return user;
+
+  // Bellekteki kopya eski olabilir (bağlantı başka bir kopyada/serviste yapılıp MongoDB'ye yazılmış):
+  // MongoDB'deki güncel kayıtta Roblox bağlantısı varsa onu al ve belleğe işle.
+  try {
+    const fromDb = await findLinkInMongo(id);
+    if (fromDb) {
+      if (!user) {
+        user = new User({ discordId: id });
+      }
+      user.robloxId = String(fromDb.robloxId);
+      if (fromDb.robloxUsername) user.robloxUsername = fromDb.robloxUsername;
+      await user.save();
+      console.log(`[userLink] ${id} için Roblox bağlantısı MongoDB'den geri alındı (${fromDb.robloxId}).`);
+      return user;
+    }
+  } catch (err) {
+    console.warn('[userLink] MongoDB bağlantı kontrolü:', err.message);
+  }
+  return user;
+}
+
+async function findLinkInMongo(id) {
+  const db = require("../models/db");
+  if (!db.isMongoActive()) return null;
+  const Record = db.getRecord();
+  if (!Record) return null;
+  const docs = await Record.find({
+    collection: "users",
+    $or: [{ "data.discordId": id }, { "data.discordId": Number(id) }],
+    "data.robloxId": { $nin: [null, "", "null", "undefined"] },
+  }).lean().limit(5).maxTimeMS(2000);
+  const doc = (docs || []).find((d) => d?.data?.robloxId);
+  return doc ? doc.data : null;
 }
 
 /**

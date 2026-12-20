@@ -1022,6 +1022,7 @@ router.get("/auth/roblox/unlink", async (req, res) => {
       user.robloxId = null;
       user.robloxUsername = null;
       user.isAuthorized = false;
+      user.robloxUnlinkedAt = new Date().toISOString(); // MongoDB'de bilerek silmeye izin verir
       await user.save();
       saveStoreNow();
       // Oturumu güncelle
