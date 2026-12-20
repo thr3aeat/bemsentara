@@ -122,7 +122,7 @@ async function setRank(groupId, robloxId, rankInput) {
   if (role.rank === 0 || role.rank === 255) throw new Error('Misafir (0) ve sahip (255) rütbesi atanamaz.');
   const before = await getRank(groupId, robloxId);
   if (before.rank === 0) throw new Error('Kullanıcı bu grubun üyesi değil.');
-  await nb.setRank(groupId, robloxId, role.rank);
+  await nb.setRank({ group: groupId, target: robloxId, rank: role }); // rol nesnesi: aynı numaralı rollerde doğru rol
   return { before, after: { rank: role.rank, role: role.name } };
 }
 

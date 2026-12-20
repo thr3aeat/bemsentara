@@ -529,6 +529,8 @@ async function handleRobloxInteractions(interaction) {
         const groupId = parts[2];
         const userId = parseInt(parts[3]);
         const newRankId = parseInt(parts[4]);
+        // Seçilen rolün kendi kimliği (aynı rank numarasını taşıyan birden fazla rol varsa doğru rolü verir)
+        const newRoleId = parts[5] ? Number(parts[5]) : null;
 
         const username = await noblox.getUsernameFromId(userId).catch(() => `User:${userId}`);
         
@@ -546,7 +548,7 @@ async function handleRobloxInteractions(interaction) {
           reason: `Yetkili: ${interaction.user.tag} (${interaction.user.id}) | Eski Rütbe: ${oldRoleName} -> Yeni Rank ID: ${newRankId}`,
           requesterId: interaction.user.id,
           executeCallback: async (approverUser) => {
-            const newRole = await noblox.setRank({ group: parseInt(groupId), target: userId, rank: newRankId });
+            const newRole = await noblox.setRank({ group: parseInt(groupId), target: userId, rank: newRoleId || newRankId });
 
             try {
               const logEmbed = require("../services/robloxApprovalUI").card({
@@ -752,7 +754,7 @@ async function handleRobloxInteractions(interaction) {
             const targetRole = roles.find(r => r.name.toLowerCase().includes(targetRoleName));
             
             if (targetRole) {
-              await noblox.setRank({ group: parseInt(groupId), target: userId, rank: targetRole.rank });
+              await noblox.setRank({ group: parseInt(groupId), target: userId, rank: targetRole });
               results.push(`✅ **${groupName}**: ${targetRole.name} yapıldı`);
             } else {
               results.push(`⚠️ **${groupName}**: '${targetRoleName}' rütbesi bulunamadı`);
