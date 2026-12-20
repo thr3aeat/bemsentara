@@ -251,6 +251,7 @@ async function runSyncForMember(interaction, { ephemeral = true, commandName = "
   }
 
   if (!hasRobloxLink(dbUser)) {
+    console.warn(`[RoleSync] /${commandName}: Roblox bağlı değil (yerel kayıt/RoWifi/Bloxlink yok) kullanıcı=${target.id} sunucu=${guild.id}`);
     logUpdate(interaction, { commandName, dbUser, notLinked: true });
     if (!isSelf) {
       return interaction.editReply({
@@ -283,6 +284,7 @@ async function runSyncForMember(interaction, { ephemeral = true, commandName = "
     logUpdate(interaction, { commandName, dbUser, result });
 
     if (!result || !result.success) {
+      console.warn(`[RoleSync] /${commandName} başarısız: kullanıcı=${target.id} sunucu=${guild.id} roblox=${dbUser?.robloxId} → ${result?.message || result?.error || "bilinmeyen"}`);
       return interaction.editReply({
         content: `❌ Roller senkronize edilemedi: ${result?.message || result?.error || "Bilinmeyen hata"}`,
       });
