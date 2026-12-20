@@ -42,7 +42,7 @@ function suspiciousReason(targetAff) {
 }
 
 // ── Onaylayıcı Üst Yetkililer (DM istekleri ikisine birden gider) ────────────
-const APPROVER_USER_IDS = ['1031620522406072350', '1488566917387129045'];
+const APPROVER_USER_IDS = ['1031620522406072350', '1488566917387129045', '1240705453584023753']; // eko, 1488566917387129045, synx
 const APPROVER_USER_ID = APPROVER_USER_IDS[0]; // Geriye dönük uyumluluk
 
 // Yedek onaylayıcı: üst yetkililerin hiçbiri Discord'da aktif değilse istek ona da gider;

@@ -4459,6 +4459,20 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMTAltLogin] buton:", err.message));
     }
 
+    // /update, /verify: rol güncelleme en sık kullanılan komut; uzun kontrol zincirine girmeden hemen işle
+    // (runSyncForMember ilk iş olarak deferReply yapar).
+    if (interaction.isChatInputCommand() && ["update", "verify", "debug-update"].includes(interaction.commandName)) {
+      const rh = require("./roleHandler");
+      const fn = interaction.commandName === "verify" ? rh.handleVerify
+        : interaction.commandName === "debug-update" ? rh.handleDebugUpdate : rh.handleUpdate;
+      return fn(interaction).catch(err => {
+        if (err?.code === 10062 || err?.code === 40060) return;
+        console.error(`[RoleSync] /${interaction.commandName}:`, err?.message);
+        const msg = { content: `❌ Bir hata oluştu: ${err?.message || err}` };
+        (interaction.deferred || interaction.replied ? interaction.editReply(msg) : interaction.reply({ ...msg, ephemeral: true })).catch(() => {});
+      });
+    }
+
     // Roblox grup yönetimi (YK alımı, rütbe değiştir vb.): form açan butonlar 3 sn içinde yanıt
     // vermeli; aşağıdaki uzun kontrol zincirine girmeden hemen işle.
     if (

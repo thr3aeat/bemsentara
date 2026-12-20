@@ -80,7 +80,7 @@ test('new operator: AI cannot approve, request goes to both approvers with EkoAI
   const res = await gateway.requestRobloxCookieApproval(client, REQ('200000000000000001', () => { ran = true; }));
   assert.equal(ran, false);
   assert.equal(res.pending, true);
-  assert.equal(client.dms.length, 2);
+  assert.equal(client.dms.length, gateway.APPROVER_USER_IDS.length);
   const embed = client.dms[0].payload.embeds[0].toJSON();
   assert.equal(embed.title, 'Onay gerekiyor');
   assert.ok(embed.fields.some((f) => f.name === 'EkoAI'));
@@ -112,7 +112,7 @@ test('AI down: falls back to human approval', async () => {
   const res = await gateway.requestRobloxCookieApproval(client, REQ(uid, () => { ran = true; }));
   assert.equal(ran, false);
   assert.equal(res.pending, true);
-  assert.equal(client.dms.length, 2);
+  assert.equal(client.dms.length, gateway.APPROVER_USER_IDS.length);
 });
 
 test('join approvals are not treated as destructive by anti-abuse', async () => {
