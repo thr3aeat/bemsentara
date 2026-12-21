@@ -8,6 +8,7 @@ const axios = require("axios");
 const { TMT_GUILD_ID, TMT_ROLE_MAPPINGS, ALL_TMT_ROLE_IDS, STATUS_ROLES, SEPARATOR_ROLES, CATEGORY_ROLES, RANK_ROLES } = require("../config/tmtRoleSync");
 const { TMT_BRANCH_GROUPS, BRANCH_AUTHORITY_THRESHOLDS, ALL_BRANCH_ROLE_IDS } = require("../config/tmtBranchSync");
 const config = require("../../config");
+const { isProtectedRole, highestMemberships } = require("../utils/roleSyncGuards");
 
 const ROBLOX_GROUP_ID = 11517908;
 
@@ -404,7 +405,7 @@ async function getUserBranchMemberships(robloxUserId) {
     );
 
     const branches = [];
-    for (const groupData of response.data.data) {
+    for (const groupData of highestMemberships(response.data.data)) {
       const groupId = groupData.group.id;
       if (TMT_BRANCH_GROUPS[groupId]) {
         branches.push({
@@ -418,7 +419,8 @@ async function getUserBranchMemberships(robloxUserId) {
     return branches;
   } catch (error) {
     console.error(`[TMT Branch Sync] Error fetching branches for user ${robloxUserId}:`, error.message);
-    return [];
+    // Boş liste "hiçbir branşta değil" demektir ve bütün branş rollerini sildirir; hata yukarı taşınmalı
+    throw error;
   }
 }
 
@@ -694,7 +696,7 @@ async function syncBranchRoles(client, discordUserId, robloxUserId, discordMembe
     }
 
     for (const roleId of managedRoleIds) {
-      if (!desiredRoleIds.has(roleId) && member.roles.cache.has(roleId)) {
+      if (!desiredRoleIds.has(roleId) && member.roles.cache.has(roleId) && !isProtectedRole(member.roles.cache.get(roleId))) {
         toRemove.push(roleId);
       }
     }
@@ -732,7 +734,7 @@ async function getUserRankInGroup(robloxUserId) {
 
     console.log(`[TMT Role Sync] API Response status: ${response.status}, groups count: ${response.data.data.length}`);
 
-    const groupData = response.data.data.find(g => g.group.id === ROBLOX_GROUP_ID);
+    const groupData = highestMemberships(response.data.data).find(g => g.group.id === ROBLOX_GROUP_ID);
     if (groupData) {
       console.log(`[TMT Role Sync] ✅ Found rank in group ${ROBLOX_GROUP_ID}: ${groupData.role.name} (Rank ${groupData.role.rank})`);
       return {
@@ -751,7 +753,8 @@ async function getUserRankInGroup(robloxUserId) {
     if (error.response) {
       console.error(`[TMT Role Sync] API Error Status: ${error.response.status}`, error.response.data);
     }
-    return null;
+    // null "grupta değil" demektir ve rütbe rollerini sildirir; hata yukarı taşınmalı
+    throw error;
   }
 }
 
@@ -781,11 +784,15 @@ async function syncTMTRoles(client, discordUserId, robloxUserId, discordMember =
 
     console.log(`[TMT Role Sync] Found Discord member: ${member.user.tag}`);
 
-    // Get user's rank in Roblox group
-    const userRank = await getUserRankInGroup(robloxUserId);
-
-    // Get user's branch memberships
-    const branches = await getUserBranchMemberships(robloxUserId);
+    // Roblox'a ulaşılamazsa hiçbir role dokunma (eskiden bütün rütbe/branş rolleri siliniyordu)
+    let userRank;
+    let branches;
+    try {
+      userRank = await getUserRankInGroup(robloxUserId);
+      branches = await getUserBranchMemberships(robloxUserId);
+    } catch {
+      return { success: false, error: "roblox_api", message: "Roblox'a şu an ulaşılamıyor, rollerine dokunulmadı. Biraz sonra tekrar dene." };
+    }
 
     // Compute desired roles
     const unresolvedRoles = [];
@@ -835,7 +842,7 @@ async function syncTMTRoles(client, discordUserId, robloxUserId, discordMember =
     }
 
     for (const roleId of allManagedTMTRoles) {
-      if (!desiredRoleIds.has(roleId) && member.roles.cache.has(roleId)) {
+      if (!desiredRoleIds.has(roleId) && member.roles.cache.has(roleId) && !isProtectedRole(member.roles.cache.get(roleId))) {
         toRemove.push(roleId);
       }
     }

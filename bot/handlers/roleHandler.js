@@ -5,6 +5,7 @@ const { findUserByDiscordId, hasRobloxLink } = require("../../utils/userLink");
 const { syncMemberRoles, buildSyncPlan, MAIN_GROUP_ID } = require("../services/roleSyncService");
 const { logUpdate } = require("../services/commandLog");
 const { deferEphemeral, replyEphemeral } = require("../utils/interaction");
+const { isProtectedRole } = require("../utils/roleSyncGuards");
 
 // Embed alanı en fazla 1024 karakter olabilir ve boş olamaz; aksi halde discord.js
 // "Received one or more errors" doğrulama hatası fırlatır.
@@ -58,7 +59,10 @@ async function syncBranchServerRoles(guild, member, robloxUserId) {
   }
 
   const noblox = require("noblox.js");
-  const rank = await noblox.getRankInGroup(setupDoc.robloxGroupId, parseInt(robloxUserId, 10)).catch(() => 0);
+  const rank = await noblox.getRankInGroup(setupDoc.robloxGroupId, parseInt(robloxUserId, 10)).catch(() => null);
+  if (rank === null) {
+    return { success: false, message: "Roblox'a şu an ulaşılamıyor, rollerine dokunulmadı. Biraz sonra tekrar dene." };
+  }
 
   // Mapped role ID(s)
   const mappedVal = setupDoc.roleMappings instanceof Map ? setupDoc.roleMappings.get(rank.toString()) : setupDoc.roleMappings[rank.toString()];
@@ -87,7 +91,7 @@ async function syncBranchServerRoles(guild, member, robloxUserId) {
   }
 
   for (const rid of allMappedRoleIds) {
-    if (rid && !mappedRoleIds.includes(rid) && member.roles.cache.has(rid)) {
+    if (rid && !mappedRoleIds.includes(rid) && member.roles.cache.has(rid) && !isProtectedRole(member.roles.cache.get(rid))) {
       toRemove.push(rid);
     }
   }
