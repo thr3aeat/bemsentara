@@ -51,12 +51,23 @@ function tmtGuildIds() {
   return [...ids];
 }
 
-/** İtirazlar yalnızca @everyone'ın GÖREMEDİĞİ bir kanala düşebilir (panel kanalı herkese açıktır). */
+/**
+ * İtirazlar yalnızca yetkililerin görebildiği bir kanala düşebilir: panel kanalı, @everyone'a açık kanal ve
+ * yetkisiz bir rolün (ör. "Üye", "Banlı") görebildiği kanal özel SAYILMAZ.
+ */
 function isPrivateChannel(ch) {
-  const { PermissionFlagsBits } = require('discord.js');
+  const { PermissionFlagsBits: P } = require('discord.js');
   const everyone = ch?.guild?.roles?.everyone;
-  const perms = everyone && ch.permissionsFor?.(everyone);
-  return Boolean(perms) && !perms.has(PermissionFlagsBits.ViewChannel);
+  if (!everyone || typeof ch.permissionsFor !== 'function') return false;
+  try {
+    const { appMeta } = require('../../models/Store');
+    if (appMeta?.findOne({ key: 'tmtBanAppealPanel' })?.channelId === ch.id) return false;
+  } catch (_) {}
+  const sees = (role) => ch.permissionsFor(role)?.has(P.ViewChannel);
+  if (sees(everyone)) return false;
+  const STAFF = P.Administrator | P.BanMembers | P.KickMembers | P.ModerateMembers | P.ManageMessages | P.ManageGuild;
+  const roles = ch.guild.roles.cache ? [...ch.guild.roles.cache.values()] : [];
+  return !roles.some((r) => r.id !== ch.guild.id && !r.managed && (r.permissions.bitfield & STAFF) === 0n && sees(r));
 }
 
 /** Ban Affı Sunucusu'ndaki itiraz kanalı: ayar → kayıt → isimle bul → yoksa yetkililere özel oluştur. */
@@ -784,16 +795,17 @@ async function handleAppealChannelBridge(message, client) {
 }
 
 // ─── 8. Onarım: herkese açık kanala düşen itirazlar + kendi affını onaylayanlar ─
-/** Herkese açık kanallara düşmüş itiraz mesajlarını özel kanala taşır (kopya gitmeden silmez). */
+/** Özel kanal dışındaki kanallara düşmüş itiraz mesajlarını özel kanala taşır (kopya gitmeden silmez). */
 async function moveLeakedAppeals(client) {
   const guild = client.guilds.cache.get(TMT_APPEAL_GUILD_ID);
   if (!guild) return 0;
+  await guild.roles.fetch().catch(() => null);
   const target = await getTmtAppealChannel(client);
-  if (!target) return 0;
+  if (!target) { console.warn('[banAppeal] özel itiraz kanalı yok; taşıma yapılamadı.'); return 0; }
   const channels = await guild.channels.fetch().catch(() => null);
   let moved = 0;
   for (const ch of channels ? channels.values() : []) {
-    if (!ch || ch.id === target.id || !ch.isTextBased?.() || !/itiraz|ban-?af/i.test(ch.name) || isPrivateChannel(ch)) continue;
+    if (!ch || ch.id === target.id || !ch.isTextBased?.()) continue;
     const msgs = await ch.messages.fetch({ limit: 100 }).catch(() => null);
     const leaked = msgs ? [...msgs.values()].filter((m) => m.author.id === client.user.id &&
       m.components.some((row) => row.components?.some((b) => /^appeal_(accept|reject)_/.test(b.customId || '')))) : [];
@@ -802,36 +814,71 @@ async function moveLeakedAppeals(client) {
       if (copy) { await m.delete().catch(() => {}); moved++; }
     }
   }
-  if (moved) console.log(`[banAppeal] ${moved} itiraz herkese açık kanaldan #${target.name} kanalına taşındı.`);
+  console.log(`[banAppeal] itiraz kanalı: #${target.name} (${target.id}); taşınan itiraz: ${moved}`);
   return moved;
 }
 
+/** Özel kanaldaki kabul edilmiş itirazlardan { userId, tag, guildId, by } listesi (karar kaydı mesajın içinde durur). */
+async function acceptedAppeals(client) {
+  const ch = await getTmtAppealChannel(client);
+  const msgs = ch && await ch.messages.fetch({ limit: 100 }).catch(() => null);
+  const out = [];
+  for (const m of msgs ? msgs.values() : []) {
+    if (m.author?.id !== client.user.id) continue;
+    const fields = m.embeds?.[0]?.fields || [];
+    const val = (n) => fields.find((f) => f.name.includes(n))?.value || '';
+    const by = val('Karar Veren').trim();
+    if (!by || !/KABUL/i.test(m.embeds[0].title || '')) continue;
+    const user = /^(.*)\n`(\d{17,20})`/.exec(val('Kullanıcı'));
+    const gid = /`(\d{17,20})`/.exec(val('Sunucu'))?.[1];
+    if (user && gid) out.push({ userId: user[2], tag: user[1].trim(), guildId: gid, by });
+  }
+  return out;
+}
+
 /**
- * Denetim kaydında "yasağı kaldırılan kişi = onaylayan yetkili" olan afları bulur ve yasağı aynı sunucuda geri koyar.
- * Sonradan başka bir yetkilinin kaldırdığı yasaklara ve Ana TMT ban yetkililerine dokunmaz.
+ * Kendi affını onaylayanların yasağını geri koyar. Kanıt: denetim kaydı (yasağı kaldırılan = onaylayan) veya
+ * itiraz mesajındaki "Karar Veren". Sonradan başka bir yetkilinin kaldırdığı yasaklara ve Ana TMT ban yetkililerine dokunmaz.
  */
 async function rebanSelfApproved(client) {
   const { AuditLogEvent } = require('discord.js');
   const mod = require('./tmtModeration');
-  const done = [];
+  const targets = new Map(); // userId → Set(guildId)
+  const add = (u, g) => { if (!targets.has(u)) targets.set(u, new Set()); targets.get(u).add(g); };
+  const otherUnban = new Set(); // `${guild}:${user}` → son yasak kaldırma başkasına ait
+  let noAudit = 0;
   for (const gid of tmtGuildIds()) {
     const g = client.guilds.cache.get(gid);
     if (!g || gid === TMT_APPEAL_GUILD_ID) continue;
     const logs = await g.fetchAuditLogs({ type: AuditLogEvent.MemberBanRemove, limit: 100 }).catch(() => null);
+    if (!logs) noAudit++;
     const seen = new Set();
     for (const e of logs ? logs.entries.values() : []) { // yeniden eskiye
       const id = e.targetId || e.target?.id;
       if (!id || seen.has(id)) continue;
       seen.add(id);
       const by = /^(?:İtiraz kabul edildi — |\[TMTUNBAN\] Ban affı talebi .*)Yetkili: (.+)$/.exec(e.reason || '')?.[1]?.trim();
-      if (!by || e.executorId !== client.user.id) continue;
-      const user = await client.users.fetch(id).catch(() => null);
-      if (!user || (by !== user.tag && by !== id)) continue;
-      if (await mod.canGlobalModerate(client, id)) continue;
+      const self = by && e.executorId === client.user.id && (by === id || by === (await client.users.fetch(id).catch(() => null))?.tag);
+      if (self) add(id, gid); else otherUnban.add(`${gid}:${id}`);
+    }
+  }
+  const accepted = await acceptedAppeals(client);
+  for (const a of accepted) {
+    if (a.by === a.tag && isTmtOrigin(a.guildId) && a.guildId !== TMT_APPEAL_GUILD_ID && !otherUnban.has(`${a.guildId}:${a.userId}`)) add(a.userId, a.guildId);
+  }
+  console.log(`[banAppeal] onarım: kabul edilmiş itirazlar: ${accepted.map((a) => `${a.tag} ← ${a.by}`).join(', ') || 'yok'}; kendi onaylayan: ${targets.size}; denetim kaydı okunamayan sunucu: ${noAudit}`);
+
+  const done = [];
+  for (const [id, guildIds] of targets) {
+    if (await mod.canGlobalModerate(client, id)) { console.warn(`[banAppeal] ${id} Ana TMT ban yetkilisi; yeniden yasaklanmadı.`); continue; }
+    const user = await client.users.fetch(id).catch(() => null);
+    for (const gid of guildIds) {
+      const g = client.guilds.cache.get(gid);
+      if (!g) continue;
       mod.markSystemBan(id);
       const ok = await g.bans.create(id, { reason: 'Kendi ban affını kendisi onayladı; yasak geri konuldu', deleteMessageSeconds: 0 }).then(() => true)
         .catch((err) => { console.warn(`[banAppeal] ${id} yeniden yasaklanamadı (${g.name}):`, err.message); return false; });
-      if (ok) done.push(`${user.tag} (${id}) — ${g.name}`);
+      if (ok) done.push(`${user?.tag || id} (${id}) — ${g.name}`);
     }
   }
   return done;
@@ -841,7 +888,7 @@ async function rebanSelfApproved(client) {
 async function repairSelfApprovals(client) {
   const { appMeta, saveStoreNow } = require('../../models/Store');
   await moveLeakedAppeals(client);
-  const key = 'tmtAppealSelfApproveRepair';
+  const key = 'tmtAppealSelfApproveRepair2';
   if (appMeta.findOne({ key })) return;
   const done = await rebanSelfApproved(client);
   appMeta.create({ key, at: Date.now(), done });

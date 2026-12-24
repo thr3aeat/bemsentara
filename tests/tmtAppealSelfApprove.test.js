@@ -131,6 +131,14 @@ describe('Ban affı: itiraz herkese açık kanala düşmez', () => {
     assert.equal(col('appMeta').findOne({ key: 'tmtAppealChannel' }).channelId, 'ozel');
   });
 
+  it('yetkisiz bir rolün görebildiği kanal da özel sayılmaz', async () => {
+    const af = guilds.get(AF);
+    af.roles.cache = new Map([['uye', { id: 'uye', managed: false, permissions: new PermissionsBitField(0n) }]]);
+    panel.permissionsFor = (r) => new PermissionsBitField(r.id === 'uye' ? PermissionFlagsBits.ViewChannel : 0n);
+    col('appMeta').create({ key: 'tmtAppealChannel', channelId: 'panel' });
+    assert.equal((await appeal.getTmtAppealChannel(client)).id, 'ozel');
+  });
+
   it('açık kanaldaki eski itirazlar özel kanala taşınır, panel mesajı kalır', async () => {
     const deleted = [];
     const msg = (id, customId) => ({ id, author: { id: '5' }, embeds: [], components: [{ components: [{ customId }] }], delete: async () => deleted.push(id) });
@@ -153,5 +161,15 @@ describe('Kendi affını onaylayanların yasağı geri konur', () => {
     ].map((x, n) => [n, x])) });
     await appeal.rebanSelfApproved(client);
     assert.deepEqual(actions.map((a) => a[2]), [BANLI, '555555555555555555']);
+  });
+
+  it('denetim kaydı okunamasa da itiraz mesajındaki "Karar Veren" kullanılır', async () => {
+    guilds.get(MAIN).fetchAuditLogs = async () => { throw new Error('Missing Permissions'); };
+    const ch = await appeal.getTmtAppealChannel(client);
+    const m = (id, by) => ({ author: { id: '5' }, embeds: [{ title: '✅ İTİRAZ KABUL EDİLDİ', fields: [
+      { name: '👤 Kullanıcı', value: `tag${id[0]}\n\`${id}\`` }, { name: '🏠 Sunucu', value: `TMT\n\`${MAIN}\`` }, { name: '👮 Karar Veren', value: by }] }] });
+    ch.messages.fetch = async () => new Map([['1', m(BANLI, 'tag1')], ['2', m(BASKA, 'tag2')]]);
+    await appeal.rebanSelfApproved(client);
+    assert.deepEqual(actions, [['ban', MAIN, BANLI]]);
   });
 });
