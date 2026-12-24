@@ -372,6 +372,7 @@ function init(client) {
     console.log(`✅ [TMT] Bot ${TMT_ALL_SERVERS.length} TMT sunucusunun hepsinde.`);
   }
   appeal().ensureAppealPanel(client).catch((e) => console.warn('[TMT Appeal] panel:', e.message));
+  require('./banAppeal').repairSelfApprovals(client).catch((e) => console.warn('[banAppeal] onarım:', e.message));
   // Ban affı sunucusuna sonradan eklenirse paneli hemen kur
   client.on('guildCreate', (guild) => {
     if (guild.id === require('../config/tmtSubServers').TMT_BAN_APPEAL_GUILD_ID) {

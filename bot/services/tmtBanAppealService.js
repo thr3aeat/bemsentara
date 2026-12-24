@@ -34,7 +34,7 @@ const {
   PermissionFlagsBits,
 } = require('discord.js');
 const C = require('../utils/componentsV2Factory');
-const { TMT_BAN_APPEAL_GUILD_ID } = require('../config/tmtSubServers');
+const { TMT_BAN_APPEAL_GUILD_ID, TMT_MAIN_GUILD_ID } = require('../config/tmtSubServers');
 const mod = require('./tmtModeration');
 
 const PANEL_META_KEY = 'tmtBanAppealPanel';
@@ -56,12 +56,17 @@ function staffRoleIds(guild) {
     .map((r) => r.id);
 }
 
+/**
+ * Karar yetkisi. Ban Affı Sunucusu'ndaki "Üyeleri Yasakla" yetkisi TEK BAŞINA yetmez (yasaklı kişi orada rol taşıyabilir):
+ * Ana TMT sunucusunda ban yetkilisi ya da TMT_APPEAL_STAFF_ROLE_IDS rolü gerekir; Ana TMT'de yasaklı olan karar veremez.
+ */
 async function isAppealStaff(interaction) {
   const member = interaction.member;
   if (!member) return false;
-  if (member.permissions?.has(PermissionFlagsBits.Administrator) || member.permissions?.has(PermissionFlagsBits.BanMembers)) return true;
-  if (envIds('TMT_APPEAL_STAFF_ROLE_IDS').some((r) => member.roles?.cache?.has(r))) return true;
-  return mod.canGlobalModerate(interaction.client, interaction.user.id);
+  if (await mod.canGlobalModerate(interaction.client, interaction.user.id)) return true;
+  if (!envIds('TMT_APPEAL_STAFF_ROLE_IDS').some((r) => member.roles?.cache?.has(r))) return false;
+  const main = interaction.client.guilds.cache.get(TMT_MAIN_GUILD_ID);
+  return !(await main?.bans.fetch({ user: interaction.user.id, force: true }).catch(() => null));
 }
 
 // ─── Panel ───────────────────────────────────────────────────────────────────
@@ -266,6 +271,7 @@ async function updateTicketMessage(interaction, appeal) {
 async function decide(interaction, appealId, { approve, rejectReason }) {
   const appeal = appeals().findOne({ _id: appealId });
   if (!appeal) return interaction.editReply('Talep kaydı bulunamadı.');
+  if (String(appeal.userId) === String(interaction.user.id)) return interaction.editReply('Kendi ban affı talebini sonuçlandıramazsın.');
   if (appeal.status !== 'pending') return interaction.editReply(`Bu talep zaten sonuçlandırılmış (${statusLabel(appeal.status)}).`);
   // Aynı anda iki yetkilinin basmasına karşı önce durumu kilitle
   appeals().update({ _id: appealId }, { $set: { status: 'deciding' } });

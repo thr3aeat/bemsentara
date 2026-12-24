@@ -626,6 +626,7 @@ module.exports = {
   PREFIX,
   ackEphemeral,
   isSystemBan,
+  markSystemBan,
   parseDuration,
   formatDuration,
   canGlobalModerate,
