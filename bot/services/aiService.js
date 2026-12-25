@@ -13,15 +13,28 @@ const GROQ_KEY = process.env.GROQ_API_KEY ||
                  process.env.GEMINI_API_KEY ||
                  fallbackGroqKey;
 
-let MODELS = process.env.AI_MODEL
+// Kalite sırası: en güçlü model önce. Hata veren model geçici olarak atlanır, sıra bozulmaz.
+const MODELS = process.env.AI_MODEL
   ? [process.env.AI_MODEL]
   : [
-    'openai/gpt-oss-20b',
-    'qwen/qwen3.8-27b',
     'openai/gpt-oss-120b',
+    'qwen/qwen3.8-27b',
+    'openai/gpt-oss-20b',
     'qwen/qwen3.6-27b',
     'groq/compound'
   ];
+
+const MODEL_COOLDOWN_MS = 5 * 60 * 1000;
+const modelCooldownUntil = new Map(); // model -> zaman damgası
+const REASONING_TOKEN_HEADROOM = 512;
+
+// Hikaye/rol modları dışındaki her isteğe eklenir.
+const ACCURACY_RULES = `
+
+GENEL KURALLAR:
+- Yalnızca sorulana, düzgün ve anlaşılır Türkçe ile cevap ver.
+- Bilmediğin kuralı, fiyatı, süreyi, kişiyi, kanalı veya bağlantıyı uydurma; emin değilsen bilmediğini söyle.
+- Senden belirli bir çıktı biçimi (ör. JSON) istendiyse yalnızca o biçimde yanıt ver.`;
 
 const TICKET_SYSTEM_PROMPT = `Sen Sentara destek sisteminin yapay zeka asistanısın.
 Görevin: Kullanıcı bir destek ticket'ı açtığında önce onlarla konuşarak sorunlarını net anlamak.
@@ -119,6 +132,10 @@ function requestModel(model, messages, systemContent, options = {}) {
     return Promise.reject(new Error('❌ Geçersiz mesaj formatı'));
   }
 
+  // gpt-oss düşünme tokenlarını da max_tokens'tan harcar; pay bırakılmazsa cevap yarım/boş kalır.
+  const isGptOss = model.startsWith('openai/gpt-oss');
+  const maxTokens = (options.max_tokens || 1000) + (isGptOss ? REASONING_TOKEN_HEADROOM : 0);
+
   const body = JSON.stringify({
     model,
     messages: [
@@ -126,7 +143,8 @@ function requestModel(model, messages, systemContent, options = {}) {
       ...messages,
     ],
     stream: false,
-    max_tokens: options.max_tokens || 1000,
+    max_tokens: maxTokens,
+    ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
     temperature: options.temperature !== undefined ? options.temperature : 0.7,
   });
 
@@ -248,27 +266,29 @@ function requestModel(model, messages, systemContent, options = {}) {
  * @param {string} [customSystemPrompt] - Özel system prompt (opsiyonel)
  */
 async function chatWithAI(messages, customSystemPrompt, mode = 'ticket', options = {}) {
-  const systemContent = customSystemPrompt || (mode === 'story' ? STORY_SYSTEM_PROMPT : TICKET_SYSTEM_PROMPT);
+  const basePrompt = customSystemPrompt || (mode === 'story' ? STORY_SYSTEM_PROMPT : TICKET_SYSTEM_PROMPT);
+  const systemContent = mode === 'story' ? basePrompt : basePrompt + ACCURACY_RULES;
   let msgArray = messages;
   if (typeof messages === 'string') {
     msgArray = [{ role: 'user', content: messages }];
   }
   let lastErr;
-  for (let i = 0; i < MODELS.length; i++) {
-    const model = MODELS[i];
+  const now = Date.now();
+  const available = MODELS.filter((m) => (modelCooldownUntil.get(m) || 0) <= now);
+  for (const model of available.length ? available : MODELS) {
     try {
       console.log(`[aiService] Deneniyor: ${model}`);
       const result = await requestModel(model, msgArray, systemContent, options);
       console.log(`[aiService] Başarılı: ${model}`);
-      // Çalışan modeli listenin en başına al (sonraki istekler anında çalışsın)
-      if (i > 0) {
-        MODELS.splice(i, 1);
-        MODELS.unshift(model);
-      }
+      modelCooldownUntil.delete(model);
       return result;
     } catch (err) {
       console.warn(`[aiService] ${model} başarısız: ${err.message}`);
       lastErr = err;
+      // Yalnızca servis/kota hatasında beklet; tek seferlik boş yanıt modeli devre dışı bırakmasın.
+      if (/HTTP (4|5)\d\d|Rate limit|Timeout|Network/i.test(err.message)) {
+        modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+      }
     }
   }
   throw lastErr || new Error('Tüm AI modelleri başarısız oldu');

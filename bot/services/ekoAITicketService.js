@@ -115,6 +115,8 @@ async function evaluateTicketWithAI(ticket, recentContext = '') {
     `- Kategori: ${category}\n` +
     (recentContext ? `- Son Mesajlar: ${String(recentContext).slice(0, 400)}\n` : '') +
     pastBlock +
+    `\nÖNEMLİ: Yalnızca yukarıdaki bilgilerden (açıklama, son mesajlar, geçmiş örnekler) kesin çıkan bir çözüm varsa ` +
+    `"canSolveEasily": true yaz. Kural, süre, fiyat, kanal veya sonuç UYDURMA. Cevap yukarıda yoksa ya da konu belirsizse false yaz.\n` +
     `\nGÖREV:\n` +
     `1. Bu biletteki soru / konu kolayca çözülebilecek, bilgilendirme yapılabilecek standart bir konu mu? ` +
     `(Örn: Yetkili alımları nasıl yapılır, Robux/mağaza teslimat süresi, rol alma, Discord/Roblox kuralları, genel bilgilendirme, bot komutları vb.)\n` +

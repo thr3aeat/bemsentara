@@ -1,18 +1,17 @@
-const axios = require('axios');
-const config = require('../config');
 const logger = require('../utils/logger');
+const { chatWithAI } = require('../../services/aiService');
+
+const WELCOME = "Merhaba! EkoYıldız'ın (Eko) kişisel hesabına hoş geldiniz. Bu hesap, Eko ile görüşme rezervasyonu almak için kullanılır.";
 
 const aiHistories = new Map(); // userId -> Array<{ role, content }>
 
-const GROQ_MODELS = [
-  'openai/gpt-oss-20b',
-  'qwen/qwen3.8-27b',
-  'openai/gpt-oss-120b',
-  'qwen/qwen3.6-27b',
-  'groq/compound',
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant'
-];
+/** Yapay zeka yokken: "selam" gibi konusuz mesajlardan rezervasyon açma. */
+function hasTopic(text) {
+  const t = String(text || '').trim().toLocaleLowerCase('tr');
+  const rest = t.replace(/(^|[^\p{L}])(selam|slm|merhaba|mrb|sa|as|hey|naber|nasılsın|günaydın|iyi (akşamlar|geceler|günler)|eko|abi|test)(?=$|[^\p{L}])/gu, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return rest.length >= 8;
+}
 
 async function queryGroqAI(userId, username, userMessage) {
   if (!aiHistories.has(userId)) {
@@ -21,12 +20,14 @@ async function queryGroqAI(userId, username, userMessage) {
 
   const history = aiHistories.get(userId);
 
+  const isFirst = !history.some((m) => m.role === 'assistant');
+
   const systemPrompt = `Sen EkoYıldız'ın (Eko) kişisel rezervasyon yapay zeka asistanısın.
 Görevin: Eko ile konuşmak isteyen kullanıcıları karşılamak, onlara nazik, samimi ve yardımsever davranmaktır.
 
-İLK KARŞILAMA / İLK MESAJ KURALI:
-Kullanıcıya yapacağın ilk açıklamada tam olarak şu cümleyi kullan veya dahil et:
-"Merhaba! EkoYıldız ın yani ekonun kişisel hehsap dm sine hoşgeldiniz bu hesap eko ile konuşmak için rezervasyon almak için kurulmuştur"
+${isFirst
+    ? `Bu kullanıcının ilk mesajı. Cevabına şu cümleyle başla: "${WELCOME}"`
+    : 'Kullanıcıyı daha önce karşıladın; karşılama cümlesini tekrarlama.'}
 
 ÇALIŞMA MANTIĞI:
 1. Kullanıcıya ne hakkında görüşmek istediğini (konuyu / nedenini) ve ismini nazikçe sor.
@@ -34,7 +35,8 @@ Kullanıcıya yapacağın ilk açıklamada tam olarak şu cümleyi kullan veya d
 3. Rezervasyon talebi kesinleştiğinde yanıtının EN SONUNA tam olarak şu formatta etiket ekle:
 [RESERVATION:<konu_ozeti>]
 Örnek: "Talebinizi aldım! Eko'ya iletiyorum. [RESERVATION:YouTube videosu iş birliği hakkında görüşme]"
-Eğer kullanıcı henüz konu belirtmediyse rezervasyon etiketi koyma, sohbeti sürdür.`;
+Eğer kullanıcı henüz konu belirtmediyse rezervasyon etiketi koyma, sohbeti sürdür.
+4. Eko adına söz verme, randevu saati veya Eko hakkında bilgi uydurma. Cevabın en fazla 3 kısa cümle olsun.`;
 
   history.push({ role: 'user', content: userMessage });
 
@@ -42,54 +44,14 @@ Eğer kullanıcı henüz konu belirtmediyse rezervasyon etiketi koyma, sohbeti s
     history.splice(0, history.length - 10);
   }
 
-  const messagesPayload = [
-    { role: 'system', content: systemPrompt },
-    ...history
-  ];
-
-  let response = null;
-  let lastError = null;
-
-  for (const model of GROQ_MODELS) {
-    try {
-      response = await axios.post(
-        'https://api.groq.com/openai/v1/chat/completions',
-        {
-          model: model,
-          messages: messagesPayload,
-          temperature: 0.7,
-          max_tokens: 500
-        },
-        {
-          headers: {
-            'Authorization': `Bearer ${config.GROQ_API_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          timeout: 15000
-        }
-      );
-
-      if (response && response.data?.choices?.[0]?.message?.content) {
-        break;
-      }
-    } catch (err) {
-      lastError = err;
-      const errCode = err?.response?.data?.error?.code;
-      const status = err?.response?.status;
-
-      if (status === 429 || errCode === 'rate_limit_exceeded' || errCode === 'model_not_found') {
-        logger.warn('GROQ AI LİMİT', `${model} kotası doldu/hata verdi, sıradaki modele geçiliyor...`);
-        continue;
-      }
-
-      if (errCode === 'invalid_api_key') {
-        break;
-      }
-    }
+  let aiReply = null;
+  try {
+    aiReply = await chatWithAI([...history], systemPrompt, 'ticket', { max_tokens: 500, temperature: 0.4 });
+  } catch (err) {
+    logger.error('GROQ AI HATA', 'Yapay zeka yanıtı alınamadı:', err.message);
   }
 
-  if (response && response.data?.choices?.[0]?.message?.content) {
-    const aiReply = response.data.choices[0].message.content;
+  if (aiReply) {
     history.push({ role: 'assistant', content: aiReply });
 
     let reservationTopic = null;
@@ -102,15 +64,16 @@ Eğer kullanıcı henüz konu belirtmediyse rezervasyon etiketi koyma, sohbeti s
     return { reply: cleanReply, reservationTopic };
   }
 
-  const isInvalidKey = lastError?.response?.data?.error?.code === 'invalid_api_key';
-  if (!isInvalidKey && lastError) {
-    logger.error('GROQ AI HATA', 'Groq API hatası:', lastError?.response?.data || lastError.message);
+  if (!hasTopic(userMessage)) {
+    return {
+      reply: `${WELCOME}\n\nEko ile hangi konuda görüşmek istediğinizi yazar mısınız?`,
+      reservationTopic: null
+    };
   }
 
-  const fallbackTopic = userMessage.length >= 3 ? userMessage.substring(0, 100) : "Eko ile görüşme talebi";
-
+  const fallbackTopic = userMessage.substring(0, 100);
   return {
-    reply: `Merhaba! EkoYıldız ın yani ekonun kişisel hehsap dm sine hoşgeldiniz bu hesap eko ile konuşmak için rezervasyon almak için kurulmuştur.\n\nTalebiniz ("${fallbackTopic}") alındı ve Eko'ya iletildi!`,
+    reply: `${WELCOME}\n\nTalebiniz ("${fallbackTopic}") alındı ve Eko'ya iletildi!`,
     reservationTopic: fallbackTopic
   };
 }
