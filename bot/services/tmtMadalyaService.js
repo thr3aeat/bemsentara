@@ -108,7 +108,8 @@ async function buildProfile(client, robloxId) {
     const m = await g.members.fetch(discordId).catch(() => null);
     if (!m) continue;
     if (!out.discordAd) out.discordAd = m.user.username;
-    if (m.premiumSince) out.booster = true; // oyunda isim etiketinde BOOSTER ayrıcalığı
+    // oyunda isim etiketinde BOOSTER ayrıcalığı: yalnız TMT ana sunucusuna takviye sayılır
+    if (m.premiumSince && s.guildId === TMT_MAIN_GUILD_ID) out.booster = true;
     if (s.guildId === TMT_MAIN_GUILD_ID) { out.sunucuda = true; continue; }
     if (s.category === 'birim' || s.category === 'brans' || s.category === 'akademi' || s.category === 'departman') {
       out.birimler.push({ ad: s.name, rol: m.roles.highest?.id !== g.id ? m.roles.highest.name : 'Üye' });
