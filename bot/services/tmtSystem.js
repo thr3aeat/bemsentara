@@ -349,6 +349,7 @@ async function handleComponent(interaction) {
   try {
     if (await require('./tmtAbuseWatchGuard').handleComponent(interaction)) return true;
     if (await require('./tmtFaTicketService').handleComponent(interaction)) return true;
+    if (await handleBugFixFeedback(interaction)) return true;
     if (await appeal().handleAppealComponent(interaction)) return true;
     if (await game().handleGameBanComponent(interaction)) return true;
   } catch (err) {
@@ -359,6 +360,50 @@ async function handleComponent(interaction) {
     return true;
   }
   return false;
+}
+
+async function handleBugFixFeedback(interaction) {
+  if (!interaction.isButton()) return false;
+  const cid = String(interaction.customId || '');
+  if (!cid.startsWith('tmtx_b_bugfix_') && !cid.startsWith('tmtx_b_bugstay_')) return false;
+
+  const fixed = cid.startsWith('tmtx_b_bugfix_');
+  const parts = cid.replace(/^tmtx_b_bug(fix|stay)_/, '').split('_');
+  const msgId = parts[0];
+  const bugChannelId = '1579259781468786911';
+
+  await interaction.deferUpdate().catch(() => {});
+  if (fixed) {
+    let deleted = false;
+    try {
+      const ch = await interaction.client.channels.fetch(bugChannelId).catch(() => null);
+      const m = ch && await ch.messages.fetch(msgId).catch(() => null);
+      if (m) { await m.delete(); deleted = true; }
+    } catch (_) {}
+    await interaction.editReply({
+      content: deleted
+        ? '✅ **Harika!** Bildirdiğin hata mesajı `#oyun-öneri-hata` kanalından silindi. Geri bildirimin için teşekkürler! :)'
+        : '✅ **Teşekkürler!** Hatanın çözüldüğü kaydedildi (mesaj zaten temizlenmiş). :)',
+      embeds: [],
+      components: [],
+    }).catch(() => {});
+  } else {
+    try {
+      const ch = await interaction.client.channels.fetch(bugChannelId).catch(() => null);
+      if (ch) {
+        await ch.send({
+          content: `🔁 <@${interaction.user.id}> son güncelleme sonrası bildirdiği hatanın **hâlâ devam ettiğini** işaretledi (Mesaj: https://discord.com/channels/1546319697526390806/${bugChannelId}/${msgId}).`,
+          allowedMentions: { parse: [] },
+        }).catch(() => {});
+      }
+    } catch (_) {}
+    await interaction.editReply({
+      content: '🔧 **Bilgi alındı!** Hatanın devam ettiği geliştirici ekibine iletildi, en kısa sürede tekrar incelenecek.',
+      embeds: [],
+      components: [],
+    }).catch(() => {});
+  }
+  return true;
 }
 
 function handleMessage(message) {
