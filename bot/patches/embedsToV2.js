@@ -154,7 +154,14 @@ function convertPayload(opts, discord = require('discord.js')) {
 
 // Tüm V2 container'lardan accent rengini kaldır (tasarım kararı: accent'siz).
 function stripAccent(opts) {
-  if (!opts || typeof opts !== 'object' || !Array.isArray(opts.components)) return opts;
+  if (!opts || typeof opts !== 'object') return opts;
+  // message.reply() kanala hazır MessagePayload gönderir; asıl seçenekler içindeki `options` alanındadır.
+  // Atlanırsa accent'li cevap gider ve staleInstanceGuard onu "eski kopya" sanıp siler.
+  if (opts.options && Array.isArray(opts.options.components) && typeof opts.resolveBody === 'function') {
+    opts.options = stripAccent(opts.options);
+    return opts;
+  }
+  if (!Array.isArray(opts.components)) return opts;
   let changed = false;
   const clean = (c) => {
     const j = toJSON(c);

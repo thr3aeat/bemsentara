@@ -29,12 +29,18 @@ module.exports = [
     userPermissions: ['BanMembers'],
     botPermissions: ['BanMembers'],
     async execute(message, args) {
-      const target = message.mentions.members.first() || (args[0] ? await message.guild.members.fetch(args[0]).catch(() => null) : null);
-      if (!target) return message.reply('⚠️ Lütfen yasaklanacak kullanıcıyı etiketleyin veya ID yazın.');
-      if (!target.bannable) return message.reply('❌ Bu kullanıcıyı yasaklamak için yetkim yetersiz.');
+      // Hedef yalnızca yazılan argümandan okunur: yanıtlanan mesajın sahibi de mentions'a düşer, yanlış kişi yasaklanmasın
+      const targetId = (args[0] || '').match(/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/)?.slice(1).find(Boolean);
+      if (!targetId) return message.reply('⚠️ Lütfen yasaklanacak kullanıcıyı etiketleyin veya ID yazın.');
+      const member = await message.guild.members.fetch(targetId).catch(() => null);
+      if (member && !member.bannable) return message.reply('❌ Bu kullanıcıyı yasaklamak için yetkim yetersiz.');
+      const user = member?.user || await message.client.users.fetch(targetId).catch(() => null);
+      if (!user) return message.reply('❌ Bu ID ile bir kullanıcı bulunamadı.');
+      const target = { id: targetId, user };
 
       const reason = args.slice(1).join(' ') || 'Sebep belirtilmedi';
-      await target.ban({ reason: `${message.author.tag} tarafından: ${reason}` });
+      // Kişi sunucuda olmasa da ID ile yasaklanabilir
+      await message.guild.members.ban(targetId, { reason: `${message.author.tag} tarafından: ${reason}` });
 
       const embed = new EmbedBuilder()
         .setTitle('🔨 Kullanıcı Yasaklandı')
