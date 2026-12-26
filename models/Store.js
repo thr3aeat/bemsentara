@@ -261,7 +261,7 @@ const ALL_COLLECTION_NAMES = [
   "giveawayFraudFlags", "giveawayNotifications", "socialAds", "socialAdMetrics",
   "homepageConfig", "userActivityLogs", "contracts",
   "tmtCases", "tmtAppeals", "tmtGameBans",
-  "tmtDiscordActivity", "tmtAyar", "tmtKariyer"
+  "tmtDiscordActivity", "tmtAyar", "tmtKariyer", "tmtAbuseQuarantine"
 ];
 
 /**
