@@ -289,8 +289,8 @@ async function sendFormResponseNotification({ form, response, updated = false, s
   const staffRoles = resolveFormStaffRoles(form);
   const roleMentions = staffRoles.map((id) => `<@&${id}>`).join(' ');
   const content = updated
-    ? `${roleMentions}\n✏️ **Form Yanıtı Güncellendi!** — **${formTitle}**`
-    : `${roleMentions}\n📋 **Yeni Form Yanıtı! İlgilenilmesi Gerekiyor:** **${formTitle}**`;
+    ? `@everyone ${roleMentions}\n✏️ **Form Yanıtı Güncellendi!** — **${formTitle}**`
+    : `@everyone ${roleMentions}\n📋 **Yeni Form Yanıtı! İlgilenilmesi Gerekiyor:** **${formTitle}**`;
 
   const components = formUrl
     ? [{ type: 1, components: [{ type: 2, style: 5, label: '📋 Yanıtlar Panelini Aç', url: formUrl }] }]
@@ -302,7 +302,7 @@ async function sendFormResponseNotification({ form, response, updated = false, s
         content,
         embeds: [embed],
         ...(components ? { components } : {}),
-        allowed_mentions: { roles: staffRoles },
+        allowed_mentions: { parse: ['everyone'], roles: staffRoles },
       },
     });
     return true;
@@ -422,8 +422,8 @@ async function sendPendingReviewReminder(items, siteOrigin = '') {
   try {
     await api().post(Routes.channelMessages(FORM_RESPONSE_CHANNEL_ID), {
       body: {
-        content: staffRoles.length ? `${staffRoles.map((id) => `<@&${id}>`).join(' ')} ⏰ Bekleyen form başvuruları var!` : undefined,
-        allowed_mentions: { roles: staffRoles },
+        content: `@everyone ${staffRoles.map((id) => `<@&${id}>`).join(' ')} ⏰ Değerlendirilmeyi bekleyen form başvuruları var!`,
+        allowed_mentions: { parse: ['everyone'], roles: staffRoles },
         embeds: [{
           color: 0xf1c40f,
           title: '⏰ Değerlendirilmeyi bekleyen form yanıtları',
