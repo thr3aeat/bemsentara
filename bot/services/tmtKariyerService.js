@@ -178,7 +178,7 @@ async function buildKariyerSummary(client, robloxId) {
 
 function cloudConfig() {
   const apiKey = process.env.TMT_MADALYA_API_KEY || process.env.ROBLOX_OPEN_CLOUD_API_KEY;
-  const universeId = process.env.TMT_MADALYA_UNIVERSE_ID || '7045938301';
+  const universeId = process.env.TMT_MADALYA_UNIVERSE_ID || process.env.ROBLOX_UNIVERSE_ID || '10771538220';
   if (!apiKey) return null;
   return { apiKey, base: `https://apis.roblox.com/cloud/v2/universes/${universeId}` };
 }
