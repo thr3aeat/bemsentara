@@ -1214,9 +1214,9 @@ apiRouter.post('/formlar/:id/gonder',
     });
   }));
 
-// ── Değerlendirilmeyi bekleyen yanıtlar için günlük hatırlatma ─────────────
-const PENDING_REMINDER_MS = 24 * 60 * 60 * 1000;
-const PENDING_MIN_AGE_MS = 12 * 60 * 60 * 1000;
+// ── Değerlendirilmeyi bekleyen yanıtlar için 6 saatte bir yetkili hatırlatması ─
+const PENDING_REMINDER_MS = 6 * 60 * 60 * 1000;
+const PENDING_MIN_AGE_MS = 2 * 60 * 60 * 1000;
 async function runPendingFormReminder() {
   try {
     const meta = col('tmt_meta');

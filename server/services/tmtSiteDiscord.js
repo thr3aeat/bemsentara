@@ -195,7 +195,46 @@ function formatFormAnswer(val) {
   return String(val);
 }
 
-/** Form gönderildiğinde veya güncellendiğinde TMT Discord kanalına @everyone ile yanıt özeti atar. */
+// Form başlığı/kategorisine göre otomatik sorumlu yetkili rollerini seçer
+const FORM_ROLE_MAP = {
+  YK: '1579262454704246806',
+  YK_BY: '1579262455853482096',
+  ORDU_YONETIM: '1579262456285634660',
+  YONETIM_EKIBI: '1579262448622370927',
+  MEDYA_DIR: '1579262441601237162',
+  MEDYA_YETKILI: '1579262441173426356',
+  DISISLERI: '1579262267743015043',
+  SINAV: '1579262440586088448',
+};
+
+function resolveFormStaffRoles(form) {
+  const hay = `${form?.title || ''} ${form?.category || ''}`.toLocaleLowerCase('tr');
+  const set = new Set();
+  if (/medya/.test(hay)) {
+    set.add(FORM_ROLE_MAP.MEDYA_DIR);
+    set.add(FORM_ROLE_MAP.MEDYA_YETKILI);
+  }
+  if (/foreign|dışişleri|disisleri|diplomasi/.test(hay)) {
+    set.add(FORM_ROLE_MAP.DISISLERI);
+  }
+  if (/sınav|sinav|test|eğitim|egitim/.test(hay)) {
+    set.add(FORM_ROLE_MAP.SINAV);
+  }
+  if (/general|subay|şef|sef|branş|brans|komutan/.test(hay)) {
+    set.add(FORM_ROLE_MAP.YK);
+    set.add(FORM_ROLE_MAP.YK_BY);
+    set.add(FORM_ROLE_MAP.ORDU_YONETIM);
+  }
+  if (!set.size) {
+    set.add(FORM_ROLE_MAP.YK);
+    set.add(FORM_ROLE_MAP.YONETIM_EKIBI);
+  } else {
+    set.add(FORM_ROLE_MAP.YK);
+  }
+  return [...set];
+}
+
+/** Form gönderildiğinde veya güncellendiğinde TMT Discord kanalına ilgili yetkili rolleriyle yanıt özeti atar. */
 async function sendFormResponseNotification({ form, response, updated = false, siteOrigin = '', responseCount = null } = {}) {
   if (!FORM_RESPONSE_CHANNEL_ID || !form || !response) return false;
   const formUrl = siteOrigin ? `${siteOrigin}/formlar/${encodeURIComponent(form._id)}/yanitlar` : '';
@@ -247,16 +286,23 @@ async function sendFormResponseNotification({ form, response, updated = false, s
     timestamp: new Date(response.updatedAt || response.createdAt || Date.now()).toISOString(),
   };
 
+  const staffRoles = resolveFormStaffRoles(form);
+  const roleMentions = staffRoles.map((id) => `<@&${id}>`).join(' ');
   const content = updated
-    ? `@everyone ✏️ **Form Yanıtı Güncellendi!** — **${formTitle}**`
-    : `@everyone 📋 **Yeni Form Yanıtı!** — **${formTitle}**`;
+    ? `${roleMentions}\n✏️ **Form Yanıtı Güncellendi!** — **${formTitle}**`
+    : `${roleMentions}\n📋 **Yeni Form Yanıtı! İlgilenilmesi Gerekiyor:** **${formTitle}**`;
+
+  const components = formUrl
+    ? [{ type: 1, components: [{ type: 2, style: 5, label: '📋 Yanıtlar Panelini Aç', url: formUrl }] }]
+    : undefined;
 
   try {
     await api().post(Routes.channelMessages(FORM_RESPONSE_CHANNEL_ID), {
       body: {
         content,
         embeds: [embed],
-        allowed_mentions: { parse: ['everyone'] },
+        ...(components ? { components } : {}),
+        allowed_mentions: { roles: staffRoles },
       },
     });
     return true;
@@ -367,15 +413,26 @@ async function sendPendingReviewReminder(items, siteOrigin = '') {
     return `• ${url ? `[${t}](${url})` : `**${t}**`} — **${it.count}** yanıt bekliyor (en eskisi <t:${Math.floor(new Date(it.oldest).getTime() / 1000)}:R>)`;
   });
   if (items.length > 15) lines.push(`… ve ${items.length - 15} form daha`);
+  const roleSet = new Set();
+  for (const it of items) {
+    for (const rid of resolveFormStaffRoles({ title: it.title })) roleSet.add(rid);
+  }
+  const staffRoles = [...roleSet];
+  const formListUrl = siteOrigin ? `${siteOrigin}/formlar` : 'https://tmt.my.to/formlar';
   try {
     await api().post(Routes.channelMessages(FORM_RESPONSE_CHANNEL_ID), {
       body: {
-        allowed_mentions: { parse: [] },
+        content: staffRoles.length ? `${staffRoles.map((id) => `<@&${id}>`).join(' ')} ⏰ Bekleyen form başvuruları var!` : undefined,
+        allowed_mentions: { roles: staffRoles },
         embeds: [{
           color: 0xf1c40f,
           title: '⏰ Değerlendirilmeyi bekleyen form yanıtları',
           description: lines.join('\n') + '\n\nYanıtlayanlar sonucu bekliyor; değerlendirildiğinde kendilerine otomatik DM gider.',
           timestamp: new Date().toISOString(),
+        }],
+        components: [{
+          type: 1,
+          components: [{ type: 2, style: 5, label: '📋 Form Yanıtlarını İncele', url: formListUrl }],
         }],
       },
     });
