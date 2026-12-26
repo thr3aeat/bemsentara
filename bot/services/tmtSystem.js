@@ -348,6 +348,7 @@ async function handleSlash(interaction) {
 async function handleComponent(interaction) {
   try {
     if (await require('./tmtAbuseWatchGuard').handleComponent(interaction)) return true;
+    if (await require('./tmtFaTicketService').handleComponent(interaction)) return true;
     if (await appeal().handleAppealComponent(interaction)) return true;
     if (await game().handleGameBanComponent(interaction)) return true;
   } catch (err) {
@@ -370,6 +371,7 @@ function init(client) {
   mod.startSweep(client);
   require('./tmtMadalyaService').init();
   require('./tmtAbuseWatchGuard').init(client);
+  require('./tmtFaTicketService').init(client);
   mod.sweepExpired(client).catch(() => {});
   const missing = mod.getMissingTmtGuilds(client);
   if (missing.length) {
