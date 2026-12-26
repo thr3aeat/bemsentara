@@ -520,3 +520,20 @@ textarea.input.tall { min-height: 420px; font-family: ui-monospace, SFMono-Regul
 .oc-comment-card { padding: 14px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
 .oc-comment-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .oc-comment-body { margin: 0; font-size: .94rem; line-height: 1.5; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+
+/* ── Rütbeye Özel Wiki (Personel / General Wiki) ─────────────────────────── */
+.rw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.rw-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); cursor: pointer; text-align: left; transition: border-color .15s, transform .15s, background .15s; color: inherit; }
+.rw-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.rw-card.active { border-color: var(--accent); background: var(--surface-2, var(--surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+.rw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rw-card-title { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.02rem; }
+.rw-card-ico { font-size: 1.25rem; line-height: 1; }
+.rw-card-desc { margin: 0; font-size: .88rem; color: var(--muted); line-height: 1.45; }
+.rw-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 6px; font-size: .82rem; color: var(--muted); }
+.rw-range { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: .78rem; font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.rw-rank-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: .85rem; font-weight: 600; border: 1px solid var(--line); background: var(--surface); }
+.rw-admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.rw-admin-row:last-child { border-bottom: 0; }
+.rw-admin-info { display: flex; flex-direction: column; gap: 4px; min-width: 220px; flex: 1; }
+

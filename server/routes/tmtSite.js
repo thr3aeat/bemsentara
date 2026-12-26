@@ -63,6 +63,8 @@ async function ensureIndexes() {
       col('tmt_wiki_posts').createIndex({ status: 1, updatedAt: -1 }),
       col('tmt_wiki_posts').createIndex({ authorId: 1, updatedAt: -1 }),
       col('tmt_wiki_comments').createIndex({ postId: 1, createdAt: -1 }),
+      col('tmt_rank_wikis').createIndex({ order: 1, createdAt: 1 }),
+      col('tmt_rank_wiki_posts').createIndex({ wikiId: 1, status: 1, pinned: -1, updatedAt: -1 }),
       col('tmt_forms').createIndex({ status: 1, pinned: -1, updatedAt: -1 }),
       col('tmt_forms').createIndex({ status: 1, updatedAt: -1 }),
       col('tmt_forms').createIndex({ authorId: 1, updatedAt: -1 }),
@@ -540,15 +542,25 @@ apiRouter.get('/oturum', readLimit, wrap(async (req, res) => {
   const a = await access(req);
   if (a.loggedIn) touchProfile(req.user);
   let profile = null;
-  if (a.loggedIn) profile = await col('tmt_profiles').findOne({ _id: String(req.user.discordId) }).catch(() => null);
+  let hasRankWiki = false;
+  if (a.loggedIn) {
+    profile = await col('tmt_profiles').findOne({ _id: String(req.user.discordId) }).catch(() => null);
+    if (a.admin) {
+      hasRankWiki = true;
+    } else if (!a.banned && a.info?.rank?.order) {
+      const sections = await getRankWikiSections().catch(() => []);
+      hasRankWiki = sections.some((s) => canReadRankWiki(s, a));
+    }
+  }
   res.json({
     user: a.loggedIn ? {
       ...publicUser(req.user),
       bio: profile?.bio || '',
       roblox: req.user.robloxUsername ? { id: String(req.user.robloxId || ''), name: req.user.robloxUsername } : null,
       inGuild: !!a.info?.inGuild,
+      rank: a.info?.rank || null,
     } : null,
-    access: { admin: a.admin, writer: a.writer, banned: a.banned },
+    access: { admin: a.admin, writer: a.writer, banned: a.banned, hasRankWiki },
   });
 }));
 
@@ -927,6 +939,241 @@ apiRouter.delete('/yorum/:id', needLogin, writeLimit, wrap(async (req, res) => {
   if (!a.admin && c.userId !== String(req.user.discordId)) throw httpError(403, 'Bu yorumu silemezsin.');
   await col('tmt_wiki_comments').deleteOne({ _id: c._id });
   await col('tmt_wiki_posts').updateOne({ _id: c.postId }, { $inc: { commentCount: -1 } });
+  res.json({ ok: true });
+}));
+
+// ── Rütbeye Özel Wiki (Personel / General Wiki vb.) ───────────────────────
+let rankWikiSeeded = false;
+async function getRankWikiSections() {
+  let list = await col('tmt_rank_wikis').find({}).sort({ order: 1, createdAt: 1 }).limit(50).toArray();
+  if (!list.length && !rankWikiSeeded) {
+    rankWikiSeeded = true;
+    const now = new Date();
+    const def = {
+      _id: 'general-wiki',
+      name: 'General Wiki',
+      description: 'OF-6 ile OF-9 arası generaller için bilgilendirme, rehber ve dokümanlar.',
+      icon: '🎖️',
+      minRank: 115, // OF-6 Tuğgeneral
+      maxRank: 135, // OF-9 Orgeneral
+      allowHigher: false,
+      order: 0,
+      createdBy: 'system',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await col('tmt_rank_wikis').updateOne({ _id: def._id }, { $setOnInsert: def }, { upsert: true }).catch(() => {});
+    list = await col('tmt_rank_wikis').find({}).sort({ order: 1, createdAt: 1 }).limit(50).toArray();
+  }
+  return list;
+}
+
+function canReadRankWiki(section, a) {
+  if (!section || !a?.loggedIn || a.banned) return false;
+  if (a.admin) return true;
+  const r = Number(a.info?.rank?.order || 0);
+  if (!r) return false;
+  if (section.allowHigher) return r >= Number(section.minRank || 0);
+  return r >= Number(section.minRank || 0) && r <= Number(section.maxRank || 0);
+}
+
+function formatRankWikiSection(s, postCount = 0) {
+  const minInfo = discord.getRankByOrder(s.minRank) || { order: s.minRank, code: String(s.minRank), name: String(s.minRank), label: String(s.minRank) };
+  const maxInfo = discord.getRankByOrder(s.maxRank) || { order: s.maxRank, code: String(s.maxRank), name: String(s.maxRank), label: String(s.maxRank) };
+  const rangeLabel = s.allowHigher
+    ? `${minInfo.code}+`
+    : (minInfo.order === maxInfo.order ? minInfo.code : `${minInfo.code} – ${maxInfo.code}`);
+  return {
+    id: s._id,
+    name: s.name,
+    description: s.description || '',
+    icon: s.icon || '📁',
+    minRank: s.minRank,
+    maxRank: s.maxRank,
+    minRankInfo: minInfo,
+    maxRankInfo: maxInfo,
+    rangeLabel,
+    allowHigher: !!s.allowHigher,
+    order: Number(s.order || 0),
+    postCount,
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+  };
+}
+
+function sanitizeRankWikiSection(body) {
+  const name = str(body?.name, 80);
+  if (name.length < 2) throw httpError(400, 'Wiki bölüm adı en az 2 karakter olmalı.');
+  const minRank = Number(body?.minRank);
+  const maxRank = Number(body?.maxRank);
+  if (!discord.getRankByOrder(minRank) || !discord.getRankByOrder(maxRank)) {
+    throw httpError(400, 'Geçerli bir başlangıç ve bitiş rütbesi seç.');
+  }
+  if (minRank > maxRank) throw httpError(400, 'Başlangıç rütbesi bitiş rütbesinden büyük olamaz.');
+  return {
+    name,
+    description: str(body?.description, 260),
+    icon: str(body?.icon, 8) || '📁',
+    minRank,
+    maxRank,
+    allowHigher: !!body?.allowHigher,
+    order: Number.isFinite(Number(body?.order)) ? Math.max(0, Math.min(999, Math.floor(Number(body.order)))) : 0,
+  };
+}
+
+function listRankPost(p) {
+  return {
+    id: p._id,
+    wikiId: p.wikiId,
+    title: p.title,
+    summary: p.summary || '',
+    cover: p.cover || '',
+    status: p.status,
+    pinned: !!p.pinned,
+    authorId: p.authorId,
+    authorName: p.authorName,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  };
+}
+
+async function sanitizeRankWikiPost(body) {
+  const wikiId = str(body?.wikiId || body?.category, 64);
+  if (!wikiId) throw httpError(400, 'Bu belgenin ekleneceği özel wiki bölümünü seç.');
+  const section = await col('tmt_rank_wikis').findOne({ _id: wikiId });
+  if (!section) throw httpError(404, 'Seçilen özel wiki bölümü bulunamadı.');
+  const title = str(body?.title, 120);
+  if (title.length < 3) throw httpError(400, 'Başlık en az 3 karakter olmalı.');
+  const contentFormat = oneOf(body?.contentFormat, ['doc', 'markdown'], 'markdown');
+  let text;
+  if (contentFormat === 'doc') {
+    text = wikiSanitizer.sanitizeDocHtml(body?.content, 200000);
+    const plain = wikiSanitizer.extractPlainText(text);
+    if (plain.length < 10 && !wikiSanitizer.hasRichMedia(text)) throw httpError(400, 'İçerik çok kısa.');
+  } else {
+    text = str(body?.content, 60000);
+    if (text.length < 10) throw httpError(400, 'İçerik çok kısa.');
+  }
+  return {
+    wikiId: section._id,
+    title,
+    summary: str(body?.summary, 240),
+    cover: imageUrl(body?.cover),
+    content: text,
+    contentFormat,
+    docSettings: contentFormat === 'doc' ? wikiSanitizer.sanitizeDocSettings(body?.docSettings) : null,
+    status: oneOf(body?.status, ['published', 'draft'], 'published'),
+    pinned: !!body?.pinned,
+  };
+}
+
+apiRouter.get('/ozel-wiki/rutbeler', readLimit, (req, res) => {
+  res.json(discord.TMT_RANKS);
+});
+
+apiRouter.get('/ozel-wiki/bolumler', needLogin, readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const all = await getRankWikiSections();
+  const visible = all.filter((s) => canReadRankWiki(s, a));
+  const ids = visible.map((s) => s._id);
+  const counts = new Map();
+  if (ids.length) {
+    const match = a.admin ? { wikiId: { $in: ids } } : { wikiId: { $in: ids }, status: 'published' };
+    const agg = await col('tmt_rank_wiki_posts').aggregate([
+      { $match: match },
+      { $group: { _id: '$wikiId', count: { $sum: 1 } } },
+    ]).toArray();
+    agg.forEach((x) => counts.set(x._id, x.count));
+  }
+  res.json({
+    userRank: a.info?.rank || null,
+    canManage: !!a.admin,
+    sections: visible.map((s) => formatRankWikiSection(s, counts.get(s._id) || 0)),
+  });
+}));
+
+apiRouter.post('/ozel-wiki/bolumler', needAdmin, writeLimit, wrap(async (req, res) => {
+  const data = sanitizeRankWikiSection(req.body);
+  const now = new Date();
+  const doc = { _id: crypto.randomUUID(), ...data, createdBy: String(req.user.discordId), createdAt: now, updatedAt: now };
+  await col('tmt_rank_wikis').insertOne(doc);
+  res.json({ ok: true, section: formatRankWikiSection(doc, 0) });
+}));
+
+apiRouter.put('/ozel-wiki/bolumler/:id', needAdmin, writeLimit, wrap(async (req, res) => {
+  const id = str(req.params.id, 64);
+  const existing = await col('tmt_rank_wikis').findOne({ _id: id });
+  if (!existing) throw httpError(404, 'Özel wiki bölümü bulunamadı.');
+  const data = sanitizeRankWikiSection(req.body);
+  await col('tmt_rank_wikis').updateOne({ _id: id }, { $set: { ...data, updatedAt: new Date() } });
+  const updated = await col('tmt_rank_wikis').findOne({ _id: id });
+  res.json({ ok: true, section: formatRankWikiSection(updated, 0) });
+}));
+
+apiRouter.delete('/ozel-wiki/bolumler/:id', needAdmin, writeLimit, wrap(async (req, res) => {
+  const id = str(req.params.id, 64);
+  const existing = await col('tmt_rank_wikis').findOne({ _id: id });
+  if (!existing) throw httpError(404, 'Özel wiki bölümü bulunamadı.');
+  await col('tmt_rank_wikis').deleteOne({ _id: id });
+  await col('tmt_rank_wiki_posts').deleteMany({ wikiId: id });
+  res.json({ ok: true });
+}));
+
+apiRouter.get('/ozel-wiki/bolumler/:id/yazilar', needLogin, readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const section = await col('tmt_rank_wikis').findOne({ _id: str(req.params.id, 64) });
+  if (!section) throw httpError(404, 'Özel wiki bölümü bulunamadı.');
+  if (!canReadRankWiki(section, a)) throw httpError(403, 'Bu özel wiki bölümünü görüntülemek için rütben uygun değil.');
+  const q = { wikiId: section._id };
+  if (!a.admin) q.status = 'published';
+  const search = str(req.query.q, 60);
+  if (search) q.$or = [{ title: { $regex: escapeRegex(search), $options: 'i' } }, { summary: { $regex: escapeRegex(search), $options: 'i' } }];
+  const posts = await col('tmt_rank_wiki_posts').find(q, { projection: { content: 0 } }).sort({ pinned: -1, updatedAt: -1 }).limit(100).toArray();
+  res.json({
+    section: formatRankWikiSection(section, posts.length),
+    posts: posts.map(listRankPost),
+  });
+}));
+
+apiRouter.get('/ozel-wiki/yazilar/:id', needLogin, readLimit, wrap(async (req, res) => {
+  const a = await access(req);
+  const post = await col('tmt_rank_wiki_posts').findOne({ _id: str(req.params.id, 64) });
+  if (!post || (post.status !== 'published' && !a.admin)) throw httpError(404, 'Belge bulunamadı.');
+  const section = await col('tmt_rank_wikis').findOne({ _id: post.wikiId });
+  if (!section || !canReadRankWiki(section, a)) throw httpError(403, 'Bu belgeyi görüntülemek için rütben uygun değil.');
+  res.json({
+    ...listRankPost(post),
+    section: formatRankWikiSection(section, 0),
+    content: post.content,
+    contentFormat: post.contentFormat || 'markdown',
+    docSettings: post.docSettings || null,
+    canEdit: !!a.admin,
+  });
+}));
+
+apiRouter.post('/ozel-wiki/yazilar', needAdmin, writeLimit, wrap(async (req, res) => {
+  const data = await sanitizeRankWikiPost(req.body);
+  const now = new Date();
+  const me = publicUser(req.user);
+  const doc = { _id: crypto.randomUUID(), ...data, authorId: me.id, authorName: me.name, createdAt: now, updatedAt: now };
+  await col('tmt_rank_wiki_posts').insertOne(doc);
+  res.json({ ok: true, id: doc._id, wikiId: doc.wikiId });
+}));
+
+apiRouter.put('/ozel-wiki/yazilar/:id', needAdmin, writeLimit, wrap(async (req, res) => {
+  const id = str(req.params.id, 64);
+  const post = await col('tmt_rank_wiki_posts').findOne({ _id: id });
+  if (!post) throw httpError(404, 'Belge bulunamadı.');
+  const data = await sanitizeRankWikiPost(req.body);
+  await col('tmt_rank_wiki_posts').updateOne({ _id: id }, { $set: { ...data, updatedAt: new Date(), lastEditorId: String(req.user.discordId) } });
+  res.json({ ok: true, id, wikiId: data.wikiId });
+}));
+
+apiRouter.delete('/ozel-wiki/yazilar/:id', needAdmin, writeLimit, wrap(async (req, res) => {
+  const id = str(req.params.id, 64);
+  const post = await col('tmt_rank_wiki_posts').findOne({ _id: id });
+  if (!post) throw httpError(404, 'Belge bulunamadı.');
+  await col('tmt_rank_wiki_posts').deleteOne({ _id: id });
   res.json({ ok: true });
 }));
 
@@ -1789,6 +2036,10 @@ async function pageMeta(req) {
   if (p === '/') {
     m.title = `TMT — ${content.hero?.title || 'Yeni evimiz, yeni TMT.'}`;
     m.description = content.hero?.subtitle || '';
+  } else if (p === '/ozel-wiki' || p.startsWith('/ozel-wiki/')) {
+    m.title = 'TMT Özel Wiki';
+    m.siteName = 'TMT Özel Wiki';
+    m.description = 'Yetkili rütbe aralıklarına özel TMT bilgilendirme ve doküman arşivi.';
   } else if (p === '/wiki') {
     m.title = 'TMT Wiki';
     m.siteName = 'TMT Wiki';

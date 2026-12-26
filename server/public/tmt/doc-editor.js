@@ -737,8 +737,12 @@
       placeholder: 'Wiki listesinde başlığın altında görünür…',
     });
     var categorySel = h('select', { class: 'input' },
-      h('option', { value: '', text: 'Kategorisiz' }),
-      categories.map(function (c) { return h('option', { value: c, text: c, selected: c === post.category }); }));
+      opts.categoryEmptyLabel !== false ? h('option', { value: '', text: opts.categoryEmptyLabel || 'Kategorisiz' }) : null,
+      categories.map(function (c) {
+        var val = (c && typeof c === 'object') ? c.value : c;
+        var lbl = (c && typeof c === 'object') ? c.label : c;
+        return h('option', { value: val, text: lbl, selected: val === post.category });
+      }));
     var statusSel = h('select', { class: 'input' },
       h('option', { value: 'published', text: 'Yayında', selected: post.status !== 'draft' }),
       h('option', { value: 'draft', text: 'Taslak', selected: post.status === 'draft' }));
@@ -761,9 +765,13 @@
     var pinnedCheck = h('input', { type: 'checkbox', checked: !!post.pinned });
 
     var saveStateEl = h('span', { class: 'gdoc-save-state', text: isEdit ? 'Düzenleniyor' : 'Yeni belge' });
-    var metaBadge = h('span', { class: 'badge', text: (post.category || 'Kategorisiz') + ' · ' + (post.status === 'draft' ? 'Taslak' : 'Yayında') });
+    var selectedCatLabel = function () {
+      var opt = categorySel.options[categorySel.selectedIndex];
+      return (opt && opt.textContent) || 'Kategorisiz';
+    };
+    var metaBadge = h('span', { class: 'badge', text: selectedCatLabel() + ' · ' + (post.status === 'draft' ? 'Taslak' : 'Yayında') });
     function updateMetaBadge() {
-      metaBadge.textContent = (categorySel.value || 'Kategorisiz') + ' · ' + (statusSel.value === 'draft' ? 'Taslak' : 'Yayında');
+      metaBadge.textContent = selectedCatLabel() + ' · ' + (statusSel.value === 'draft' ? 'Taslak' : 'Yayında');
     }
     categorySel.addEventListener('change', function () { updateMetaBadge(); markDirty(); });
     statusSel.addEventListener('change', function () { updateMetaBadge(); markDirty(); });
@@ -2840,7 +2848,7 @@
     var metaBar = h('div', { class: 'gdoc-meta-bar', hidden: false },
       h('div', { class: 'gdoc-meta-grid' },
         wrapField('Kısa özet', summaryInput, 'Listede başlığın altında görünür.'),
-        wrapField('Kategori', categorySel),
+        wrapField(opts.categoryLabel || 'Kategori', categorySel),
         wrapField('Durum', statusSel),
         h('div', { class: 'field' },
           h('label', { text: 'Kapak görseli (isteğe bağlı)' }),

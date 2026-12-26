@@ -89,22 +89,97 @@ async function getMember(discordId) {
 
 const norm = (s) => String(s || '').toLocaleLowerCase('tr').trim();
 
-/** Üyenin TMT Discord'undaki durumu: yönetici mi, wiki rolü var mı, görünür roller. */
+// ── TMT Resmî Rütbe Hiyerarşisi (OR-1/A → OF-10 Mareşal) ─────────────────────
+let SYNC_RANK_ROLES = {};
+try {
+  SYNC_RANK_ROLES = require('../../bot/config/tmtRoleSync').RANK_ROLES || {};
+} catch (_) { /* yedek: yalnızca rol adından eşleştir */ }
+
+const TMT_RANKS = [
+  { order: 5, code: 'OR-1/A', name: 'Acemi Er', roleKey: 'OR-1/A', aliases: ['or-1/a', 'acemi er'] },
+  { order: 6, code: 'OR-1/B', name: 'Er', roleKey: 'OR-1/B', aliases: ['or-1/b'] },
+  { order: 10, code: 'OR-1/C', name: 'Sözleşmeli Er', roleKey: 'OR-1/C', aliases: ['or-1/c', 'sözleşmeli er'] },
+  { order: 20, code: 'OR-2', name: 'Onbaşı', roleKey: 'OR-2', aliases: ['or-2', 'onbaşı'] },
+  { order: 25, code: 'OR-3', name: 'Çavuş', roleKey: 'OR-3', aliases: ['or-3', 'çavuş'] },
+  { order: 30, code: 'OR-4', name: 'Uzman Onbaşı', roleKey: 'OR-4', aliases: ['or-4', 'uzman onbaşı'] },
+  { order: 35, code: 'OR-5', name: 'Uzman Çavuş', roleKey: 'OR-5', aliases: ['or-5', 'uzman çavuş'] },
+  { order: 40, code: 'OR-6', name: 'Astsubay Çavuş', roleKey: 'OR-6', aliases: ['or-6', 'astsubay çavuş', 'astsubay kıdemli çavuş'] },
+  { order: 50, code: 'OR-7', name: 'Astsubay Üstçavuş', roleKey: 'OR-7', aliases: ['or-7', 'astsubay üstçavuş', 'astsubay kıdemli üstçavuş'] },
+  { order: 60, code: 'OR-8', name: 'Astsubay Başçavuş', roleKey: 'OR-8', aliases: ['or-8', 'astsubay başçavuş'] },
+  { order: 65, code: 'OR-9', name: 'Astsubay Kd. Başçavuş', roleKey: 'OR-9', aliases: ['or-9', 'or-9/a', 'astsubay kıdemli başçavuş'] },
+  { order: 75, code: 'Emekli', name: 'Emekli Personel', roleKey: 'Emekli Personel', aliases: ['emekli personel', 'emekli subay'] },
+  { order: 80, code: 'OF-1/A', name: 'Asteğmen', roleKey: 'OF-1/A', aliases: ['of-1/a', 'asteğmen'] },
+  { order: 85, code: 'OF-1/B', name: 'Teğmen', roleKey: 'OF-1/B', aliases: ['of-1/b', 'teğmen'] },
+  { order: 90, code: 'OF-1/C', name: 'Üsteğmen', roleKey: 'OF-1/C', aliases: ['of-1/c', 'üsteğmen'] },
+  { order: 95, code: 'OF-2', name: 'Yüzbaşı', roleKey: 'OF-2', aliases: ['of-2', 'yüzbaşı'] },
+  { order: 100, code: 'OF-3', name: 'Binbaşı', roleKey: 'OF-3', aliases: ['of-3', 'binbaşı'] },
+  { order: 105, code: 'OF-4', name: 'Yarbay', roleKey: 'OF-4', aliases: ['of-4', 'yarbay'] },
+  { order: 110, code: 'OF-5', name: 'Albay', roleKey: 'OF-5', aliases: ['of-5', 'albay'] },
+  { order: 115, code: 'OF-6', name: 'Tuğgeneral', roleKey: 'OF-6', aliases: ['of-6', 'tuğgeneral'] },
+  { order: 120, code: 'OF-7', name: 'Tümgeneral', roleKey: 'OF-7', aliases: ['of-7', 'tümgeneral'] },
+  { order: 125, code: 'OF-8', name: 'Korgeneral', roleKey: 'OF-8', aliases: ['of-8', 'korgeneral'] },
+  { order: 135, code: 'OF-9', name: 'Orgeneral', roleKey: 'OF-9', aliases: ['of-9', 'orgeneral'] },
+  { order: 150, code: 'Paşa', name: 'Paşa', roleKey: 'Paşa', aliases: ['paşa'] },
+  { order: 230, code: 'GK', name: 'Genelkurmay', roleKey: 'Genelkurmay', aliases: ['genelkurmay', 'genelkurmay başkan yardımcısı'] },
+  { order: 235, code: 'GKB', name: 'Genelkurmay Başkanı', roleKey: 'Genelkurmay Başkanı', aliases: ['genelkurmay başkanı'] },
+  { order: 240, code: 'YAŞ', name: 'Yüksek Askerî Şûra', roleKey: 'Yüksek Askerî Şûra', aliases: ['yüksek askerî şûra', 'yüksek askeri şura', 'yaş'] },
+  { order: 250, code: 'YK', name: 'Yönetim Kurulu', roleKey: 'Yönetim Kurulu', aliases: ['yönetim kurulu'] },
+  { order: 251, code: 'YKBY', name: 'Yönetim Kurulu Bşk. Yrd.', roleKey: 'Yönetim Kurulu Başkan Y.', aliases: ['yönetim kurulu başkan y.', 'yönetim kurulu başkan yardımcısı'] },
+  { order: 252, code: 'YKB', name: 'Yönetim Kurulu Başkanı', roleKey: 'Yönetim Kurulu Başkanı', aliases: ['yönetim kurulu başkanı'] },
+  { order: 255, code: 'OF-10', name: 'Mareşal', roleKey: 'OF-10 Mareşal', aliases: ['of-10', 'mareşal'] },
+].map((r) => ({
+  order: r.order,
+  code: r.code,
+  name: r.name,
+  label: r.code === r.name ? r.name : `${r.code} ${r.name}`,
+  roleId: SYNC_RANK_ROLES[r.roleKey] || null,
+  aliases: r.aliases,
+}));
+
+const RANK_BY_ORDER = new Map(TMT_RANKS.map((r) => [r.order, r]));
+const RANK_BY_ROLE_ID = new Map(TMT_RANKS.filter((r) => r.roleId).map((r) => [String(r.roleId), r]));
+
+function getRankByOrder(order) {
+  const r = RANK_BY_ORDER.get(Number(order));
+  return r ? { order: r.order, code: r.code, name: r.name, label: r.label } : null;
+}
+
+function resolveMemberRank(memberRoles) {
+  let best = null;
+  for (const role of memberRoles || []) {
+    let matched = RANK_BY_ROLE_ID.get(String(role.id)) || null;
+    if (!matched) {
+      const rn = norm(role.name);
+      for (const r of TMT_RANKS) {
+        if (rn === norm(r.name) || rn === norm(r.label) || rn === norm(r.code)
+          || r.aliases.some((a) => rn === a || rn.startsWith(`${a} `) || rn.includes(`[${a}]`))) {
+          matched = r;
+          break;
+        }
+      }
+    }
+    if (matched && (!best || matched.order > best.order)) best = matched;
+  }
+  return best ? { order: best.order, code: best.code, name: best.name, label: best.label } : null;
+}
+
+/** Üyenin TMT Discord'undaki durumu: yönetici mi, wiki rolü var mı, rütbesi, görünür roller. */
 async function getMemberInfo(discordId) {
   const [guild, roles, member] = await Promise.all([getGuild(), getRoles(), getMember(discordId)]);
-  if (!member) return { inGuild: false, isAdmin: false, isWikiRole: false, roles: [] };
+  if (!member) return { inGuild: false, isAdmin: false, isWikiRole: false, rank: null, roles: [] };
   const byId = new Map(roles.map((r) => [r.id, r]));
   const memberRoles = (member.roles || []).map((id) => byId.get(id)).filter(Boolean);
   const ADMIN = PermissionsBitField.Flags.Administrator | PermissionsBitField.Flags.ManageGuild;
   const isOwner = guild && String(guild.owner_id) === String(discordId);
   const isAdmin = isOwner || memberRoles.some((r) => (BigInt(r.permissions || '0') & ADMIN) !== 0n);
   const isWikiRole = memberRoles.some((r) => norm(r.name).includes('wiki'));
+  const rank = resolveMemberRank(memberRoles);
   const visible = memberRoles
     .filter((r) => !r.managed && r.id !== GUILD_ID())
     .sort((a, b) => b.position - a.position)
     .slice(0, 12)
     .map((r) => ({ name: r.name, color: r.color ? `#${r.color.toString(16).padStart(6, '0')}` : null }));
-  return { inGuild: true, isAdmin, isWikiRole, roles: visible, joinedAt: member.joined_at || null };
+  return { inGuild: true, isAdmin, isWikiRole, rank, roles: visible, joinedAt: member.joined_at || null };
 }
 
 async function getGuildCounts() {
@@ -465,6 +540,8 @@ async function getBotUser() {
 }
 
 module.exports = {
+  TMT_RANKS: TMT_RANKS.map(({ order, code, name, label }) => ({ order, code, name, label })),
+  getRankByOrder,
   findGuildMember,
   getBotUser,
   sendUserDm,

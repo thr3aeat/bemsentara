@@ -299,6 +299,10 @@
     [/^\/wiki\/yaz\/?$/, function () { return pageEditor(null); }],
     [/^\/wiki\/([\w-]+)\/duzenle\/?$/, function (m) { return pageEditor(m[1]); }],
     [/^\/wiki\/([\w-]+)\/?$/, function (m) { return pagePost(m[1]); }],
+    [/^\/ozel-wiki\/?$/, pageRankWiki],
+    [/^\/ozel-wiki\/yaz\/?$/, function () { return pageRankWikiEditor(null); }],
+    [/^\/ozel-wiki\/([\w-]+)\/duzenle\/?$/, function (m) { return pageRankWikiEditor(m[1]); }],
+    [/^\/ozel-wiki\/([\w-]+)\/?$/, function (m) { return pageRankWikiPost(m[1]); }],
     [/^\/formlar\/?$/, function () { return window.TMTForms.pageFormsList(formsCtx()); }],
     [/^\/formlar\/olustur\/?$/, function () { return window.TMTForms.pageFormBuilder(formsCtx(), null, 'questions'); }],
     [/^\/formlar\/([\w-]+)\/duzenle\/?$/, function (m) { return window.TMTForms.pageFormBuilder(formsCtx(), m[1], 'questions'); }],
@@ -353,6 +357,7 @@
     var nav = h('nav', { class: 'nav', id: 'nav', 'aria-label': 'Ana menü' },
       navLink('/', 'Ana Sayfa', path === '/'),
       navLink('/wiki', 'Wiki', path.indexOf('/wiki') === 0),
+      s.access && (s.access.hasRankWiki || s.access.admin) ? navLink('/ozel-wiki', 'Özel Wiki', path.indexOf('/ozel-wiki') === 0) : null,
       navLink('/formlar', 'Formlar', path.indexOf('/formlar') === 0),
       navLink('/canli-destek', 'Canlı Destek', path.indexOf('/canli-destek') === 0),
       s.access && s.access.admin ? navLink('/yonetim', 'Yönetim', path.indexOf('/yonetim') === 0) : null,
@@ -792,6 +797,195 @@
     return h('div', { class: 'field' }, h('label', { for: id, text: label }), input, hint ? h('span', { class: 'hint', text: hint }) : null);
   }
 
+  // ── Rütbeye Özel Wiki (Personel / General Wiki vb.) ──────────────────────
+  function rankPostRow(p) {
+    return h('div', { class: 'post-row' + (p.cover ? ' has-cover' : '') },
+      h('div', { class: 'ico', 'aria-hidden': 'true', text: p.pinned ? '📌' : '🔒' }),
+      h('div', { class: 'post-row-body' },
+        h('div', { class: 'chips' },
+          p.status === 'draft' ? h('span', { class: 'badge warn', text: 'Taslak' }) : null),
+        h('h3', null, link('/ozel-wiki/' + p.id, null, p.title)),
+        p.summary ? h('p', { class: 'muted', text: p.summary }) : null,
+        h('div', { class: 'post-meta' },
+          link('/profil/' + p.authorId, null, p.authorName), h('span', { text: '·' }),
+          h('span', { text: fmtDate(p.updatedAt) }))),
+      p.cover
+        ? link('/ozel-wiki/' + p.id, { class: 'post-thumb', 'aria-label': p.title }, h('img', { src: p.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: function () { this.parentNode.remove(); } }))
+        : link('/ozel-wiki/' + p.id, { class: 'go' }, 'Belgeyi Oku →'));
+  }
+
+  function pageRankWiki() {
+    setTitle('Özel Wiki');
+    var s = state.session;
+    if (!s.user) return loginCard('Rütbeye özel wiki belgelerini görmek için giriş yapmalısın.');
+    var params = new URLSearchParams(location.search);
+    var activeId = params.get('bolum') || '';
+    var q = params.get('q') || '';
+    return api('GET', '/ozel-wiki/bolumler').then(function (data) {
+      var sections = data.sections || [];
+      var userRank = data.userRank || null;
+      var canManage = !!data.canManage;
+      if (!sections.length) {
+        return h('div', { class: 'wrap empty' },
+          h('h2', { text: 'Erişilebilir Özel Wiki Bulunmuyor' }),
+          h('p', { class: 'muted', text: userRank ? ('Mevcut rütben: ' + userRank.label + '. Bu rütbe aralığına tanımlı özel wiki bölümü bulunmuyor.') : 'TMT Discord sunucusunda tanımlı bir rütben bulunamadı. Rütben eşlendikten sonra yetkili olduğun özel wiki bölümleri burada görünür.' }),
+          canManage ? link('/yonetim', { class: 'btn grad' }, 'Yönetim Panelinden Oluştur') : link('/wiki', { class: 'btn' }, 'Genel Wiki’ye Dön'));
+      }
+      if (!activeId || !sections.some(function (x) { return x.id === activeId; })) activeId = sections[0].id;
+      var grid = h('div', { class: 'rw-grid' });
+      var listBox = h('div', { class: 'card' }, spinner());
+      var search = h('input', { class: 'input search', type: 'search', placeholder: 'Bu bölümde belge ara…', value: q, 'aria-label': 'Özel wiki ara', maxlength: '60' });
+      var newBtnWrap = h('span');
+      var t;
+      search.addEventListener('input', function () {
+        clearTimeout(t);
+        t = setTimeout(function () { q = search.value.trim(); loadPosts(); }, 300);
+      });
+      function renderNewBtn() {
+        clear(newBtnWrap);
+        if (canManage) {
+          newBtnWrap.appendChild(link('/ozel-wiki/yaz?bolum=' + encodeURIComponent(activeId), { class: 'btn grad' }, '+ Yeni Belge'));
+        }
+      }
+      function renderSections() {
+        clear(grid);
+        sections.forEach(function (sec) {
+          var card = h('button', {
+            type: 'button',
+            class: 'rw-card' + (sec.id === activeId ? ' active' : ''),
+            onclick: function () { activeId = sec.id; renderSections(); renderNewBtn(); loadPosts(); },
+          },
+            h('div', { class: 'rw-card-head' },
+              h('div', { class: 'rw-card-title' }, h('span', { class: 'rw-card-ico', text: sec.icon || '📁' }), h('span', { text: sec.name })),
+              h('span', { class: 'rw-range', text: '🔒 ' + sec.rangeLabel })),
+            sec.description ? h('p', { class: 'rw-card-desc', text: sec.description }) : null,
+            h('div', { class: 'rw-card-foot' },
+              h('span', { text: sec.allowHigher ? (sec.minRankInfo.label + ' ve üstü') : (sec.minRankInfo.label + ' — ' + sec.maxRankInfo.label) }),
+              h('span', { text: (sec.postCount || 0) + ' belge' })));
+          grid.appendChild(card);
+        });
+      }
+      function loadPosts() {
+        var qs = new URLSearchParams();
+        if (activeId) qs.set('bolum', activeId);
+        if (q) qs.set('q', q);
+        history.replaceState(null, '', BASE + '/ozel-wiki' + (qs.toString() ? '?' + qs : ''));
+        clear(listBox).appendChild(spinner());
+        var apiQs = q ? ('?q=' + encodeURIComponent(q)) : '';
+        api('GET', '/ozel-wiki/bolumler/' + encodeURIComponent(activeId) + '/yazilar' + apiQs).then(function (r) {
+          clear(listBox);
+          var posts = r.posts || [];
+          if (!posts.length) {
+            listBox.appendChild(h('div', { class: 'empty', text: q ? 'Bu aramaya uygun belge bulunamadı.' : 'Bu bölümde henüz belge eklenmemiş.' }));
+            return;
+          }
+          posts.forEach(function (p) { listBox.appendChild(rankPostRow(p)); });
+        }).catch(function (e) { clear(listBox).appendChild(h('div', { class: 'empty', text: e.message })); });
+      }
+      renderSections();
+      renderNewBtn();
+      loadPosts();
+      return h('div', { class: 'wrap' },
+        h('div', { class: 'page-head toolbar' },
+          h('div', null,
+            h('h1', { text: 'Özel Wiki' }),
+            h('p', { class: 'muted', text: 'Rütbene özel bilgilendirme, rehber ve resmi dokümanlar.' })),
+          h('div', { class: 'btn-row' },
+            userRank ? h('span', { class: 'rw-rank-pill', text: '🎖️ ' + userRank.label }) : null,
+            canManage ? link('/yonetim', { class: 'btn' }, '⚙ Bölümleri Yönet') : null,
+            newBtnWrap)),
+        grid,
+        h('div', { class: 'toolbar' }, search),
+        listBox);
+    });
+  }
+
+  function pageRankWikiPost(id) {
+    var s = state.session;
+    if (!s.user) return loginCard('Bu özel belgeyi okumak için giriş yapmalısın.');
+    return api('GET', '/ozel-wiki/yazilar/' + encodeURIComponent(id)).then(function (p) {
+      setTitle(p.title);
+      var sec = p.section || {};
+      var backUrl = sec.id ? ('/ozel-wiki?bolum=' + encodeURIComponent(sec.id)) : '/ozel-wiki';
+      return h('div', { class: 'wrap' },
+        h('div', { class: 'page-head toolbar' }, h('h1', { text: p.title }), link(backUrl, { class: 'btn' }, '← Özel Wiki’ye Dön')),
+        h('div', { class: 'post-layout' },
+          h('aside', { class: 'card' },
+            p.cover ? h('img', { class: 'aside-cover', src: p.cover, alt: p.title, referrerpolicy: 'no-referrer', onerror: function () { this.remove(); } }) : null,
+            h('h3', { text: 'Belge Bilgileri' }),
+            h('div', { class: 'chips' },
+              sec.name ? h('span', { class: 'rw-range', text: '🔒 ' + sec.name + ' (' + (sec.rangeLabel || '') + ')' }) : null,
+              p.status === 'draft' ? h('span', { class: 'badge warn', text: 'Taslak' }) : null),
+            p.summary ? h('p', { class: 'muted', text: p.summary }) : null,
+            h('div', { class: 'info-list' },
+              h('div', null, h('div', { class: 'k', text: 'Yazan' }), link('/profil/' + p.authorId, null, h('b', { text: p.authorName }))),
+              h('div', null, h('div', { class: 'k', text: 'Son Güncelleme' }), h('div', { text: fmtDate(p.updatedAt, true) }))),
+            h('div', { class: 'btn-row' },
+              h('button', { class: 'btn sm', type: 'button', text: '🔗 Bağlantıyı Kopyala', onclick: function () {
+                navigator.clipboard.writeText(location.href).then(function () { toast('Bağlantı kopyalandı.', 'ok'); });
+              } })),
+            p.canEdit ? h('div', { class: 'btn-row section-gap' },
+              link('/ozel-wiki/' + p.id + '/duzenle', { class: 'btn sm' }, '✎ Düzenle'),
+              h('button', { class: 'btn sm danger', type: 'button', text: 'Sil', onclick: function () {
+                if (!confirm('Bu özel wiki belgesi kalıcı olarak silinsin mi?')) return;
+                api('DELETE', '/ozel-wiki/yazilar/' + p.id).then(function () { toast('Belge silindi.', 'ok'); go(backUrl); }).catch(function (e) { toast(e.message, 'bad'); });
+              } })) : null),
+          h('article', null,
+            h('div', { class: 'card pad-lg' },
+              p.contentFormat === 'doc' && window.TMTDocEditor
+                ? window.TMTDocEditor.renderDoc(p.content, p.docSettings, { videoBox: videoBox, base: BASE })
+                : renderMarkdown(p.content)))));
+    });
+  }
+
+  function pageRankWikiEditor(id) {
+    var s = state.session;
+    if (!s.user) return loginCard('Özel wiki belgesi yazmak için giriş yapmalısın.');
+    if (!s.access.admin) return h('div', { class: 'wrap empty' }, h('h2', { text: 'Yetkisiz' }), h('p', { class: 'muted', text: 'Özel wiki belgelerini yalnızca site yetkilileri oluşturabilir veya düzenleyebilir.' }));
+    var defaultWikiId = new URLSearchParams(location.search).get('bolum') || '';
+    var reqs = [api('GET', '/ozel-wiki/bolumler')];
+    if (id) reqs.push(api('GET', '/ozel-wiki/yazilar/' + encodeURIComponent(id)));
+    return Promise.all(reqs).then(function (res) {
+      var sections = (res[0] && res[0].sections) || [];
+      if (!sections.length) {
+        return h('div', { class: 'wrap empty' },
+          h('h2', { text: 'Önce bir Özel Wiki bölümü oluştur' }),
+          h('p', { class: 'muted', text: 'Belge ekleyebilmek için Yönetim Paneli → Rütbe Wiki sekmesinden en az bir rütbe aralığı tanımlamalısın.' }),
+          link('/yonetim', { class: 'btn grad' }, 'Yönetim Paneline Git'));
+      }
+      var p = res[1] || { title: '', summary: '', wikiId: defaultWikiId || sections[0].id, cover: '', content: '', status: 'published', pinned: false };
+      var chosenWikiId = p.wikiId || defaultWikiId || sections[0].id;
+      var editorPost = Object.assign({}, p, { category: chosenWikiId });
+      setTitle(id ? 'Özel Belgeyi Düzenle' : 'Yeni Özel Wiki Belgesi');
+      var catOptions = sections.map(function (sec) {
+        return { value: sec.id, label: (sec.icon || '📁') + ' ' + sec.name + ' (' + sec.rangeLabel + ')' };
+      });
+      if (window.TMTDocEditor && typeof window.TMTDocEditor.createEditor === 'function') {
+        return window.TMTDocEditor.createEditor({
+          post: editorPost,
+          postId: id || null,
+          isEdit: !!id,
+          isAdmin: true,
+          categories: catOptions,
+          categoryLabel: 'Özel Wiki Bölümü',
+          categoryEmptyLabel: false,
+          toast: toast,
+          videoBox: videoBox,
+          base: BASE,
+          onCancel: function () { go(id ? '/ozel-wiki/' + id : ('/ozel-wiki?bolum=' + encodeURIComponent(chosenWikiId))); },
+          onSubmit: function (body) {
+            var payload = Object.assign({}, body, { wikiId: body.category || chosenWikiId });
+            return (id ? api('PUT', '/ozel-wiki/yazilar/' + id, payload) : api('POST', '/ozel-wiki/yazilar', payload)).then(function (r) {
+              toast('Özel belge kaydedildi.', 'ok');
+              go('/ozel-wiki/' + r.id);
+            });
+          },
+        });
+      }
+      return h('div', { class: 'wrap empty', text: 'Belge düzenleyici yüklenemedi.' });
+    });
+  }
+
   // ── Hesap ve profil ──────────────────────────────────────────────────────
   // ── Giriş: Discord / Roblox ve alt yolları ────────────────────────────────
   var altPollTimer = null;
@@ -1189,6 +1383,7 @@
     var tabs = [
       ['icerik', 'Site İçeriği', adminContent],
       ['wiki', 'Wiki Yazıları', adminWiki],
+      ['ozel-wiki', 'Rütbe Wiki', adminRankWikis],
       ['formlar', 'Formlar', function () { return window.TMTForms.adminForms(formsCtx()); }],
       ['yorumlar', 'Yorumlar', adminComments],
       ['raporlar', 'Bildirimler', adminReports],
@@ -1467,6 +1662,133 @@
       return h('div', null,
         h('div', { class: 'toolbar' }, h('p', { class: 'muted', text: posts.length + ' yazı' }), link('/wiki/yaz', { class: 'btn grad' }, '+ Yeni Yazı')),
         h('div', { class: 'card' }, posts.length ? posts.map(postRow) : h('div', { class: 'empty', text: 'Henüz yazı yok.' })));
+    });
+  }
+
+  function adminRankWikis() {
+    return Promise.all([api('GET', '/ozel-wiki/rutbeler'), api('GET', '/ozel-wiki/bolumler')]).then(function (res) {
+      var ranks = res[0] || [];
+      var sections = (res[1] && res[1].sections) || [];
+      var editId = null;
+
+      function rankSelect(selectedOrder) {
+        return h('select', { class: 'input' }, ranks.map(function (r) {
+          return h('option', { value: String(r.order), text: r.label, selected: Number(r.order) === Number(selectedOrder) });
+        }));
+      }
+
+      var formTitle = h('h3', { text: 'Yeni Rütbe Wiki Bölümü Oluştur' });
+      var nameInp = h('input', { class: 'input', maxlength: '80', placeholder: 'Örn: General Wiki', required: true });
+      var iconInp = h('input', { class: 'input', maxlength: '8', value: '🎖️', placeholder: '🎖️' });
+      var descInp = h('input', { class: 'input', maxlength: '260', placeholder: 'Örn: OF-6 ile OF-9 arası generaller için bilgilendirme ve dokümanlar.' });
+      var minSel = rankSelect(115); // OF-6 Tuğgeneral
+      var maxSel = rankSelect(135); // OF-9 Orgeneral
+      var orderInp = h('input', { class: 'input', type: 'number', min: '0', max: '999', value: '0' });
+      var higherChk = h('input', { type: 'checkbox' });
+      var saveBtn = h('button', { class: 'btn grad', type: 'submit', text: 'Bölüm Oluştur' });
+      var cancelBtn = h('button', { class: 'btn', type: 'button', text: 'Vazgeç', hidden: true, onclick: resetForm });
+
+      function resetForm() {
+        editId = null;
+        formTitle.textContent = 'Yeni Rütbe Wiki Bölümü Oluştur';
+        nameInp.value = '';
+        iconInp.value = '🎖️';
+        descInp.value = '';
+        minSel.value = '115';
+        maxSel.value = '135';
+        orderInp.value = '0';
+        higherChk.checked = false;
+        saveBtn.textContent = 'Bölüm Oluştur';
+        cancelBtn.hidden = true;
+      }
+
+      function loadIntoForm(sec) {
+        editId = sec.id;
+        formTitle.textContent = 'Bölümü Düzenle: ' + sec.name;
+        nameInp.value = sec.name || '';
+        iconInp.value = sec.icon || '📁';
+        descInp.value = sec.description || '';
+        minSel.value = String(sec.minRank);
+        maxSel.value = String(sec.maxRank);
+        orderInp.value = String(sec.order || 0);
+        higherChk.checked = !!sec.allowHigher;
+        saveBtn.textContent = 'Değişiklikleri Kaydet';
+        cancelBtn.hidden = false;
+        nameInp.focus();
+      }
+
+      var listCard = h('div', { class: 'card section-gap' });
+      function renderList() {
+        clear(listCard);
+        if (!sections.length) {
+          listCard.appendChild(h('div', { class: 'empty', text: 'Henüz rütbeye özel wiki bölümü oluşturulmamış.' }));
+          return;
+        }
+        sections.forEach(function (sec) {
+          listCard.appendChild(h('div', { class: 'rw-admin-row' },
+            h('div', { class: 'rw-admin-info' },
+              h('div', { class: 'rw-card-title' },
+                h('span', { class: 'rw-card-ico', text: sec.icon || '📁' }),
+                h('span', { text: sec.name }),
+                h('span', { class: 'rw-range', text: '🔒 ' + sec.rangeLabel }),
+                h('span', { class: 'badge', text: (sec.postCount || 0) + ' belge' })),
+              sec.description ? h('span', { class: 'muted small', text: sec.description }) : null,
+              h('span', { class: 'muted small', text: 'Erişim: ' + (sec.allowHigher ? (sec.minRankInfo.label + ' ve üstü (+ Site Yetkilileri)') : (sec.minRankInfo.label + ' — ' + sec.maxRankInfo.label + ' (+ Site Yetkilileri)')) })),
+            h('div', { class: 'btn-row' },
+              link('/ozel-wiki/yaz?bolum=' + encodeURIComponent(sec.id), { class: 'btn sm grad' }, '+ Belge Ekle'),
+              link('/ozel-wiki?bolum=' + encodeURIComponent(sec.id), { class: 'btn sm' }, 'Aç'),
+              h('button', { class: 'btn sm', type: 'button', text: 'Düzenle', onclick: function () { loadIntoForm(sec); } }),
+              h('button', { class: 'btn sm danger', type: 'button', text: 'Sil', onclick: function () {
+                if (!confirm('"' + sec.name + '" bölümü ve içindeki tüm belgeler silinsin mi?')) return;
+                api('DELETE', '/ozel-wiki/bolumler/' + encodeURIComponent(sec.id)).then(function () {
+                  sections = sections.filter(function (x) { return x.id !== sec.id; });
+                  if (editId === sec.id) resetForm();
+                  renderList();
+                  toast('Bölüm silindi.', 'ok');
+                }).catch(function (e) { toast(e.message, 'bad'); });
+              } }))));
+        });
+      }
+      renderList();
+
+      var form = h('form', { class: 'card pad-lg', onsubmit: function (e) {
+        e.preventDefault();
+        var minR = Number(minSel.value);
+        var maxR = Number(maxSel.value);
+        if (minR > maxR) return toast('Başlangıç rütbesi bitiş rütbesinden büyük olamaz.', 'bad');
+        saveBtn.disabled = true;
+        var body = {
+          name: nameInp.value.trim(),
+          icon: iconInp.value.trim() || '📁',
+          description: descInp.value.trim(),
+          minRank: minR,
+          maxRank: maxR,
+          allowHigher: higherChk.checked,
+          order: Number(orderInp.value || 0),
+        };
+        var req = editId ? api('PUT', '/ozel-wiki/bolumler/' + encodeURIComponent(editId), body) : api('POST', '/ozel-wiki/bolumler', body);
+        req.then(function () {
+          return api('GET', '/ozel-wiki/bolumler');
+        }).then(function (fresh) {
+          sections = fresh.sections || [];
+          resetForm();
+          renderList();
+          toast('Kaydedildi.', 'ok');
+        }).catch(function (err) {
+          toast(err.message, 'bad');
+        }).then(function () { saveBtn.disabled = false; });
+      } },
+        formTitle,
+        h('p', { class: 'muted small', text: 'Belirli rütbe aralıklarının görebileceği ayrı wiki bölümleri oluştur. Örn: OF-6 – OF-9 arası "General Wiki".' }),
+        h('div', { class: 'two' }, field('Bölüm Adı', nameInp), field('Simge (Emoji)', iconInp)),
+        field('Açıklama', descInp),
+        h('div', { class: 'two' }, field('Başlangıç Rütbesi (En Düşük)', minSel), field('Bitiş Rütbesi (En Yüksek)', maxSel)),
+        h('div', { class: 'two' },
+          field('Sıralama Önceliği', orderInp, 'Küçük sayı önce görünür.'),
+          h('div', { class: 'field' }, h('label', { text: 'Üst Rütbe Erişimi' }), h('label', { class: 'check' }, higherChk, 'Bitiş rütbesinin üstündeki rütbeler de okuyabilsin'))),
+        h('div', { class: 'btn-row' }, saveBtn, cancelBtn));
+
+      return h('div', null, form, listCard);
     });
   }
 
