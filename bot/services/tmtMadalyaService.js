@@ -4,7 +4,7 @@
  * TMT Madalya + Oyun Profili köprüsü (Roblox oyunu "Türk Askeri Oyunu" ↔ Bemsentara).
  *
  * Oyun → bot (x-api-key: TMT_BOT_KEY):
- *   GET  /api/tmt/profil/:robloxId   → { bagli, discordAd, sunucuda, aktif, sonMesaj, mesaj7g, birimler:[{ad,rol}] }
+ *   GET  /api/tmt/profil/:robloxId   → { bagli, discordAd, sunucuda, aktif, sonMesaj, mesaj7g, booster, birimler:[{ad,rol}] }
  *   POST /api/tmt/madalya-log         → oyundaki madalya verme / geri alma kaydı, rütbe log kanalına düşer
  *
  * Bot → oyun (/tmt madalya ver):
@@ -100,7 +100,7 @@ async function buildProfile(client, robloxId) {
   const u = await User.findOne({ robloxId: String(robloxId) });
   if (!u?.discordId) return { bagli: false };
   const discordId = String(u.discordId);
-  const out = { bagli: true, discordAd: u.discordUsername || null, sunucuda: false, birimler: [], ...activityOf(discordId) };
+  const out = { bagli: true, discordAd: u.discordUsername || null, sunucuda: false, booster: false, birimler: [], ...activityOf(discordId) };
   if (!client) return out;
   for (const s of TMT_ALL_SERVERS) {
     const g = client.guilds.cache.get(s.guildId);
@@ -108,6 +108,7 @@ async function buildProfile(client, robloxId) {
     const m = await g.members.fetch(discordId).catch(() => null);
     if (!m) continue;
     if (!out.discordAd) out.discordAd = m.user.username;
+    if (m.premiumSince) out.booster = true; // oyunda isim etiketinde BOOSTER ayrıcalığı
     if (s.guildId === TMT_MAIN_GUILD_ID) { out.sunucuda = true; continue; }
     if (s.category === 'birim' || s.category === 'brans' || s.category === 'akademi' || s.category === 'departman') {
       out.birimler.push({ ad: s.name, rol: m.roles.highest?.id !== g.id ? m.roles.highest.name : 'Üye' });
