@@ -113,6 +113,11 @@ async function buildProfile(client, robloxId) {
       out.birimler.push({ ad: s.name, rol: m.roles.highest?.id !== g.id ? m.roles.highest.name : 'Üye' });
     }
   }
+  try {
+    const kariyer = await require('./tmtKariyerService').buildKariyerSummary(client, robloxId);
+    out.kariyer = kariyer;
+    out.idariKurul = kariyer.idariKurul;
+  } catch (_) { /* kariyer özeti isteğe bağlı */ }
   return out;
 }
 
@@ -351,6 +356,9 @@ function buildRouter() {
     await ch.send({ content: satirlar.join('\n').slice(0, 1990), allowedMentions: { parse: [] } }).catch(() => null);
     res.json({ ok: true });
   });
+
+  // ── XP + Para + Kariyer + İdari Kurul köprüsü ──
+  require('./tmtKariyerService').mountRoutes(router, { checkKey, client });
 
   return router;
 }

@@ -33,7 +33,8 @@ function buildSlashCommand() {
   const grp = (o, req = false) => o.setName('grup').setDescription('Roblox grubu (varsayılan: TMT ana grup)').setRequired(req).addChoices(...groupChoices);
   const brn = (o, req = true) => o.setName('grup').setDescription('Branş grubu').setRequired(req).addChoices(...branchChoices);
 
-  return require('./tmtMadalyaService').addSlashGroup(new SlashCommandBuilder()
+  return require('./tmtKariyerService').addSlashGroup(
+    require('./tmtMadalyaService').addSlashGroup(new SlashCommandBuilder()
     .setName('tmt')
     .setDescription('TMT yönetim komutları')
     .setDMPermission(false)
@@ -80,7 +81,7 @@ function buildSlashCommand() {
       .addSubcommand((s) => s.setName('sorgu').setDescription('Kişinin TMT sunucularındaki banlarını ve sicilini gösterir')
         .addUserOption((o) => o.setName('kisi').setDescription('Discord kullanıcısı (ID de yazılabilir)').setRequired(true)))
       .addSubcommand((s) => s.setName('sifirla').setDescription('Kişinin bottaki TMT ceza kayıtlarını sıfırlar (banları kaldırmaz)')
-        .addUserOption((o) => o.setName('kisi').setDescription('Discord kullanıcısı').setRequired(true)))));
+        .addUserOption((o) => o.setName('kisi').setDescription('Discord kullanıcısı').setRequired(true))))));
 }
 
 // ─── Yanıt yardımcıları ──────────────────────────────────────────────────────
@@ -311,6 +312,8 @@ const HANDLERS = {
 
 // /tmt madalya ver | liste (oyuna Open Cloud ile gider)
 Object.assign(HANDLERS, require('./tmtMadalyaService').buildHandlers({ reply, replyOk, replyErr, card, game, userLine }));
+// /tmt kariyer bak | ekle | siralama (XP, Para, Kariyer + İdari Kurul entegrasyonu)
+Object.assign(HANDLERS, require('./tmtKariyerService').buildHandlers({ reply, replyOk, replyErr, card, game, userLine }));
 
 async function shift(i, dir) {
   if (!(await canManageRanks(i))) return replyErr(i, 'Rütbe işlemleri için **Rolleri Yönet** yetkisi gerekir.');
@@ -358,6 +361,7 @@ async function handleComponent(interaction) {
 
 function handleMessage(message) {
   require('./tmtMadalyaService').trackMessage(message); // oyundaki Kariyer > Profil aktifliği
+  require('./tmtKariyerService').trackIdariReport(message); // İdari Kurul raporlarından sessiz XP/Para/Kariyer ödülü
   return mod.handleTmtPrefixMessage(message);
 }
 
