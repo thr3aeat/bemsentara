@@ -354,6 +354,7 @@ async function handleComponent(interaction) {
     if (await require('./tmtAbuseWatchGuard').handleComponent(interaction)) return true;
     if (await require('./tmtFaTicketService').handleComponent(interaction)) return true;
     if (await handleBugFixFeedback(interaction)) return true;
+    if (await handleV05Feedback(interaction)) return true;
     if (await handleTmtOathButton(interaction)) return true;
     if (await appeal().handleAppealComponent(interaction)) return true;
     if (await game().handleGameBanComponent(interaction)) return true;
@@ -375,40 +376,146 @@ async function handleBugFixFeedback(interaction) {
   const fixed = cid.startsWith('tmtx_b_bugfix_');
   const parts = cid.replace(/^tmtx_b_bug(fix|stay)_/, '').split('_');
   const msgId = parts[0];
+  const idxTag = parts[1] ? `#${parts[1]} ` : '';
   const bugChannelId = '1579259781468786911';
 
   await interaction.deferUpdate().catch(() => {});
+  let deleted = false;
   if (fixed) {
-    let deleted = false;
     try {
       const ch = await interaction.client.channels.fetch(bugChannelId).catch(() => null);
       const m = ch && await ch.messages.fetch(msgId).catch(() => null);
       if (m) { await m.delete(); deleted = true; }
     } catch (_) {}
-    await interaction.editReply({
-      content: deleted
-        ? '✅ **Harika!** Bildirdiğin hata mesajı `#oyun-öneri-hata` kanalından silindi. Geri bildirimin için teşekkürler! :)'
-        : '✅ **Teşekkürler!** Hatanın çözüldüğü kaydedildi (mesaj zaten temizlenmiş). :)',
-      embeds: [],
-      components: [],
-    }).catch(() => {});
   } else {
     try {
       const ch = await interaction.client.channels.fetch(bugChannelId).catch(() => null);
       if (ch) {
         await ch.send({
-          content: `🔁 <@${interaction.user.id}> son güncelleme sonrası bildirdiği hatanın **hâlâ devam ettiğini** işaretledi (Mesaj: https://discord.com/channels/1546319697526390806/${bugChannelId}/${msgId}).`,
+          content: `🔁 <@${interaction.user.id}> **V.0.5** sonrası bildirdiği hata/önerinin **yapılmadığını / hâlâ devam ettiğini** işaretledi (Mesaj: https://discord.com/channels/1546319697526390806/${bugChannelId}/${msgId}).`,
           allowedMentions: { parse: [] },
         }).catch(() => {});
       }
     } catch (_) {}
+  }
+
+  // Çok satırlı DM'lerde yalnızca tıklanan maddenin satırını kilitle, diğer butonları ve V.0.5 yorum butonunu koru
+  const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+  const oldRows = interaction.message?.components || [];
+  if (oldRows.length > 1) {
+    const newRows = oldRows.map((row) => {
+      const rawComps = row.components || [];
+      const hit = rawComps.some((c) => {
+        const id = c.customId || c.data?.custom_id || '';
+        return id.startsWith(`tmtx_b_bugfix_${msgId}`) || id.startsWith(`tmtx_b_bugstay_${msgId}`);
+      });
+      if (hit) {
+        return new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`tmtx_b_bugdone_${msgId}`)
+            .setLabel(fixed ? `✅ ${idxTag}Yapıldı — Silindi` : `🔁 ${idxTag}Hâlâ Var Olarak İletildi`)
+            .setStyle(fixed ? ButtonStyle.Success : ButtonStyle.Secondary)
+            .setDisabled(true),
+        );
+      }
+      return ActionRowBuilder.from(row);
+    });
+    await interaction.editReply({ components: newRows }).catch(() => {});
+    await interaction.followUp({
+      content: fixed
+        ? (deleted
+          ? `✅ **Harika!** ${idxTag}mesajın \`#oyun-öneri-hata\` kanalından silindi. Teşekkürler! :)`
+          : `✅ **Teşekkürler!** ${idxTag}bildiriminin çözüldüğü kaydedildi (mesaj zaten temizlenmiş). :)`)
+        : `🔧 **Bilgi alındı!** ${idxTag}bildiriminin V.0.5'te hâlâ devam ettiği geliştirici ekibine iletildi.`,
+    }).catch(() => {});
+  } else {
     await interaction.editReply({
-      content: '🔧 **Bilgi alındı!** Hatanın devam ettiği geliştirici ekibine iletildi, en kısa sürede tekrar incelenecek.',
+      content: fixed
+        ? (deleted
+          ? '✅ **Harika!** Bildirdiğin hata/öneri mesajı `#oyun-öneri-hata` kanalından silindi. Geri bildirimin için teşekkürler! :)'
+          : '✅ **Teşekkürler!** Bildiriminin çözüldüğü kaydedildi (mesaj zaten temizlenmiş). :)')
+        : '🔧 **Bilgi alındı!** Bildiriminin V.0.5\'te hâlâ devam ettiği geliştirici ekibine iletildi, en kısa sürede tekrar incelenecek.',
       embeds: [],
       components: [],
     }).catch(() => {});
   }
   return true;
+}
+
+async function handleV05Feedback(interaction) {
+  const cid = String(interaction.customId || '');
+  const bugChannelId = '1579259781468786911';
+
+  if (interaction.isButton() && cid.startsWith('tmtx_b_v05fb')) {
+    const { ModalBuilder, ActionRowBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+    const modal = new ModalBuilder()
+      .setCustomId('tmtx_m_v05fb')
+      .setTitle('❄️ TMT V.0.5 Yorum & Geri Bildirim')
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('v05_yorum')
+            .setLabel('V.0.5’e girdin mi? Genel yorumun nedir?')
+            .setStyle(TextInputStyle.Paragraph)
+            .setPlaceholder('Örn: Girdim, yeni harita ve kış teması çok güzel ama...')
+            .setRequired(true)
+            .setMaxLength(800),
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('v05_hatalar')
+            .setLabel('V.0.5’te gördüğün yeni hatalar (varsa)')
+            .setStyle(TextInputStyle.Paragraph)
+            .setPlaceholder('Örn: Şu kapı açılmıyor, mobilde şu buton görünmüyor...')
+            .setRequired(false)
+            .setMaxLength(800),
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('v05_degisiklik')
+            .setLabel('Yapılması veya silinmesi gerekenler (varsa)')
+            .setStyle(TextInputStyle.Paragraph)
+            .setPlaceholder('Örn: Şu özellik eklensin, şu şey kaldırılsın/düzeltilsin...')
+            .setRequired(false)
+            .setMaxLength(800),
+        ),
+      );
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  if (interaction.isModalSubmit() && cid === 'tmtx_m_v05fb') {
+    await interaction.deferReply({ flags: 64 }).catch(() => {});
+    const yorum = (interaction.fields.getTextInputValue('v05_yorum') || '').trim();
+    const hatalar = (interaction.fields.getTextInputValue('v05_hatalar') || '').trim();
+    const degisiklik = (interaction.fields.getTextInputValue('v05_degisiklik') || '').trim();
+
+    const blocks = [
+      C.text(`## ❄️ TMT V.0.5 Oyuncu Geri Bildirimi\n-# Gönderen: <@${interaction.user.id}> (\`${interaction.user.username}\`)`),
+      C.separator(true),
+      C.text(`**💬 V.0.5 Yorumu:**\n${yorum}`),
+    ];
+    if (hatalar) blocks.push(C.text(`**🐛 Görülen Hatalar:**\n${hatalar}`));
+    if (degisiklik) blocks.push(C.text(`**🛠️ Yapılması / Silinmesi Gerekenler:**\n${degisiklik}`));
+
+    try {
+      const ch = await interaction.client.channels.fetch(bugChannelId).catch(() => null);
+      if (ch) {
+        await ch.send({
+          flags: C.FLAGS,
+          components: [C.container(blocks)],
+          allowedMentions: { parse: [] },
+        });
+      }
+    } catch (_) {}
+
+    await interaction.editReply({
+      content: '✅ **TMT V.0.5 geri bildirimin `#oyun-öneri-hata` kanalına ve geliştirici ekibine iletildi!** Katkın için çok teşekkürler! 🫡🇹🇷',
+    }).catch(() => {});
+    return true;
+  }
+
+  return false;
 }
 
 async function handleTmtOathButton(interaction) {
