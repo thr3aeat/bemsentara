@@ -350,6 +350,7 @@ async function handleComponent(interaction) {
     if (await require('./tmtAbuseWatchGuard').handleComponent(interaction)) return true;
     if (await require('./tmtFaTicketService').handleComponent(interaction)) return true;
     if (await handleBugFixFeedback(interaction)) return true;
+    if (await handleTmtOathButton(interaction)) return true;
     if (await appeal().handleAppealComponent(interaction)) return true;
     if (await game().handleGameBanComponent(interaction)) return true;
   } catch (err) {
@@ -403,6 +404,43 @@ async function handleBugFixFeedback(interaction) {
       components: [],
     }).catch(() => {});
   }
+  return true;
+}
+
+async function handleTmtOathButton(interaction) {
+  if (!interaction.isButton()) return false;
+  const cid = String(interaction.customId || '');
+  if (!cid.startsWith('tmtx_b_soz_')) return false;
+
+  const tag = cid.slice('tmtx_b_soz_'.length) || 'genel';
+  await interaction.deferUpdate().catch(() => {});
+
+  const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+  const doneRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`tmtx_b_soz_ok_${tag}`)
+      .setLabel('✅ Söz Verildi — TMT Ailesi Omuz Omuza 🫡')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(true),
+  );
+
+  await interaction.editReply({ components: [doneRow] }).catch(() => {});
+  await interaction.followUp({
+    content: '🫡 **Sözün kaydedildi ve Eko Paşa’ya iletildi!**\nAktif kalıp TMT’nin zor anında omuz omuza durduğun için çok teşekkürler — birlikte çok daha güçlüyüz! 🇹🇷',
+  }).catch(() => {});
+
+  const who = `<@${interaction.user.id}> (\`${interaction.user.username}\`)`;
+  const note = `🤝 **TMT Bağlılık & Aktiflik Sözü Verildi!**\n• **Personel:** ${who}\n• **Alan:** \`${tag}\`\n• **Mesaj:** Aktif kalacağına ve TMT’nin zor anında yanında olacağına söz verdi. 🫡`;
+
+  try {
+    const eko = await interaction.client.users.fetch('1031620522406072350').catch(() => null);
+    if (eko) await eko.send({ content: note }).catch(() => {});
+  } catch (_) {}
+  try {
+    const ch = await interaction.client.channels.fetch('1579259673536897166').catch(() => null);
+    if (ch) await ch.send({ content: note, allowedMentions: { parse: [] } }).catch(() => {});
+  } catch (_) {}
+
   return true;
 }
 
