@@ -57,15 +57,6 @@ const TMT_SUB_SERVERS = [
     description: 'Ordu içi disiplin, düzen ve askeri kolluk.',
   },
   {
-    guildId: '1582818230295076946',
-    name: 'Foreign Affairs (Dışişleri Bakanlığı)',
-    category: 'brans',
-    robloxGroupId: 35528574,
-    verifyChannelId: '1582818232031641857',
-    inviteUrl: 'https://discord.gg/4fccmnshE',
-    description: 'Müttefiklik, diplomasi ve dış ilişkiler.',
-  },
-  {
     guildId: '1517157678495830118',
     name: 'Özel Kuvvetler Komutanlığı',
     category: 'brans',
@@ -247,7 +238,25 @@ const TMT_SUB_SERVERS = [
     inviteUrl: 'https://discord.gg/E4TVncuCY',
   },
 
-  // ── 4) Departmanlar, Disiplin & Yönetim Kurulları (Ana TMT Grubu: 11517908) ──
+  // ── 4) Departmanlar, Disiplin & Yönetim Kurulları ──
+  {
+    guildId: '1585961402122768427',
+    name: 'Foreign Affairs (Dışişleri Bakanlığı)',
+    category: 'departman',
+    robloxGroupId: 35528574,
+    verifyChannelId: null,
+    inviteUrl: 'https://discord.gg/GkhFgT27qW',
+    description: 'Müttefiklik, diplomasi ve dış ilişkiler departmanı.',
+  },
+  {
+    guildId: '1582818230295076946',
+    name: 'Foreign Affairs (Eski)',
+    category: 'departman',
+    robloxGroupId: 35528574,
+    verifyChannelId: '1582818232031641857',
+    inviteUrl: 'https://discord.gg/4fccmnshE',
+    hideFromGuide: true,
+  },
   {
     guildId: '1566560183835173096',
     name: 'Güvenlik İstihbaratı Başkanlığı',
