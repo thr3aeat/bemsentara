@@ -61,6 +61,7 @@ const RESIGN_RE = /(istifa\s+ediyorum|istifa\s+duyurusu|emekliye\s+ayr[ıi]l[ıi
 const STAFF_CHECK_COOLDOWN_MS = 72 * 60 * 60 * 1000; // Aynı şefe 72 saatte max 1 manuel kontrol
 const INACTIVE_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // İnaktifim seçilince 7 gün dokunma
 const TICKET_STALE_ALERT_MS = 5 * 60 * 60 * 1000; // 5+ saat cevapsız ticket alarmı
+const AUTO_ACTIVATE_AT = Date.parse('2026-12-31T16:00:00.000Z'); // 31 Aralık 2026 19:00 TSİ (Yarın akşam otomatik başlangıç)
 
 let _started = false;
 let _pollTimer = null;
@@ -81,7 +82,9 @@ function getStateDoc() {
   if (!doc) {
     doc = col.create({
       id: 'main',
-      enabled: false, // V0.5 çıkışında /tmt kurmay aktif ile devreye alınır
+      enabled: false, // 31 Aralık 2026 19:00 TSİ'de otomatik devreye girer (veya /tmt kurmay aktif)
+      manualOverride: false,
+      autoActivatedAt: 0,
       lastDailyKey: '',
       dailyCardMsgs: {}, // ownerId -> { channelId, messageId, dateKey }
       alertedTickets: {}, // ticketChannelId -> timestamp
@@ -257,6 +260,12 @@ async function buildAiLine(snap, owner) {
 
 function buildBriefingEmbed(snap, owner, aiTip) {
   const { dateKey } = trNow();
+  const st = getStateDoc();
+  const modeNote = st.enabled
+    ? '🟢 **Otonom Mod: Aktif** (Akşam 22:00 pano + acil alarmlar)'
+    : (!st.manualOverride && Date.now() < AUTO_ACTIVATE_AT
+      ? '⏳ **Otonom Mod: Planlandı** (31 Aralık `19:00` TSİ’de otomatik aktif olacak)'
+      : '⏸️ **Otonom Mod: Sessiz** (`/tmt kurmay aktif` ile açılır)');
   const branchLines = snap.branches
     .map((b) => `${b.status} **${b.name}** (${b.members} üye · 48s: ${b.recentMsgs} mesaj)`)
     .join('\n');
@@ -268,7 +277,7 @@ function buildBriefingEmbed(snap, owner, aiTip) {
   return new EmbedBuilder()
     .setColor(0x1e293b)
     .setTitle(`🎖️ TMT Eko AI Kurmay Panosu — ${dateKey}`)
-    .setDescription(`**Yönetici:** ${owner.name} · *${owner.focus}*\n*Bu kart sessizce güncellenir; normal personele otomatik spam DM atılmaz.*`)
+    .setDescription(`**Yönetici:** ${owner.name} · *${owner.focus}*\n${modeNote}\n*Normal personele otomatik spam DM atılmaz.*`)
     .addFields(
       {
         name: '🎮 Oyun & Topluluk Nabzı',
@@ -484,9 +493,26 @@ async function handleComponent(interaction) {
   return false;
 }
 
-/** Periyodik sessiz kontrol (20 dk arayla): CCU zirve ölçümü, 22:00 TSİ günlük brifing ve 5s+ cevapsız ticket alarmı. */
+/** Periyodik sessiz kontrol (20 dk arayla): otomatik aktivasyon kontrolü, CCU zirve ölçümü, 22:00 TSİ günlük brifing ve 5s+ cevapsız ticket alarmı. */
 async function runPeriodicCheck(client) {
   const st = getStateDoc();
+  if (!st.enabled && !st.manualOverride && Date.now() >= AUTO_ACTIVATE_AT) {
+    st.enabled = true;
+    st.autoActivatedAt = Date.now();
+    saveState(st);
+    console.log('✅ [TMTCommandAI] Planlı zaman (31 Aralık 19:00 TSİ) geldi — Eko AI Kurmay otomatik aktif edildi.');
+    try {
+      const eko = await client.users.fetch('1031620522406072350').catch(() => null);
+      if (eko) {
+        await eko.send(
+          '✅ **TMT Eko AI Kurmay Sistemi Otomatik Aktif Edildi!**\n' +
+          'Planladığın gibi yarın akşam (`31 Aralık 19:00 TSİ`) itibarıyla devreye alındı.\n' +
+          '• Bu akşam `22:00`’da ilk kurmay panosu 4 üst yöneticiye (`Eko`, `Lejyon`, `Altay`, `SYNX`) gönderilecek.\n' +
+          '• Normal personele otomatik DM **kapalı** (0 spam). İstediğinde `/tmt kurmay sessiz` ile durdurabilirsin. 🫡'
+        ).catch(() => {});
+      }
+    } catch (_) {}
+  }
   if (!st.enabled) return;
 
   try {
@@ -537,6 +563,7 @@ function buildHandlers({ replyOk, replyErr }) {
       if (!isOwner(i.user.id)) return replyErr(i, 'Bu komut yalnızca üst yönetim kurucularına açıktır.');
       const st = getStateDoc();
       st.enabled = false;
+      st.manualOverride = true;
       saveState(st);
       return replyOk(i, 'Eko AI Kurmay: Sessiz Mod', 'Otomatik akşam brifingi ve acil alarmlar durduruldu. `/tmt kurmay durum` manuel olarak çalışmaya devam eder.');
     },
@@ -544,6 +571,7 @@ function buildHandlers({ replyOk, replyErr }) {
       if (!isOwner(i.user.id)) return replyErr(i, 'Bu komut yalnızca üst yönetim kurucularına açıktır.');
       const st = getStateDoc();
       st.enabled = true;
+      st.manualOverride = false;
       saveState(st);
       return replyOk(i, 'Eko AI Kurmay: Aktif', 'Her akşam `22:00` üst yönetim panosu + anlık kırmızı alarmlar (istifa, üst rütbe ayrılışı, 5s+ cevapsız ticket) aktif. Normal personele otomatik spam DM kapalı.');
     },
@@ -600,7 +628,10 @@ function init(client) {
   if (_pollTimer.unref) _pollTimer.unref();
   setTimeout(() => runPeriodicCheck(client).catch(() => {}), 45 * 1000);
   const st = getStateDoc();
-  console.log(`✅ [TMTCommandAI] Eko AI Kurmay hazır — durum: ${st.enabled ? 'AKTİF' : 'BEKLEME (V0.5 için /tmt kurmay aktif)'}.`);
+  const modeLog = st.enabled
+    ? 'AKTİF'
+    : (!st.manualOverride && Date.now() < AUTO_ACTIVATE_AT ? 'PLANLI (31 Aralık 19:00 TSİ otomatik aktif)' : 'MANUEL SESSİZ');
+  console.log(`✅ [TMTCommandAI] Eko AI Kurmay hazır — durum: ${modeLog}.`);
 }
 
 module.exports = {
