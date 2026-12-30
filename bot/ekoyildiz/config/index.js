@@ -45,7 +45,7 @@ module.exports = {
   // Monitored Endpoints
   MONITORED_SERVICES: [
     { name: 'EkoYıldız Ana Site', url: MAIN_SITE_URL },
-    { name: 'BEM Render App', url: 'https://bem-zze4.onrender.com' }
+    { name: 'BEM Render App', url: 'https://bem-jnpe.onrender.com' }
   ],
 
   // Monitoring Interval (1 hour in milliseconds)

@@ -289,7 +289,7 @@ function startServer(client) {
       <div class="monitor-item">
         <div>
           <div class="monitor-name">BEM Render App</div>
-          <div class="monitor-url">https://bem-zze4.onrender.com</div>
+          <div class="monitor-url">https://bem-jnpe.onrender.com</div>
         </div>
         <div class="badge-status ${render ? (render.ok ? 'badge-ok' : 'badge-err') : 'badge-ok'}">
           ${render ? (render.ok ? `🟢 AKTİF (${render.duration}ms)` : '🔴 HATA') : '🟢 AKTİF'}
