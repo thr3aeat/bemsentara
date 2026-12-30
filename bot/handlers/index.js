@@ -39,7 +39,7 @@ const botFriendTracker = new Map();
 function initializeDiscordHandlers(client) {
   // Intercept and patch interaction replies to avoid ephemeral deprecation warnings
   try {
-    const { CommandInteraction, MessageComponentInteraction, ModalSubmitInteraction, MessageFlags, ChannelType } = require("discord.js");
+    const { CommandInteraction, MessageComponentInteraction, ModalSubmitInteraction, MessageFlags, MessageFlagsBitField, ChannelType } = require("discord.js");
     const EphemeralFlag = MessageFlags?.Ephemeral ?? 64;
 
     const patchInteractionOptions = (options) => {
@@ -68,6 +68,8 @@ function initializeDiscordHandlers(client) {
             if (this.replied) return this.followUp(options);
             if (this.deferred) {
               const { flags, ...rest } = options || {};
+              // Components V2 bayrağı düzenlemede de gerekli; diğerleri (gizli vb.) editReply'da geçersiz
+              if (new MessageFlagsBitField(flags ?? 0).has(MessageFlags.IsComponentsV2)) rest.flags = MessageFlags.IsComponentsV2;
               return this.editReply(rest);
             }
             return origReply.call(this, options);
@@ -4427,13 +4429,28 @@ function initializeDiscordHandlers(client) {
   });
 
   client.on("interactionCreate", async (interaction) => {
-    // ── TMT transfer formu: HER ŞEYDEN ÖNCE aç (Discord form için 3 sn tanır; veritabanı beklenmez).
-    // İki bot örneği aynı anda denerse ikincisinin hatası (zaten yanıtlandı) sessizce yok sayılır.
+    const receivedAt = Date.now(); // emniyet ağı süresi, sahiplenme beklemesi dahil buradan sayılır
+    // ── Modal açan kritik TMT butonları: HER ŞEYDEN ÖNCE aç (Discord form için 3 sn tanır; DB beklenmez).
+    // İki bot örneği aynı anda denerse ikincisinin hatası (40060/10062) sessizce yok sayılır.
     if (interaction.isButton() && interaction.customId === "tmt_transfer_open") {
       return require("../services/tmtTransferService").showTransferModal(interaction)
         .catch(err => {
-          if (err?.code === 40060 || err?.code === 10062) return; // başka örnek açtı / süre doldu
+          if (err?.code === 40060 || err?.code === 10062) return;
           console.error("[TMTTransfer] form açılamadı:", err?.code, err?.message);
+        });
+    }
+    if (interaction.isButton() && interaction.customId.startsWith("tmtx_b_v05fb")) {
+      return require("../services/tmtSystem").handleComponent(interaction)
+        .catch(err => {
+          if (err?.code === 40060 || err?.code === 10062) return;
+          console.error("[TMTV05FB] form açılamadı:", err?.code, err?.message);
+        });
+    }
+    if (interaction.isButton() && (interaction.customId.startsWith("tmt_tr_accept_") || interaction.customId.startsWith("tmt_tr_reject_"))) {
+      return require("../services/tmtTransferFlowService").handleButton(interaction)
+        .catch(err => {
+          if (err?.code === 40060 || err?.code === 10062) return;
+          console.error("[TMTTransfer] karar formu açılamadı:", err?.code, err?.message);
         });
     }
 
@@ -4441,7 +4458,36 @@ function initializeDiscordHandlers(client) {
     const { claimInteraction } = require("../services/interactionClaimService");
     if (!(await claimInteraction(interaction))) return;
 
+    // ── Tüm TMT tmtx_* buton/formları: DB OHAL zincirine girmeden anında işle (3 sn timeout önleme) ──
+    if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId?.startsWith("tmtx_")) {
+      return require("../services/tmtSystem").handleComponent(interaction)
+        .catch(err => {
+          if (err?.code === 40060 || err?.code === 10062) return;
+          console.error("[TMTSystem]", interaction.customId, err?.code, err?.message);
+        });
+    }
+
     global.lastInteraction = interaction;
+
+    // Uzun kontrol zincirine girmeden hemen onayla: destek/transfer formları ve kendi gizli yanıtını
+    // veren butonlar. Hepsi zaten gizli "düşünüyor" yanıtını düzenleyerek sonuç gösterir.
+    const { needsInstantAck } = require("../services/instantAck");
+    if (needsInstantAck(interaction)) {
+      await interaction.deferReply({ flags: 64 }).catch(err => {
+        console.warn(`[InstantAck] ${interaction.customId}:`, err?.code || err?.message);
+      });
+    }
+
+    // Transfer yetkilisi butonları ve formları (Kabul / Red / Rütbe Verildi)
+    if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId.startsWith("tmt_tr_")) {
+      const flow = require("../services/tmtTransferFlowService");
+      return (interaction.isButton() ? flow.handleButton(interaction) : flow.handleModal(interaction)).catch(async err => {
+        console.error("[TMTTransfer]", interaction.customId, err?.code, err?.message);
+        if (err?.code === 10062 || err?.code === 40060) return;
+        const msg = { content: "❌ İşlem tamamlanamadı, lütfen tekrar dene." };
+        await (interaction.deferred || interaction.replied ? interaction.followUp({ ...msg, ephemeral: true }) : interaction.reply({ ...msg, ephemeral: true })).catch(() => {});
+      });
+    }
 
     // Web destek talebi mod dönüştürme (DM'de gelir, sunucu ara katmanlarına uğramaz)
     if (interaction.isButton() && interaction.customId.startsWith("wtb_mode:")) {
@@ -4509,7 +4555,7 @@ function initializeDiscordHandlers(client) {
         if (interaction.deferred || interaction.replied || interaction._ackInFlight) return;
         interaction._deferPromise = interaction.deferReply({ flags: 64 }).catch(() => {});
         interaction._deferPromise.then(() => { interaction._deferSettled = true; });
-      }, 2000);
+      }, Math.max(0, 1500 - (Date.now() - receivedAt)));
       modalDeferTimer.unref?.();
     }
     if (interaction.isRepliable() && !interaction.isModalSubmit()) {
@@ -4547,11 +4593,12 @@ function initializeDiscordHandlers(client) {
                                customId.startsWith('ticket_add_note_') ||
                                customId.startsWith('rate_ticket_') ||
                                customId.startsWith('tmt_tr_') ||
+                               customId.startsWith('tmtx_b_v05fb') ||
                                customId.startsWith('tmtx_m_');
             
             if (!opensModal) {
               // Kendi gizli (ephemeral) yanıtını veren butonlar: deferUpdate panel mesajının üstüne yazdırır.
-              const EPHEMERAL_REPLY_BUTTONS = new Set(['verify_button']);
+              const EPHEMERAL_REPLY_BUTTONS = new Set(['verify_button', 'authorize_button']);
               const isEphemeralReplyBtn = EPHEMERAL_REPLY_BUTTONS.has(customId) ||
                 customId.startsWith('ticket_staff_panel_') ||
                 customId.startsWith('guild_support_account_status') ||
@@ -4575,7 +4622,7 @@ function initializeDiscordHandlers(client) {
             }
           }
         } catch (_) {}
-      }, 1800);
+      }, Math.max(0, 1500 - (Date.now() - receivedAt)));
     }
 
     try {

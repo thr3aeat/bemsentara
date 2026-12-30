@@ -115,38 +115,62 @@ function getOrCreateRecord(robloxId, discordId = null) {
   return rec;
 }
 
-// ─── İdari Kurul Salt-Okunur Rol / Tabur / Madalya Tespiti ───────────────────
+// ─── İdari Kurul Salt-Okunur Rol / Tabur / Madalya Tespiti (TTL önbellekli) ──
+
+const IDARI_CACHE = new Map(); // discordId -> { exp, val }
+const IDARI_CACHE_MS = 3 * 60 * 1000;
+const USER_LINK_CACHE = new Map(); // robloxId -> { exp, discordId }
+const USER_LINK_CACHE_MS = 3 * 60 * 1000;
+
+async function resolveDiscordIdCached(robloxId) {
+  const key = String(robloxId);
+  const now = Date.now();
+  const hit = USER_LINK_CACHE.get(key);
+  if (hit && hit.exp > now) return hit.discordId;
+  const User = require('../../models/User');
+  const u = await User.findOne({ robloxId: key }).catch(() => null);
+  const discordId = u?.discordId ? String(u.discordId) : null;
+  if (USER_LINK_CACHE.size > 500) USER_LINK_CACHE.clear();
+  USER_LINK_CACHE.set(key, { exp: now + USER_LINK_CACHE_MS, discordId });
+  return discordId;
+}
 
 async function inspectIdariKurul(client, discordId) {
   const empty = { uye: false, rol: null, tabur: null, madalyalar: [] };
   if (!client || !discordId) return empty;
+  const key = String(discordId);
+  const now = Date.now();
+  const cached = IDARI_CACHE.get(key);
+  if (cached && cached.exp > now) return cached.val;
+
   const g = client.guilds.cache.get(IDARI_KURUL_GUILD_ID);
   if (!g) return empty;
-  const m = await g.members.fetch(String(discordId)).catch(() => null);
-  if (!m) return empty;
-
-  const roles = [...m.roles.cache.values()].filter((r) => r.id !== g.id).sort((a, b) => b.position - a.position);
-  const highest = roles[0]?.name || 'Üye';
-  const taburRole = roles.find((r) => /tabur\s*[1-4]|genelkurmay|yüksek asker[iî]\s*ş[uû]ra|yaş|stajyer/i.test(r.name));
-  const madalyalar = roles
-    .filter((r) => /madalya|nişan|belge|üstün|liyakat|onur/i.test(r.name))
-    .map((r) => r.name)
-    .slice(0, 8);
-
-  return {
-    uye: true,
-    rol: highest,
-    tabur: taburRole ? taburRole.name : null,
-    madalyalar,
-  };
+  const m = g.members.cache.get(key) || await g.members.fetch(key).catch(() => null);
+  let val = empty;
+  if (m) {
+    const roles = [...m.roles.cache.values()].filter((r) => r.id !== g.id).sort((a, b) => b.position - a.position);
+    const highest = roles[0]?.name || 'Üye';
+    const taburRole = roles.find((r) => /tabur\s*[1-4]|genelkurmay|yüksek asker[iî]\s*ş[uû]ra|yaş|stajyer/i.test(r.name));
+    const madalyalar = roles
+      .filter((r) => /madalya|nişan|belge|üstün|liyakat|onur/i.test(r.name))
+      .map((r) => r.name)
+      .slice(0, 8);
+    val = {
+      uye: true,
+      rol: highest,
+      tabur: taburRole ? taburRole.name : null,
+      madalyalar,
+    };
+  }
+  if (IDARI_CACHE.size > 500) IDARI_CACHE.clear();
+  IDARI_CACHE.set(key, { exp: now + IDARI_CACHE_MS, val });
+  return val;
 }
 
 // ─── Birleşik Kariyer Özeti ──────────────────────────────────────────────────
 
 async function buildKariyerSummary(client, robloxId) {
-  const User = require('../../models/User');
-  const u = await User.findOne({ robloxId: String(robloxId) });
-  const discordId = u?.discordId ? String(u.discordId) : null;
+  const discordId = await resolveDiscordIdCached(robloxId);
   const rec = getOrCreateRecord(robloxId, discordId);
   const lvl = calcLevel(rec.xp);
   const idariKurul = await inspectIdariKurul(client, discordId);
@@ -393,11 +417,10 @@ function mountRoutes(router, { checkKey, client }) {
     const id = String(k.robloxId || k.userId || '');
     if (!/^\d{1,20}$/.test(id)) return res.status(400).json({ error: 'geçersiz robloxId' });
     try {
-      const User = require('../../models/User');
-      const u = await User.findOne({ robloxId: id });
+      const discordId = await resolveDiscordIdCached(id);
       const result = applyDelta({
         robloxId: id,
-        discordId: u?.discordId || null,
+        discordId,
         xpDelta: k.xpDelta,
         paraDelta: k.paraDelta,
         kariyerDelta: k.kariyerDelta,

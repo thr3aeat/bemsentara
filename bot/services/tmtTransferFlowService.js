@@ -86,11 +86,8 @@ async function handleButton(interaction) {
   if (!canManage(interaction.member)) {
     return interaction.reply({ content: '❌ Bu işlemi yalnızca **Transfer Yetkilisi** yapabilir.', ephemeral: true });
   }
-  const ticket = await loadTicket(ticketId);
-  if (!ticket || !tmtCfg().isTransferTicket(ticket)) {
-    return interaction.reply({ content: '❌ Transfer başvurusu bulunamadı.', ephemeral: true });
-  }
 
+  // Modal açan butonlarda MongoDB bekleme (Discord 3 sn zaman aşımını önler); ticket doğrulaması handleModal içinde yapılır.
   if (kind === 'accept') {
     const modal = new ModalBuilder().setCustomId(MODAL.accept + ticketId).setTitle('Transferi Kabul Et')
       .addComponents(
@@ -112,10 +109,15 @@ async function handleButton(interaction) {
           .setPlaceholder('Somut ve kibar bir gerekçe yazın. "Öyle" gibi cevaplar kabul edilmez.')
           .setRequired(true).setMinLength(20).setMaxLength(800)),
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('next')
-          .setLabel('Ne yaparsa tekrar başvurabilir? (isteğe bağlı)').setStyle(TextInputStyle.Paragraph)
+          .setLabel('Tekrar başvuru için ne yapmalı? (opsiyonel)').setStyle(TextInputStyle.Paragraph)
           .setRequired(false).setMaxLength(400)),
       );
     return interaction.showModal(modal);
+  }
+
+  const ticket = await loadTicket(ticketId);
+  if (!ticket || !tmtCfg().isTransferTicket(ticket)) {
+    return interaction.reply({ content: '❌ Transfer başvurusu bulunamadı.', ephemeral: true });
   }
 
   // ranked
@@ -147,8 +149,10 @@ async function handleModal(interaction) {
   if (!canManage(interaction.member)) {
     return interaction.reply({ content: '❌ Bu işlemi yalnızca **Transfer Yetkilisi** yapabilir.', ephemeral: true });
   }
+  // Karar mesajını başvuran da görecek: herkese açık beklet (3 sn sınırı)
+  await interaction.deferReply();
   const ticket = await loadTicket(ticketId);
-  if (!ticket) return interaction.reply({ content: '❌ Transfer başvurusu bulunamadı.', ephemeral: true });
+  if (!ticket) return interaction.editReply({ content: '❌ Transfer başvurusu bulunamadı.' });
 
   if (!ticket.claimedBy) {
     ticket.claimedBy = interaction.user.id;
@@ -165,7 +169,7 @@ async function handleModal(interaction) {
     ticket.acceptedAt = new Date();
     ticket.acceptedBy = interaction.user.id;
     await ticket.save();
-    await interaction.reply({
+    await interaction.editReply({
       embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle('✅ Transfer başvurun kabul edildi')
         .setDescription(
           `Merhaba <@${ticket.userId}>, başvurunu inceledik ve **kabul ettik**. 🎉\n\n` +
@@ -184,7 +188,7 @@ async function handleModal(interaction) {
     ticket.rejectedBy = interaction.user.id;
     ticket.rejectReason = reason;
     await ticket.save();
-    await interaction.reply({
+    await interaction.editReply({
       embeds: [new EmbedBuilder().setColor(0xe67e22).setTitle('Transfer başvurun hakkında')
         .setDescription(
           `Merhaba <@${ticket.userId}>, başvurunu dikkatle inceledik; ne yazık ki bu sefer **olumlu sonuçlandıramadık**.\n\n` +

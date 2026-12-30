@@ -93,20 +93,40 @@ function activityOf(discordId) {
   return { sonMesaj: last ? Math.floor(last / 1000) : null, mesaj7g, aktif: last > 0 && Date.now() - last < AKTIF_GUN * 86400000 };
 }
 
-// ─── Profil ──────────────────────────────────────────────────────────────────
+// ─── Profil (60 sn TTL önbellekli + paralel cache-first üye taraması) ────────
+
+const PROFILE_CACHE = new Map(); // robloxId -> { exp, val }
+const PROFILE_CACHE_MS = 60 * 1000;
 
 async function buildProfile(client, robloxId) {
+  const key = String(robloxId);
+  const now = Date.now();
+  const cached = PROFILE_CACHE.get(key);
+  if (cached && cached.exp > now) return cached.val;
+
   const User = require('../../models/User');
-  const u = await User.findOne({ robloxId: String(robloxId) });
-  if (!u?.discordId) return { bagli: false };
+  const u = await User.findOne({ robloxId: key });
+  if (!u?.discordId) {
+    const empty = { bagli: false };
+    if (PROFILE_CACHE.size > 500) PROFILE_CACHE.clear();
+    PROFILE_CACHE.set(key, { exp: now + 30 * 1000, val: empty });
+    return empty;
+  }
   const discordId = String(u.discordId);
   const out = { bagli: true, discordAd: u.discordUsername || null, sunucuda: false, booster: false, birimler: [], ...activityOf(discordId) };
   if (!client) return out;
-  for (const s of TMT_ALL_SERVERS) {
+  const results = await Promise.all(TMT_ALL_SERVERS.map(async (s) => {
     const g = client.guilds.cache.get(s.guildId);
-    if (!g) continue;
-    const m = await g.members.fetch(discordId).catch(() => null);
-    if (!m) continue;
+    if (!g) return null;
+    const m = g.members.cache.get(discordId) || await Promise.race([
+      g.members.fetch(discordId).catch(() => null),
+      new Promise((r) => setTimeout(() => r(null), 1500)),
+    ]);
+    return m ? { s, g, m } : null;
+  }));
+  for (const item of results) {
+    if (!item) continue;
+    const { s, g, m } = item;
     if (!out.discordAd) out.discordAd = m.user.username;
     // oyunda isim etiketinde BOOSTER ayrıcalığı: yalnız TMT ana sunucusuna takviye sayılır
     if (m.premiumSince && s.guildId === TMT_MAIN_GUILD_ID) out.booster = true;
@@ -120,6 +140,8 @@ async function buildProfile(client, robloxId) {
     out.kariyer = kariyer;
     out.idariKurul = kariyer.idariKurul;
   } catch (_) { /* kariyer özeti isteğe bağlı */ }
+  if (PROFILE_CACHE.size > 500) PROFILE_CACHE.clear();
+  PROFILE_CACHE.set(key, { exp: Date.now() + PROFILE_CACHE_MS, val: out });
   return out;
 }
 
