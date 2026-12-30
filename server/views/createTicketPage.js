@@ -782,6 +782,15 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
           catSelect.appendChild(o);
         });
         if (g.categories.some(c => c.key === prev)) catSelect.value = prev;
+        const helpBtn = document.getElementById('btn-ekoai-help');
+        const assistTitle = document.querySelector('.ekoai-assist-title');
+        if (guild === 'tmt') {
+          if (helpBtn) helpBtn.innerHTML = '<span>🤖 TMT Destek AI\\'dan Yardım Al</span>';
+          if (assistTitle) assistTitle.textContent = '🤖 TMT Destek AI Önerisi & Ön İnceleme';
+        } else {
+          if (helpBtn) helpBtn.innerHTML = '<span>🤖 EkoAI\\'dan Yardım Al</span>';
+          if (assistTitle) assistTitle.textContent = '🤖 EkoAI Önerisi & Özeti';
+        }
         onCategoryChanged();
       }
       let lastAIGeneratedText = '';
@@ -800,6 +809,7 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
       async function requestEkoAITicketHelp() {
         const box = document.getElementById('ekoai-assist-box');
         const content = document.getElementById('ekoai-assist-content');
+        const guild = document.getElementById('ticket-guild') ? document.getElementById('ticket-guild').value : 'eko';
         const cat = document.getElementById('ticket-category').value;
         const subj = document.getElementById('ticket-subject').value.trim();
         const desc = document.getElementById('ticket-description').value.trim();
@@ -807,7 +817,9 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
         const link = document.getElementById('rek-link') ? document.getElementById('rek-link').value.trim() : '';
 
         if (box) box.style.display = 'block';
-        if (content) content.textContent = 'EkoAI talebinizi inceliyor ve en uygun taslağı hazırlıyor...';
+        if (content) content.textContent = guild === 'tmt'
+          ? 'TMT Destek AI talebinizi ve kapanmış TMT ticket havuzunu inceliyor...'
+          : 'EkoAI talebinizi inceliyor ve en uygun taslağı hazırlıyor...';
 
         const promptSummary = 'Kategori: ' + cat +
           (cat === 'reklam' ? (' | Paket: ' + selectedPackageName + ' | Topluluk: ' + com + ' | Link: ' + link + ' | Ödeme: ' + selectedTicketPayment) : '') +
@@ -819,7 +831,14 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              question: 'Kullanıcının açmak istediği destek bileti için net ve özet bir kampanya/destek mesajı taslağı oluştur: ' + promptSummary
+              guild,
+              category: cat,
+              subject: subj,
+              description: desc,
+              mode: 'draft',
+              question: guild === 'tmt'
+                ? (subj || desc || ('TMT ' + cat + ' talebi için ön bilgi ve taslak'))
+                : ('Kullanıcının açmak istediği destek bileti için net ve özet bir kampanya/destek mesajı taslağı oluştur: ' + promptSummary)
             })
           });
           const data = await res.json();
@@ -835,10 +854,29 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
       }
 
       function fallbackEkoAITemplate() {
+        const guild = document.getElementById('ticket-guild') ? document.getElementById('ticket-guild').value : 'eko';
         const cat = document.getElementById('ticket-category').value;
         const content = document.getElementById('ekoai-assist-content');
         let text = '';
-        if (cat === 'reklam') {
+        if (guild === 'tmt') {
+          if (cat === 'transfer') {
+            text = 'Merhaba TMT Transfer Yetkilileri,\\n' +
+              'Roblox Kullanıcı Adım: [Kullanıcı Adın]\\n' +
+              'Eski Kamp & Rütbem: [Kamp Adı ve Rütbe — Max OF-9]\\n' +
+              'Eski Kamp Roblox Grup Linki: [Grup Linki]\\n' +
+              'Kanıt ekran görüntüsünü (SS) bilet açılınca kanala yükleyeceğim. TMT grubuna (11517908) katılma isteğimi gönderdim.';
+          } else if (cat === 'account') {
+            text = 'Merhaba TMT Yetkilileri,\\n' +
+              'Roblox Kullanıcı Adım: [Kullanıcı Adın]\\n' +
+              'Yaşadığım Rol/Hesap Sorunu: [/update denedim veya hesap aktarımı istiyorum — eski/yeni Roblox adımı belirtiyorum].\\n' +
+              'İnceleyip destek olabilirseniz sevinirim.';
+          } else {
+            text = 'Merhaba TMT Destek Ekibi,\\n' +
+              'Roblox Kullanıcı Adım: [Kullanıcı Adın]\\n' +
+              'Konu / Detay: [Yaşadığınız durumu ve varsa cihaz/kanıt bilgisini kısaca yazın].\\n' +
+              'İnceleyip dönüş yapabilirseniz sevinirim.';
+          }
+        } else if (cat === 'reklam') {
           text = 'Merhaba EkoYıldız Ekibi,\\n' +
             'Belirttiğim topluluk için ' + selectedPackageName + ' paketiniz kapsamında sponsorluk görüşmesi yapmak istiyorum. ' +
             'Ödememi ' + (selectedTicketPayment === 'papara' ? 'Papara (0 TL komisyon)' : 'İtemSatış (+5 TL işlem ücreti)') + ' yöntemiyle tamamlamayı planlıyorum. ' +
@@ -958,6 +996,14 @@ function renderCreateTicketPage(user, categories = [], initialQuery = {}) {
         if (pkgParam) {
           const card = document.querySelector('[data-pkg-id="' + pkgParam + '"]');
           if (card) card.click();
+        }
+
+        const initGuild = document.getElementById('ticket-guild') ? document.getElementById('ticket-guild').value : 'eko';
+        if (initGuild === 'tmt') {
+          const helpBtn = document.getElementById('btn-ekoai-help');
+          const assistTitle = document.querySelector('.ekoai-assist-title');
+          if (helpBtn) helpBtn.innerHTML = '<span>🤖 TMT Destek AI\\'dan Yardım Al</span>';
+          if (assistTitle) assistTitle.textContent = '🤖 TMT Destek AI Önerisi & Ön İnceleme';
         }
 
         onCategoryChanged();

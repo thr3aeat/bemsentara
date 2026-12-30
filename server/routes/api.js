@@ -9,12 +9,29 @@ router.get("/api/search", (req, res) => {
   res.json({ success: true, results: searchPublicContent(query) });
 });
 
-// ── EKOai Reklam ve Sponsorluk Danışmanı Chat API ──────────────────────────────
+// ── EKOai Reklam / TMT Ticket Öncesi Danışman Chat API ─────────────────────────
 router.post("/api/reklam/ekoai-chat", async (req, res) => {
   try {
-    const { question, history } = req.body || {};
+    const { question, history, guild, category, subject, description, mode } = req.body || {};
     if (!question || typeof question !== 'string' || !question.trim()) {
       return res.status(400).json({ success: false, error: "Lütfen geçerli bir soru yazın." });
+    }
+
+    if (String(guild || '').toLowerCase() === 'tmt') {
+      const { answerTmtPreTicketQuestion } = require("../services/ticketStaffAIService");
+      const result = await answerTmtPreTicketQuestion({
+        category: category || 'genel',
+        subject: subject || '',
+        description: description || '',
+        question,
+        mode: mode || 'assist',
+      });
+      return res.json({
+        success: true,
+        answer: result.answer,
+        matchedExamples: result.matchedExamples || 0,
+        timestamp: new Date().toISOString()
+      });
     }
 
     const { answerAdvertisingQuestion } = require("../services/reklamAIAssistantService");
@@ -399,8 +416,9 @@ router.post("/api/tickets", async (req, res) => {
     const { generateTicketId } = require("../../utils/ticketId");
     const { getDiscordClient } = require("../../bot/discordClient");
     const { sendTicketPanels, formatPanelError } = require("../../bot/services/ticketLifecycleService");
-    const { buildInitialTicketGreeting } = require("../services/ticketStaffAIService");
-    const initialGreeting = buildInitialTicketGreeting({ category: c, subject: s, description: d });
+    const { buildInitialTicketGreeting, getStaffDisplayName } = require("../services/ticketStaffAIService");
+    const staffLabel = getStaffDisplayName({ guildKey, category: c });
+    const initialGreeting = buildInitialTicketGreeting({ category: c, subject: s, description: d, guildKey });
     const ticketId = generateTicketId();
     const ticket = new Ticket({
       ticketId,
@@ -416,7 +434,7 @@ router.post("/api/tickets", async (req, res) => {
       staffJoined: false,
       messages: [
         { id: `u-${Date.now()}`, sender: "user", senderName: req.user.discordUsername, content: d, createdAt: new Date() },
-        { id: `ai-${Date.now() + 1}`, sender: "ekoai", senderName: "EkoYıldız Yetkili", content: initialGreeting, createdAt: new Date() }
+        { id: `ai-${Date.now() + 1}`, sender: "ekoai", senderName: staffLabel, content: initialGreeting, createdAt: new Date() }
       ],
       deliveryState: "pending_delivery",
     });
@@ -433,7 +451,7 @@ router.post("/api/tickets", async (req, res) => {
         saveStoreNow();
         try {
           await sendTicketPanels(ticket, channel);
-          await channel.send(`💬 **EkoYıldız Yetkili (otomatik karşılama):** ${initialGreeting}`).catch(() => {});
+          await channel.send(`💬 **${staffLabel} (otomatik karşılama):** ${initialGreeting}`).catch(() => {});
         } catch (panelError) {
           console.error(formatPanelError(ticket, panelError));
         }
@@ -543,19 +561,20 @@ router.post("/api/tickets/:ticketId/messages", async (req, res) => {
       }
     }
 
-    // Eko/yetkili henüz gelmediyse EkoAI gerçek yetkili gibi yanıt versin
-    if (!isStaffReply && !ticket.staffJoined) {
-      const { answerAsTicketStaff } = require("../services/ticketStaffAIService");
+    // Eko/yetkili henüz gelmediyse AI gerçek yetkili gibi yanıt versin
+    if (!isStaffReply && !ticket.staffJoined && !ticket.claimedBy) {
+      const { answerAsTicketStaff, getStaffDisplayName } = require("../services/ticketStaffAIService");
+      const staffLabel = getStaffDisplayName(ticket);
       const aiReply = await answerAsTicketStaff({ ticket, userMessage: content });
       ticket.messages.push({
         id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         sender: "ekoai",
-        senderName: "EkoYıldız Yetkili",
+        senderName: staffLabel,
         content: aiReply,
         createdAt: new Date()
       });
       if (dcChannel) {
-        await dcChannel.send(`💬 **EkoYıldız Yetkili:** ${aiReply}`).catch(() => {});
+        await dcChannel.send(`💬 **${staffLabel}:** ${aiReply}`).catch(() => {});
       }
     }
 
@@ -613,11 +632,15 @@ router.post("/api/tickets/:ticketId/call-eko", async (req, res) => {
       }
     }
     if (!Array.isArray(ticket.messages)) ticket.messages = [];
+    const { getStaffDisplayName, isTmtTicketContext } = require("../services/ticketStaffAIService");
+    const isTmtCall = isTmtTicketContext(ticket);
     ticket.messages.push({
       id: `sys-${Date.now()}`,
       sender: "ekoai",
-      senderName: "EkoYıldız Yetkili",
-      content: "Eko'ya bildirim gönderildi! Geldiğinde doğrudan buradan yazacaktır, o zamana kadar benimle devam edebilirsiniz.",
+      senderName: getStaffDisplayName(ticket),
+      content: isTmtCall
+        ? "TMT yetkili ekibine bildirim gönderildi! En kısa sürede biletinize katılacaklardır."
+        : "Eko'ya bildirim gönderildi! Geldiğinde doğrudan buradan yazacaktır, o zamana kadar benimle devam edebilirsiniz.",
       createdAt: new Date()
     });
     await ticket.save();

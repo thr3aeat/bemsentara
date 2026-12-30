@@ -1284,6 +1284,23 @@
       });
       var subject = h('input', { class: 'input', maxlength: '100', placeholder: 'Kısaca konu' });
       var desc = h('textarea', { class: 'input', maxlength: '1500', placeholder: 'Sorununu ayrıntılı anlat…' });
+      var aiOut = h('div', { class: 'card section-gap', hidden: true });
+      var aiBtn = h('button', { class: 'btn', type: 'button', text: '🤖 Önce TMT AI\'ya Sor', onclick: function () {
+        var q = (subject.value.trim() + ' ' + desc.value.trim()).trim();
+        if (q.length < 3) return toast('Önce konu veya açıklama kısmına kısaca sorununu yaz.', 'bad');
+        aiBtn.disabled = true;
+        aiOut.hidden = false;
+        clear(aiOut);
+        aiOut.appendChild(h('p', { class: 'muted small', text: 'TMT kapanan ticket havuzu ve kuralları inceleniyor…' }));
+        api('POST', '/destek/on-inceleme', { category: selected || 'genel', subject: subject.value, description: desc.value }).then(function (r) {
+          clear(aiOut);
+          aiOut.appendChild(h('strong', { text: '🤖 TMT Destek AI Ön Yanıtı' }));
+          aiOut.appendChild(h('p', { style: 'margin:8px 0 0;white-space:pre-wrap;', text: r.answer || '' }));
+        }).catch(function (err) {
+          clear(aiOut);
+          aiOut.appendChild(h('p', { class: 'muted small', text: err.message || 'AI yanıtı alınamadı, doğrudan talep açabilirsin.' }));
+        }).then(function () { aiBtn.disabled = false; });
+      } });
       var send = h('button', { class: 'btn grad', type: 'submit', text: 'Talebi Gönder' });
       var form = h('form', { class: 'card pad-lg section-gap', hidden: true, onsubmit: function (e) {
         e.preventDefault();
@@ -1295,7 +1312,7 @@
           if (err.data && err.data.ticketId) { toast(err.message, 'bad'); go('/canli-destek/' + err.data.ticketId); return; }
           toast(err.message, 'bad'); send.disabled = false;
         });
-      } }, field('Konu', subject), field('Açıklama', desc), send);
+      } }, field('Konu', subject), field('Açıklama', desc), h('div', { class: 'btn-row' }, aiBtn, send), aiOut);
 
       return h('div', { class: 'wrap' }, head,
         !d.available ? h('div', { class: 'card' }, h('p', { text: 'Canlı destek şu an bakımda. Discord sunucumuzdaki destek panelinden ticket açabilirsin.' }),

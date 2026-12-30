@@ -469,15 +469,16 @@ async function handleUserDM(message, client) {
   });
 
   // Yetkili henüz katılmadıysa web'deki gibi masadaki asistan yanıtlasın
-  if (!ticket.staffJoined && text) {
+  if (!ticket.staffJoined && !ticket.claimedBy && text) {
     try {
-      const { answerAsTicketStaff } = require('../../server/services/ticketStaffAIService');
+      const { answerAsTicketStaff, getStaffDisplayName } = require('../../server/services/ticketStaffAIService');
+      const staffLabel = getStaffDisplayName(ticket);
       const aiReply = await answerAsTicketStaff({ ticket, userMessage: text });
       if (aiReply) {
-        ticket.messages.push({ id: `ai-${Date.now()}`, sender: 'ekoai', senderName: 'EkoYıldız Yetkili', content: aiReply, createdAt: new Date() });
-        await channel.send(`💬 **EkoYıldız Yetkili:** ${aiReply}`).catch(() => {});
+        ticket.messages.push({ id: `ai-${Date.now()}`, sender: 'ekoai', senderName: staffLabel, content: aiReply, createdAt: new Date() });
+        await channel.send(`💬 **${staffLabel}:** ${aiReply}`).catch(() => {});
         await message.author.send({
-          embeds: [new EmbedBuilder().setColor(0x2997ff).setAuthor({ name: 'EkoYıldız Yetkili Masası' }).setDescription(aiReply.slice(0, 4000)).setFooter({ text: `#${ticket.ticketId}` })]
+          embeds: [new EmbedBuilder().setColor(0x2997ff).setAuthor({ name: staffLabel }).setDescription(aiReply.slice(0, 4000)).setFooter({ text: `#${ticket.ticketId}` })]
         }).catch(() => {});
       }
     } catch (_) { }

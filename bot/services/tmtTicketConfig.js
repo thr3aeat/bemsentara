@@ -83,6 +83,8 @@ async function autoClaimTransferTicket(message) {
   ticket.claimedBy = message.author.id;
   ticket.claimedByName = message.member.displayName || message.author.username;
   ticket.claimedAt = new Date();
+  ticket.staffJoined = true;
+  ticket.staffJoinedBy = ticket.claimedByName;
   await ticket.save();
 
   await message.channel.send({

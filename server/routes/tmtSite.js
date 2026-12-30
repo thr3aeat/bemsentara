@@ -1744,6 +1744,20 @@ apiRouter.get('/destek', needLogin, readLimit, wrap(async (req, res) => {
   });
 }));
 
+// Ticket açmadan önce TMT kapanan ticket havuzu destekli AI ön inceleme
+apiRouter.post('/destek/on-inceleme', needLogin,
+  guard.limit('destek-ai', 10, 5 * 60 * 1000, 'user'),
+  wrap(async (req, res) => {
+    const category = str(req.body?.category, 30) || 'genel';
+    const subject = str(req.body?.subject, 120);
+    const description = str(req.body?.description, 1000);
+    const question = str(req.body?.question, 800) || `${subject} ${description}`.trim();
+    if (question.length < 3) throw httpError(400, 'Ön inceleme için konu veya kısa bir soru yaz.');
+    const { answerTmtPreTicketQuestion } = require('../services/ticketStaffAIService');
+    const result = await answerTmtPreTicketQuestion({ category, subject, description, question, mode: 'assist' });
+    res.json({ ok: true, answer: result.answer, matchedExamples: result.matchedExamples || 0 });
+  }));
+
 apiRouter.post('/destek', needLogin,
   guard.limit('destek-ac', 2, 10 * 60 * 1000, 'user'),
   guard.limit('destek-ac-gun', 5, 24 * 60 * 60 * 1000, 'user'),

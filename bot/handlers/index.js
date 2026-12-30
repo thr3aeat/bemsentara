@@ -3637,17 +3637,18 @@ function initializeDiscordHandlers(client) {
               const { onStaffChannelMessage } = require('../services/webTicketBridge');
               onStaffChannelMessage(ticket, message, client).catch(err => console.warn('[webTicketBridge] bildirim:', err.message));
             } catch (_) { }
-          } else if (!ticket.staffJoined && message.content?.trim()) {
-            const { answerAsTicketStaff } = require('../../server/services/ticketStaffAIService');
+          } else if (!ticket.staffJoined && !ticket.claimedBy && message.content?.trim()) {
+            const { answerAsTicketStaff, getStaffDisplayName } = require('../../server/services/ticketStaffAIService');
+            const staffLabel = getStaffDisplayName(ticket);
             const aiReply = await answerAsTicketStaff({ ticket, userMessage: message.content.trim() });
             ticket.messages.push({
               id: `ai-${Date.now()}`,
               sender: 'ekoai',
-              senderName: 'EkoYıldız Yetkili',
+              senderName: staffLabel,
               content: aiReply,
               createdAt: new Date()
             });
-            await message.channel.send(`💬 **EkoYıldız Yetkili:** ${aiReply}`).catch(() => {});
+            await message.channel.send(`💬 **${staffLabel}:** ${aiReply}`).catch(() => {});
           }
           await ticket.save();
           try { require('../../models/Store').saveStoreNow(); } catch (_) {}
