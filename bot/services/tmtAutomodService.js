@@ -1,5 +1,8 @@
-const { AutoModerationRuleEventType, AutoModerationRuleTriggerType, AutoModerationActionType, AutoModerationRuleKeywordPresetType } = require('discord.js');
+const { AutoModerationRuleEventType, AutoModerationRuleTriggerType, AutoModerationActionType, AutoModerationRuleKeywordPresetType, PermissionFlagsBits } = require('discord.js');
 const { TMT_GUILD_ID } = require('../../config');
+const { mapRoleId } = require('../config/tmtIdMap');
+const { STATUS_ROLES } = require('../config/tmtRoleSync');
+const { TMT_BRANCH_GROUPS } = require('../config/tmtBranchSync');
 
 const RULE_PREFIX = "[TMT] ";
 
@@ -97,6 +100,40 @@ const POLITICAL_KEYWORDS = [
 const DISCORD_LINK_REGEX = [
   "(?:https?://)?(?:www\\.)?(?:discord\\.(?:gg|io|me|li)|discordapp\\.com/invite)/[a-zA-Z0-9]+"
 ];
+
+// Davet linki paylaşabilen yetkili rolleri (yalnızca 1.3; küfür, siyaset vb. kurallar onlar için de geçerli)
+const LINK_STAFF_ROLE_IDS = [
+  "1579262267743015043", // Dışişleri
+  "1579262458252623903", // Grup Yönetimi
+  "1579262457040605205", // Ordu Yönetimi Başkanlığı
+  "1579262456134500412", // Yönetim Kurulu Başkanı
+  "1579262455853482096", // Yönetim Kurulu Başkan Y.
+  "1579262454704246806", // Yönetim Kurulu
+  "1579262448622370927"  // Yönetim Ekibi
+];
+const MAX_EXEMPT_ROLES = 20; // Discord sınırı: kural başına en fazla 20 muaf rol
+
+/**
+ * 1.3 kuralından muaf roller: ortak muaf roller + Yetkili Branş Personeli + branş yetkilisi rolleri
+ * + yönetim rolleri + mesaj/sunucu yönetme izni olan roller.
+ * @param {Iterable<import('discord.js').Role>} roles sunucudaki roller
+ * @param {string[]} baseIds tüm kurallarda muaf olan rol ID'leri
+ */
+function resolveLinkExemptRoles(roles, baseIds = []) {
+  const list = [...roles].filter(r => r.id !== r.guild?.id && !r.managed); // @everyone ve bot rolleri hariç
+  const existing = new Set(list.map(r => r.id));
+  const branches = Object.values(TMT_BRANCH_GROUPS);
+  const branchNames = new Set(branches.map(b => b.discordBranchRoleName.toLocaleLowerCase("tr-TR")));
+  const candidates = [
+    ...baseIds,
+    STATUS_ROLES.yetkliBransPersoneli,
+    ...LINK_STAFF_ROLE_IDS.map(mapRoleId),
+    ...list.filter(r => r.permissions?.any([PermissionFlagsBits.ManageMessages, PermissionFlagsBits.ManageGuild])).map(r => r.id),
+    ...branches.map(b => b.discordBranchRoleId),
+    ...list.filter(r => branchNames.has(r.name.trim().toLocaleLowerCase("tr-TR"))).map(r => r.id)
+  ];
+  return [...new Set(candidates)].filter(id => existing.has(id)).slice(0, MAX_EXEMPT_ROLES);
+}
 
 // ─── Ceza politikası ────────────────────────────────────────────────────────
 // Discord yalnızca MESAJI ENGELLER; hiçbir kural kendiliğinden susturmaz.
@@ -203,12 +240,14 @@ async function ensureTMTAutoMod(client) {
 
     const rules = await guild.autoModerationRules.fetch();
 
-    const keywordRegexRule = (name, regexPatterns, customMessage, reason) => ({
+    const linkExemptRoles = resolveLinkExemptRoles(guild.roles.cache.values(), exemptRoles);
+
+    const keywordRegexRule = (name, regexPatterns, customMessage, reason, exempt = exemptRoles) => ({
       name,
       triggerType: AutoModerationRuleTriggerType.Keyword,
       triggerMetadata: { keywordFilter: [], regexPatterns, allowList: [] },
       actions: block(customMessage),
-      exemptRoles,
+      exemptRoles: exempt,
       reason
     });
 
@@ -219,7 +258,7 @@ async function ensureTMTAutoMod(client) {
       ...STRICT_WORD_RULES.map(def => () => syncStrictWordRule(guild, rules, def, exemptRoles)),
       () => upsertRule(guild, rules, keywordRegexRule(
         `${RULE_PREFIX}1.3 Discord Linkleri`, DISCORD_LINK_REGEX,
-        "Başka sunucuların davet linkleri paylaşılamaz. (Kural 1.3)", "TMT 1.3 Otomod Modülü")),
+        "Başka sunucuların davet linkleri paylaşılamaz. (Kural 1.3)", "TMT 1.3 Otomod Modülü", linkExemptRoles)),
       () => upsertRule(guild, rules, {
         name: `${RULE_PREFIX}1.4 Etiket Spam`,
         triggerType: AutoModerationRuleTriggerType.MentionSpam,
@@ -242,6 +281,7 @@ async function ensureTMTAutoMod(client) {
 
 module.exports = {
   ensureTMTAutoMod,
+  resolveLinkExemptRoles,
   checkStrictRuleExecution,
   findStrictMatch,
   buildStrictRegexChunks,

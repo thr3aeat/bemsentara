@@ -291,7 +291,7 @@ const AUTOMOD_RULES = [
     description:
       "Başka sunuculara ait Discord davet linklerini engeller. Kanal ve mesaj linkleri serbesttir.",
     penalty: "Mesaj gönderilmez. 1.1 ile aynı kademeli uyarı sistemine tabidir.",
-    exempt: "@Ordu Yönetimi ve @Moderatör Ekibi · Destek-sistemi biletleri",
+    exempt: "@Ordu Yönetimi, @Moderatör Ekibi, yönetim, Dışişleri ve branş yetkilileri · Destek-sistemi biletleri",
     extra: null,
   },
   {
