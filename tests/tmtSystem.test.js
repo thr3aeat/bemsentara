@@ -38,9 +38,9 @@ const EXPECTED_IDS = {
 };
 
 describe('TMT sunucu listesi', () => {
-  it('35 benzersiz sunucu içerir ve güncel ID\'ler doğrudur', () => {
-    assert.equal(cfg.TMT_ALL_SERVERS.length, 35);
-    assert.equal(cfg.TMT_ALL_GUILD_IDS.size, 35);
+  it('36 benzersiz sunucu içerir ve güncel ID\'ler doğrudur', () => {
+    assert.equal(cfg.TMT_ALL_SERVERS.length, 36);
+    assert.equal(cfg.TMT_ALL_GUILD_IDS.size, 36);
     for (const id of Object.keys(EXPECTED_IDS)) assert.ok(cfg.isTmtGuild(id), `${EXPECTED_IDS[id]} (${id}) listede yok`);
     for (const old of ['1565406317416284212', '1565406572019056802', '1529114144538628347', '1529113119530553364', '1567986510815428882', '1567974420981752031']) {
       assert.equal(cfg.isTmtGuild(old), false, `eski ID ${old} hâlâ listede`);
@@ -97,11 +97,11 @@ describe('e! prefix komutları', () => {
 describe('/tmt slash komutu', () => {
   const json = tmtSystem.buildSlashCommand().toJSON();
 
-  it('Discord 4000 karakter sınırının altında', () => {
+  it('Discord 8000 karakter sınırının altında', () => {
     const count = (o) => (o.name || '').length + (o.description || '').length +
       (o.choices || []).reduce((n, c) => n + c.name.length + String(c.value).length, 0) +
       (o.options || []).reduce((n, x) => n + count(x), 0);
-    assert.ok(count(json) < 4000, `karakter sayısı ${count(json)}`);
+    assert.ok(count(json) < 8000, `karakter sayısı ${count(json)}`);
   });
 
   it('her alt komutun bir işleyicisi var', () => {

@@ -101,10 +101,19 @@ function getStateDoc() {
   return doc;
 }
 
-function saveState(doc) {
+/**
+ * Kaydı en güncel haliyle okuyup yalnızca verilen alanları yazar.
+ * (Store her okumada kopya döndürür; await öncesi alınmış eski kopyayı kaydetmek,
+ * arada yazılan lastDailyKey / enabled değerlerini geri alıyordu.)
+ */
+function saveState(fields = {}) {
   try {
-    if (doc && typeof doc.save === 'function') doc.save();
-  } catch (_) {}
+    const doc = getStateDoc();
+    Object.assign(doc, fields);
+    doc.save();
+  } catch (err) {
+    console.warn('[TMTCommandAI] durum kaydedilemedi:', err.message);
+  }
 }
 
 function trNow() {
@@ -145,7 +154,7 @@ async function fetchRobloxLive() {
       // Eski günleri temizle (son 14 gün kalsın)
       const keys = Object.keys(st.peakByDate).sort();
       while (keys.length > 14) delete st.peakByDate[keys.shift()];
-      saveState(st);
+      saveState();
     }
     return { playing, peakToday: _peakCcuToday, visits: Number(g.visits || 0), up, down, ratio };
   } catch (_) {
@@ -214,17 +223,20 @@ async function collectSnapshot(client) {
   for (const b of BRANCH_MONITORS) {
     const g = client.guilds.cache.get(b.guildId) || null;
     let recentMsgs = 0;
+    let readable = false;
     let members = g?.memberCount || 0;
     if (g) {
       const chs = g.channels.cache.filter((c) => c.type === ChannelType.GuildText && /duyuru|sohbet|rapor|denetim|alım|egitim|eğitim|diplomat/i.test(c.name));
       for (const ch of [...chs.values()].slice(0, 4)) {
         const msgs = await ch.messages.fetch({ limit: 6 }).catch(() => null);
         if (!msgs) continue;
+        readable = true;
         recentMsgs += [...msgs.values()].filter((m) => !m.author?.bot && m.createdTimestamp >= h48).length;
       }
     }
-    const status = recentMsgs >= 5 ? '🟢 Aktif' : (recentMsgs >= 1 ? '🟡 Sakin' : '🔴 Sessiz (48s)');
-    branches.push({ ...b, members, recentMsgs, status, isQuiet: recentMsgs === 0 });
+    // Bot sunucuda yoksa / kanalları okuyamıyorsa branş 'sessiz' sayılmaz, şefine mesaj gitmez
+    const status = !readable ? '⚪ Okunamadı' : recentMsgs >= 5 ? '🟢 Aktif' : (recentMsgs >= 1 ? '🟡 Sakin' : '🔴 Sessiz (48s)');
+    branches.push({ ...b, members, recentMsgs, status, isQuiet: readable && recentMsgs === 0 });
   }
 
   return { rbx, memberCount, openTickets, waitingTickets, recentBugs24h, branches, at: new Date() };
@@ -337,28 +349,30 @@ async function sendOrUpdateDailyCards(client, { forceNew = false, onlyOwnerId = 
         const dmCh = await client.channels.fetch(prev.channelId).catch(() => null);
         const msg = dmCh && await dmCh.messages.fetch(prev.messageId).catch(() => null);
         if (msg) {
-          await msg.edit({ embeds: [embed], components }).catch(() => {});
-          edited = true;
+          edited = await msg.edit({ embeds: [embed], components }).then(() => true).catch(() => false);
         }
       }
       if (!edited) {
         const sent = await user.send({ embeds: [embed], components }).catch(() => null);
         if (sent) {
           st.dailyCardMsgs[owner.id] = { channelId: sent.channelId, messageId: sent.id, dateKey };
+          updated++;
+        } else {
+          console.warn(`[TMTCommandAI] ${owner.name} için pano DM'i gönderilemedi (DM kapalı olabilir).`);
         }
+      } else {
+        updated++;
       }
-      updated++;
     } catch (_) {}
   }
-  if (!onlyOwnerId) st.lastDailyKey = dateKey;
-  saveState(st);
+  // Hiçbir DM gitmediyse gün 'gönderildi' sayılmaz; sonraki kontrolde tekrar denenir
+  saveState(!onlyOwnerId && updated > 0 ? { lastDailyKey: dateKey } : {});
   return { snap, updated };
 }
 
 /** Yalnızca gerçek kırmızı alarmlarda 4 üst yöneticiye tek satır temiz uyarı atar. */
-async function alertOwners(client, title, description, ownerIds = null) {
-  const st = getStateDoc();
-  if (!st.enabled) return;
+async function alertOwners(client, title, description, ownerIds = null, { force = false } = {}) {
+  if (!force && !getStateDoc().enabled) return;
   const embed = new EmbedBuilder()
     .setColor(0xdc2626)
     .setTitle(`🚨 ${title}`)
@@ -420,7 +434,7 @@ async function sendApprovedQuietCheck(client, triggeredByUser) {
       }
     }
   }
-  saveState(st);
+  saveState();
 
   const lines = [];
   if (sentList.length) lines.push(`✅ **Nazik durum kontrolü gönderildi (${sentList.length}):** ${sentList.join(', ')}`);
@@ -479,14 +493,14 @@ async function handleComponent(interaction) {
       replyTxt = '🆘 **Talebin üst yönetime iletildi!** En kısa sürede alım/kadro desteği için dönüş yapılacak. 🫡';
       ownerNote = `🆘 **Branş Destek Talebi (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) **"Destek Lazım"** butonuna bastı!`;
     }
-    saveState(st);
+    saveState();
 
     const doneRow = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('tmtx_b_kai_done').setLabel('Yanıtın Kaydedildi ✅').setStyle(ButtonStyle.Secondary).setDisabled(true),
     );
     await interaction.editReply({ components: [doneRow] }).catch(() => {});
     await interaction.followUp({ content: replyTxt }).catch(() => {});
-    await alertOwners(interaction.client, `Branş Şefi Geri Bildirimi — ${bName}`, ownerNote, ['1031620522406072350', '1388157299222122558']);
+    await alertOwners(interaction.client, `Branş Şefi Geri Bildirimi — ${bName}`, ownerNote, ['1031620522406072350', '1388157299222122558'], { force: true }); // sessiz modda da iletilir
     return true;
   }
 
@@ -498,15 +512,14 @@ async function runPeriodicCheck(client) {
   const st = getStateDoc();
   if (!st.enabled && !st.manualOverride && Date.now() >= AUTO_ACTIVATE_AT) {
     st.enabled = true;
-    st.autoActivatedAt = Date.now();
-    saveState(st);
+    saveState({ enabled: true, autoActivatedAt: Date.now() });
     console.log('✅ [TMTCommandAI] Planlı zaman (31 Aralık 19:00 TSİ) geldi — Eko AI Kurmay otomatik aktif edildi.');
     try {
       const eko = await client.users.fetch('1031620522406072350').catch(() => null);
       if (eko) {
         await eko.send(
           '✅ **TMT Eko AI Kurmay Sistemi Otomatik Aktif Edildi!**\n' +
-          'Planladığın gibi yarın akşam (`31 Aralık 19:00 TSİ`) itibarıyla devreye alındı.\n' +
+          'Planladığın gibi bu akşam (`31 Aralık 19:00 TSİ`) itibarıyla devreye alındı.\n' +
           '• Bu akşam `22:00`’da ilk kurmay panosu 4 üst yöneticiye (`Eko`, `Lejyon`, `Altay`, `SYNX`) gönderilecek.\n' +
           '• Normal personele otomatik DM **kapalı** (0 spam). İstediğinde `/tmt kurmay sessiz` ile durdurabilirsin. 🫡'
         ).catch(() => {});
@@ -533,7 +546,7 @@ async function runPeriodicCheck(client) {
       for (const [k, ts] of Object.entries(st.alertedTickets)) {
         if (now - Number(ts) > 7 * 24 * 60 * 60 * 1000) delete st.alertedTickets[k];
       }
-      saveState(st);
+      saveState();
       const lines = freshWaiting.map((t) => `• <#${t.id}> — \`${t.author}\` (**${t.hours} saattir** yetkili cevabı bekliyor)`).join('\n');
       await alertOwners(client, 'Cevapsız Bekleyen Destek Biletleri', lines, ['1031620522406072350', '1388157299222122558']);
     }
@@ -561,18 +574,12 @@ function buildHandlers({ replyOk, replyErr }) {
     },
     async 'kurmay sessiz'(i) {
       if (!isOwner(i.user.id)) return replyErr(i, 'Bu komut yalnızca üst yönetim kurucularına açıktır.');
-      const st = getStateDoc();
-      st.enabled = false;
-      st.manualOverride = true;
-      saveState(st);
+      saveState({ enabled: false, manualOverride: true });
       return replyOk(i, 'Eko AI Kurmay: Sessiz Mod', 'Otomatik akşam brifingi ve acil alarmlar durduruldu. `/tmt kurmay durum` manuel olarak çalışmaya devam eder.');
     },
     async 'kurmay aktif'(i) {
       if (!isOwner(i.user.id)) return replyErr(i, 'Bu komut yalnızca üst yönetim kurucularına açıktır.');
-      const st = getStateDoc();
-      st.enabled = true;
-      st.manualOverride = false;
-      saveState(st);
+      saveState({ enabled: true, manualOverride: false });
       return replyOk(i, 'Eko AI Kurmay: Aktif', 'Her akşam `22:00` üst yönetim panosu + anlık kırmızı alarmlar (istifa, üst rütbe ayrılışı, 5s+ cevapsız ticket) aktif. Normal personele otomatik spam DM kapalı.');
     },
   };
@@ -640,5 +647,6 @@ module.exports = {
   handleComponent,
   buildHandlers,
   sendOrUpdateDailyCards,
+  runPeriodicCheck,
   COMMAND_OWNERS,
 };
