@@ -1072,6 +1072,8 @@ async function handleRoleUpdate(client, oldRole, newRole) {
 
 // Bir üyeye tehlikeli izinli rol verilirse rolü geri al
 async function handleMemberRoleGive(client, oldMember, newMember) {
+  // TMT sunucularında rol vermek abuse sayılmaz; rolü alan yetkiyi kötüye kullanırsa tmtAbuseWatchGuard müdahale eder
+  if (require("../config/tmtSubServers").isTmtGuild(newMember.guild.id)) return;
   if (!await isMonitoredGuild(newMember.guild.id)) return;
   const added = newMember.roles.cache.filter(r => !oldMember.roles.cache.has(r.id) && hasDangerousPerm(r.permissions));
   if (added.size === 0) return;

@@ -1,12 +1,13 @@
 'use strict';
 
 /**
- * TMT İzlemeli Yetkili Anti-Abuse Koruma Sistemi
+ * TMT Anti-Abuse Koruma Sistemi
  *
- * İzleme listesindeki (örn. 1008bzkrt) bir yetkili herhangi bir TMT sunucusunda
- * şüpheli / yıkıcı bir işlem (ban, kick, kanal silme, rol silme, başka üyeye
- * admin/yüksek rol verme, seri kanal oluşturma) yaptığı anda:
- *   1) Tüm TMT sunucularındaki tehlikeli/yüksek rollerini ANINDA karantinaya alıp geri çeker.
+ * Belirli bir kişiyi değil, TMT sunucularında yetkisi olan HERKESİ (botlar dahil) kapsar.
+ * Rol verme, bot ekleme, tek kanal silme, tek ban gibi tekil işlemler abuse DEĞİLDİR.
+ * Yalnızca kısa sürede toplu/yıkıcı işlem (ABUSE_RULES: seri kanal silme, 3+ @everyone,
+ * sunucu adı + ikonunu birlikte değiştirme vb.) yapılırsa:
+ *   1) Yapanın tüm TMT sunucularındaki tehlikeli/yüksek rollerini karantinaya alır.
  *   2) Karantinaya alınan rolleri Store.collections.tmtAbuseQuarantine içine kaydeder.
  *   3) Eko (1031620522406072350) ve Lejyon'a (1388157299222122558) butonlu acil DM atar.
  *   4) Eko veya Lejyon "✅ İzin Ver — Yetkileri Geri Ver" butonuna basarsa tüm roller
@@ -26,11 +27,8 @@ const {
   ButtonStyle,
   EmbedBuilder,
 } = require('discord.js');
+const { ADMIN_IDS } = require('../../config');
 const { isTmtGuild, TMT_ALL_SERVERS } = require('../config/tmtSubServers');
-
-const DEFAULT_WATCHED_IDS = [
-  '1456177566577594506', // 1008bzkrt
-];
 
 const APPROVER_IDS = [
   '1031620522406072350', // ekoyildz (Eko)
@@ -49,20 +47,71 @@ const DANGEROUS_PERMS = [
 
 const ELEVATED_ROLE_RE = /ordu yönetimi|yönetim kurulu|sunucu yöneticisi|dokunulmaz|admin|yönetici|kurucu/i;
 
+const MIN = 60_000;
+
+// Eşikler: kısa sürede bu sayıya ulaşılmadan kimsenin yetkisi alınmaz.
+const ABUSE_RULES = {
+  CHANNEL_DELETE: { count: 3,  windowMs: 5 * MIN,  label: 'Seri Kanal Silme' },
+  EVERYONE_PING:  { count: 3,  windowMs: 5 * MIN,  label: '@everyone / @here Spamı' },
+  // distinct: aynı alanı tekrar değiştirmek (ör. ikon denemek) sayılmaz, farklı alanlar sayılır
+  SERVER_EDIT:    { count: 2,  windowMs: 10 * MIN, label: 'Sunucu Kimliğini Değiştirme (ad / ikon / banner / URL)', distinct: true },
+  ROLE_DELETE:    { count: 5,  windowMs: 5 * MIN,  label: 'Seri Rol Silme' },
+  BAN:            { count: 10, windowMs: 2 * MIN,  label: 'Toplu Ban' },
+  KICK:           { count: 10, windowMs: 2 * MIN,  label: 'Toplu Kick' },
+  CHANNEL_CREATE: { count: 25, windowMs: 10 * MIN, label: 'Seri Kanal Oluşturma' },
+};
+
+const AUDIT_ACTION_TYPES = {
+  [AuditLogEvent.ChannelDelete]: 'CHANNEL_DELETE',
+  [AuditLogEvent.RoleDelete]: 'ROLE_DELETE',
+  [AuditLogEvent.MemberBanAdd]: 'BAN',
+  [AuditLogEvent.MemberKick]: 'KICK',
+  [AuditLogEvent.ChannelCreate]: 'CHANNEL_CREATE',
+};
+
+const SERVER_EDIT_FIELDS = {
+  name: 'sunucu adı',
+  icon_hash: 'sunucu ikonu',
+  banner_hash: 'banner',
+  splash_hash: 'davet arka planı',
+  vanity_url_code: 'özel davet URL\'si',
+};
+
+// Eskiden beri sunucuda olan botlar (ticket, duyuru vb.) normalde de seri işlem yapar; eşikleri yüksektir.
+// Yeni eklenen veya yeni yetki verilen botlar normal eşiğe tabidir.
+const ESTABLISHED_BOT_MULTIPLIER = 4;
+const FRESH_PRIVILEGE_MS = 7 * 24 * 60 * MIN;
+
 const recentTriggers = new Map(); // userId -> lastTriggerMs (çift tetikleme koruması)
-const channelCreateBurst = new Map(); // userId -> [timestamps]
+const actionHistory = new Map(); // guildId:userId:type -> [{ at, detail }]
+const privilegeGrants = new Map(); // guildId:userId -> { by, at, how } (yetkiyi / botu kim verdi)
 let initialized = false;
 
-function getWatchedSet() {
-  const extra = String(process.env.TMT_WATCHED_USER_IDS || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return new Set([...DEFAULT_WATCHED_IDS, ...extra]);
+/** Sunucu sahibi, bizim bot, onay yetkilileri, bot adminleri ve korumalı kullanıcılar muaftır. */
+function isExempt(client, guild, userId) {
+  const uid = String(userId || '');
+  return !uid
+    || uid === guild?.ownerId
+    || uid === client?.user?.id
+    || isApprover(uid)
+    || ADMIN_IDS.includes(uid)
+    || require('./profanityAutomodService').isProtectedUser(uid);
 }
 
-function isWatched(userId) {
-  return Boolean(userId && getWatchedSet().has(String(userId)));
+/** İşlemi kaydeder; kural eşiği aşıldıysa penceredeki işlemleri, aşılmadıysa null döndürür. */
+function recordAction(guildId, userId, type, detail, { multiplier = 1, now = Date.now() } = {}) {
+  const rule = ABUSE_RULES[type];
+  if (!rule) return null;
+  const key = `${guildId}:${userId}:${type}`;
+  const list = (actionHistory.get(key) || []).filter((a) => now - a.at < rule.windowMs);
+  list.push({ at: now, detail });
+  const total = rule.distinct ? new Set(list.map((a) => a.detail)).size : list.length;
+  if (total >= rule.count * multiplier) {
+    actionHistory.delete(key);
+    return list;
+  }
+  actionHistory.set(key, list);
+  return null;
 }
 
 function isApprover(userId) {
@@ -80,19 +129,9 @@ function isDangerousRole(role) {
   return false;
 }
 
-async function fetchRecentExecutor(guild, auditType, targetId = null, maxAgeMs = 15000) {
-  try {
-    const logs = await guild.fetchAuditLogs({ type: auditType, limit: 6 });
-    const now = Date.now();
-    for (const entry of logs.entries.values()) {
-      if (now - entry.createdTimestamp > maxAgeMs) continue;
-      if (targetId && entry.targetId && String(entry.targetId) !== String(targetId)) continue;
-      if (entry.executorId) return entry;
-    }
-  } catch (_) {
-    /* Denetim kaydı okuma izni yoksa sessiz geç */
-  }
-  return null;
+/** Botun kendi (managed) rolü üyeden alınamaz; onun yerine rolün izinleri sıfırlanır. */
+function isDangerousManagedRole(role) {
+  return Boolean(role?.managed && DANGEROUS_PERMS.some((p) => role.permissions?.has(p)));
 }
 
 async function quarantineUserAcrossTmt(client, { userId, sourceGuild, actionLabel, detail }) {
@@ -104,17 +143,32 @@ async function quarantineUserAcrossTmt(client, { userId, sourceGuild, actionLabe
   const removedByGuild = [];
   let totalRemoved = 0;
 
-  for (const s of TMT_ALL_SERVERS) {
+  // Önce saldırının sürdüğü sunucu, sonra diğerleri
+  const servers = [...TMT_ALL_SERVERS].sort((a, b) => (b.guildId === sourceGuild?.id) - (a.guildId === sourceGuild?.id));
+  for (const s of servers) {
     const g = client.guilds.cache.get(s.guildId);
     if (!g) continue;
     const member = await g.members.fetch(uid).catch(() => null);
     if (!member) continue;
 
+    const managedRoles = member.user?.bot
+      ? [...member.roles.cache.values()].filter((r) => isDangerousManagedRole(r) && r.editable)
+      : [];
     const toRemove = [...member.roles.cache.values()].filter((r) => isDangerousRole(r) && r.editable);
-    if (!toRemove.length) continue;
+    if (!toRemove.length && !managedRoles.length) continue;
 
     const removedIds = [];
     const removedNames = [];
+    const strippedManaged = [];
+    for (const role of managedRoles) {
+      const permissions = role.permissions.bitfield.toString();
+      const ok = await role.setPermissions(0n, `TMT Anti-Abuse Karantina: ${actionLabel}`).then(() => true).catch(() => false);
+      if (ok) {
+        strippedManaged.push({ roleId: role.id, permissions });
+        removedNames.push(`${role.name} (izinleri sıfırlandı)`);
+        totalRemoved++;
+      }
+    }
     for (const role of toRemove) {
       const ok = await member.roles.remove(role, `TMT Anti-Abuse Karantina: ${actionLabel}`).then(() => true).catch(() => false);
       if (ok) {
@@ -123,12 +177,13 @@ async function quarantineUserAcrossTmt(client, { userId, sourceGuild, actionLabe
         totalRemoved++;
       }
     }
-    if (removedIds.length) {
+    if (removedIds.length || strippedManaged.length) {
       removedByGuild.push({
         guildId: g.id,
         guildName: g.name,
         roleIds: removedIds,
         roleNames: removedNames,
+        strippedManaged,
       });
     }
   }
@@ -154,11 +209,14 @@ async function quarantineUserAcrossTmt(client, { userId, sourceGuild, actionLabe
     ? removedByGuild.map((x) => `• **${x.guildName}:** ${x.roleNames.join(', ')}`).join('\n').slice(0, 1200)
     : '• Botun yetki sırası altında kaldırılabilecek rol bulunamadı (manuel kontrol önerilir).';
 
+  const grant = privilegeGrants.get(`${sourceGuild?.id}:${uid}`);
+
   const embed = new EmbedBuilder()
     .setColor(0xef4444)
     .setTitle('🚨 TMT Anti-Abuse Karantina — Şüpheli İşlem Algılandı!')
     .setDescription([
-      `**İzlenen Yetkili:** <@${uid}> (\`${uid}\`)`,
+      `**Yetkili:** <@${uid}> (\`${uid}\`)`,
+      ...(grant ? [`**Yetkiyi Veren:** <@${grant.by}> (\`${grant.by}\`) — ${grant.how} • <t:${Math.floor(grant.at / 1000)}:R>`] : []),
       `**Sunucu:** ${sourceGuild?.name || '-'}`,
       `**Şüpheli İşlem:** ${actionLabel}`,
       `**Detay:** ${detail || '-'}`,
@@ -224,7 +282,12 @@ async function handleComponent(interaction) {
     let failed = 0;
     for (const item of rec.removedByGuild || []) {
       const g = interaction.client.guilds.cache.get(item.guildId);
-      if (!g) { failed += item.roleIds.length; continue; }
+      if (!g) { failed += item.roleIds.length + (item.strippedManaged || []).length; continue; }
+      for (const m of item.strippedManaged || []) {
+        const role = g.roles.cache.get(m.roleId);
+        const ok = role && await role.setPermissions(BigInt(m.permissions), `TMT Anti-Abuse Onay (${interaction.user.username})`).then(() => true).catch(() => false);
+        if (ok) restored++; else failed++;
+      }
       const member = await g.members.fetch(rec.userId).catch(() => null);
       if (!member) { failed += item.roleIds.length; continue; }
       for (const rid of item.roleIds) {
@@ -260,104 +323,94 @@ async function handleComponent(interaction) {
 
 // ─── Gerçek Zamanlı Olay Dinleyicileri ───────────────────────────────────────
 
+async function processAction(client, guild, userId, type, detail) {
+  if (isExempt(client, guild, userId)) return null;
+
+  let multiplier = 1;
+  const user = client.users.cache.get(userId) || await client.users.fetch(userId).catch(() => null);
+  if (user?.bot) {
+    const member = await guild.members.fetch(userId).catch(() => null);
+    const grantedAt = privilegeGrants.get(`${guild.id}:${userId}`)?.at || 0;
+    const freshSince = Math.max(member?.joinedTimestamp || 0, grantedAt);
+    if (Date.now() - freshSince > FRESH_PRIVILEGE_MS) multiplier = ESTABLISHED_BOT_MULTIPLIER;
+  }
+
+  const actions = recordAction(guild.id, userId, type, detail, { multiplier });
+  if (!actions) return null;
+
+  const rule = ABUSE_RULES[type];
+  return quarantineUserAcrossTmt(client, {
+    userId,
+    sourceGuild: guild,
+    actionLabel: rule.label,
+    detail: `${Math.round(rule.windowMs / MIN)} dk içinde ${actions.length} işlem: ${[...new Set(actions.map((a) => a.detail))].join(', ')}`,
+  });
+}
+
+async function handleAuditEntry(client, entry, guild) {
+  if (!isTmtGuild(guild?.id) || !entry?.executorId) return;
+
+  // Rol verme / bot ekleme ceza sebebi değildir; sadece "yetkiyi kim verdi" bilgisi olarak tutulur.
+  if (entry.action === AuditLogEvent.BotAdd) {
+    privilegeGrants.set(`${guild.id}:${entry.targetId}`, { by: entry.executorId, at: Date.now(), how: 'botu ekledi' });
+    return;
+  }
+  if (entry.action === AuditLogEvent.MemberRoleUpdate) {
+    const added = (entry.changes || []).filter((c) => c.key === '$add').flatMap((c) => c.new || []);
+    const dangerous = added.map((r) => guild.roles.cache.get(r.id)).filter(isDangerousRole);
+    if (dangerous.length) {
+      privilegeGrants.set(`${guild.id}:${entry.targetId}`, {
+        by: entry.executorId,
+        at: Date.now(),
+        how: `rol verdi: ${dangerous.map((r) => r.name).join(', ')}`,
+      });
+    }
+    return;
+  }
+  if (entry.action === AuditLogEvent.GuildUpdate) {
+    for (const change of entry.changes || []) {
+      const field = SERVER_EDIT_FIELDS[change.key];
+      if (field) await processAction(client, guild, entry.executorId, 'SERVER_EDIT', field);
+    }
+    return;
+  }
+
+  const type = AUDIT_ACTION_TYPES[entry.action];
+  if (!type) return;
+  const name = entry.target?.name || entry.target?.username
+    || (entry.changes || []).find((c) => c.key === 'name')?.old || entry.targetId;
+  await processAction(client, guild, entry.executorId, type, String(name));
+}
+
+async function handleMessage(client, message) {
+  // mentions.everyone yalnızca ping gerçekten gittiyse true olur
+  if (!isTmtGuild(message.guild?.id) || message.webhookId || !message.mentions?.everyone) return;
+  const member = message.member || await message.guild.members.fetch(message.author.id).catch(() => null);
+  if (!member || !DANGEROUS_PERMS.some((p) => member.permissions.has(p))) return;
+  await processAction(client, message.guild, message.author.id, 'EVERYONE_PING', `#${message.channel?.name || message.channelId}`);
+}
+
 function init(client) {
   if (initialized || !client) return;
   initialized = true;
 
-  // 1) Ban atma
-  client.on('guildBanAdd', async (ban) => {
-    if (!isTmtGuild(ban.guild?.id)) return;
-    const entry = await fetchRecentExecutor(ban.guild, AuditLogEvent.MemberBanAdd, ban.user?.id);
-    if (!entry || !isWatched(entry.executorId)) return;
-    await quarantineUserAcrossTmt(client, {
-      userId: entry.executorId,
-      sourceGuild: ban.guild,
-      actionLabel: 'Üye Yasaklama (Ban)',
-      detail: `Hedef: ${ban.user?.tag || ban.user?.id} • Sebep: ${entry.reason || '-'}`,
-    });
-  });
+  // Denetim kaydı olayı işlemi yapanı kesin olarak bildirir (botta "Denetim Kaydını Görüntüle" izni gerekir)
+  client.on('guildAuditLogEntryCreate', (entry, guild) =>
+    handleAuditEntry(client, entry, guild).catch((e) => console.error('[TMT AbuseGuard] audit:', e.message)));
+  client.on('messageCreate', (message) =>
+    handleMessage(client, message).catch((e) => console.error('[TMT AbuseGuard] message:', e.message)));
 
-  // 2) Kick atma
-  client.on('guildMemberRemove', async (member) => {
-    if (!isTmtGuild(member.guild?.id)) return;
-    const entry = await fetchRecentExecutor(member.guild, AuditLogEvent.MemberKick, member.id);
-    if (!entry || !isWatched(entry.executorId)) return;
-    await quarantineUserAcrossTmt(client, {
-      userId: entry.executorId,
-      sourceGuild: member.guild,
-      actionLabel: 'Üye Atma (Kick)',
-      detail: `Hedef: ${member.user?.tag || member.id} • Sebep: ${entry.reason || '-'}`,
-    });
-  });
-
-  // 3) Kanal silme
-  client.on('channelDelete', async (channel) => {
-    if (!isTmtGuild(channel.guild?.id)) return;
-    const entry = await fetchRecentExecutor(channel.guild, AuditLogEvent.ChannelDelete, channel.id);
-    if (!entry || !isWatched(entry.executorId)) return;
-    await quarantineUserAcrossTmt(client, {
-      userId: entry.executorId,
-      sourceGuild: channel.guild,
-      actionLabel: 'Kanal Silme',
-      detail: `Silinen kanal: #${channel.name || channel.id}`,
-    });
-  });
-
-  // 4) Rol silme
-  client.on('roleDelete', async (role) => {
-    if (!isTmtGuild(role.guild?.id)) return;
-    const entry = await fetchRecentExecutor(role.guild, AuditLogEvent.RoleDelete, role.id);
-    if (!entry || !isWatched(entry.executorId)) return;
-    await quarantineUserAcrossTmt(client, {
-      userId: entry.executorId,
-      sourceGuild: role.guild,
-      actionLabel: 'Rol Silme',
-      detail: `Silinen rol: ${role.name}`,
-    });
-  });
-
-  // 5) Başka bir üyeye tehlikeli/yüksek rol verme
-  client.on('guildMemberUpdate', async (oldMember, newMember) => {
-    if (!isTmtGuild(newMember.guild?.id)) return;
-    const added = [...newMember.roles.cache.values()].filter((r) => !oldMember.roles.cache.has(r.id) && isDangerousRole(r));
-    if (!added.length) return;
-    const entry = await fetchRecentExecutor(newMember.guild, AuditLogEvent.MemberRoleUpdate, newMember.id);
-    if (!entry || !isWatched(entry.executorId)) return;
-    await quarantineUserAcrossTmt(client, {
-      userId: entry.executorId,
-      sourceGuild: newMember.guild,
-      actionLabel: 'Yetkisiz Yüksek/Admin Rol Verme',
-      detail: `Hedef: ${newMember.user?.tag || newMember.id} • Verilen: ${added.map((r) => r.name).join(', ')}`,
-    });
-  });
-
-  // 6) Seri kanal oluşturma (60 saniyede 2+ kanal)
-  client.on('channelCreate', async (channel) => {
-    if (!isTmtGuild(channel.guild?.id)) return;
-    const entry = await fetchRecentExecutor(channel.guild, AuditLogEvent.ChannelCreate, channel.id);
-    if (!entry || !isWatched(entry.executorId)) return;
-    const now = Date.now();
-    const list = (channelCreateBurst.get(entry.executorId) || []).filter((t) => now - t < 60000);
-    list.push(now);
-    channelCreateBurst.set(entry.executorId, list);
-    if (list.length >= 2) {
-      await quarantineUserAcrossTmt(client, {
-        userId: entry.executorId,
-        sourceGuild: channel.guild,
-        actionLabel: 'Seri Kanal Oluşturma (Spam/Nuke Şüphesi)',
-        detail: `60 saniyede ${list.length} kanal oluşturuldu (son: #${channel.name})`,
-      });
-    }
-  });
-
-  console.log(`🛡️ [TMT AbuseGuard] Aktif — ${getWatchedSet().size} izlenen yetkili, ${APPROVER_IDS.length} onay yetkilisi (Eko, Lejyon).`);
+  console.log(`🛡️ [TMT AbuseGuard] Aktif — tüm yetkililer ve botlar, ${APPROVER_IDS.length} onay yetkilisi (Eko, Lejyon).`);
 }
 
 module.exports = {
-  DEFAULT_WATCHED_IDS,
+  ABUSE_RULES,
   APPROVER_IDS,
-  isWatched,
   isApprover,
+  isExempt,
+  recordAction,
+  handleAuditEntry,
+  handleMessage,
   quarantineUserAcrossTmt,
   handleComponent,
   init,
