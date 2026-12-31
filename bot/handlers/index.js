@@ -4471,10 +4471,20 @@ function initializeDiscordHandlers(client) {
 
     // Uzun kontrol zincirine girmeden hemen onayla: destek/transfer formları ve kendi gizli yanıtını
     // veren butonlar. Hepsi zaten gizli "düşünüyor" yanıtını düzenleyerek sonuç gösterir.
-    const { needsInstantAck } = require("../services/instantAck");
+    const { needsInstantAck, isTicketCloseButton } = require("../services/instantAck");
+
+    // Ticket kapatma formu: 3 sn dolmadan aç (yetki kontrolü işleyicinin içinde). Karantina/OHAL varsa normal zincir işler.
+    if (isTicketCloseButton(interaction) && !global.SPAM_STOPPED && !global.__ohalStatusCache?.get(interaction.guildId)?.val) {
+      return handleButtonInteraction(interaction).catch(async err => {
+        console.error("[TicketClose]", interaction.customId, `${Date.now() - receivedAt}ms`, err?.code, err?.message);
+        if (err?.code === 10062 || err?.code === 40060) return;
+        await interaction.reply({ content: "❌ Kapatma formu açılamadı, lütfen butona tekrar basın.", ephemeral: true }).catch(() => {});
+      });
+    }
+
     if (needsInstantAck(interaction)) {
       await interaction.deferReply({ flags: 64 }).catch(err => {
-        console.warn(`[InstantAck] ${interaction.customId}:`, err?.code || err?.message);
+        console.warn(`[InstantAck] ${interaction.customId} (${Date.now() - receivedAt}ms):`, err?.code || err?.message);
       });
     }
 

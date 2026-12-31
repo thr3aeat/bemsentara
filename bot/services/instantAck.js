@@ -6,7 +6,7 @@
  * Form açan (showModal) ya da mesajı yerinde güncelleyen (update) butonları buraya EKLEME.
  */
 
-const INSTANT_MODALS = /^(tmt_transfer_modal$|(tmt_|ekoyildiz_)?support_modal_)/;
+const INSTANT_MODALS = /^(close_reason_modal_|tmt_transfer_modal$|(tmt_|ekoyildiz_)?support_modal_)/;
 const INSTANT_BUTTONS = /^((verify|authorize)_button$|ticket_staff_panel_|ticket_user_info_|guild_support_account_status)/;
 
 function needsInstantAck(interaction) {
@@ -16,4 +16,11 @@ function needsInstantAck(interaction) {
   return false;
 }
 
-module.exports = { needsInstantAck };
+// Ticket kapatma butonları form açar; form önceden ertelenemez, bu yüzden uzun kontrol zincirine girmeden açılmalı.
+const TICKET_CLOSE_BUTTONS = /^(close_ticket_|ticket_user_close_|reklam_close_)/;
+
+function isTicketCloseButton(interaction) {
+  return interaction.isButton() && TICKET_CLOSE_BUTTONS.test(interaction.customId || '');
+}
+
+module.exports = { needsInstantAck, isTicketCloseButton };

@@ -2946,21 +2946,20 @@ async function handleCloseReasonModal(interaction) {
   }
 
   // Güven ve Performans Puanı Güncelleme (Ticket Kapatma)
-  if (!isTmtClose) try {
+  // Puan / bildirim / istatistik arka planda işlenir: veritabanı yavaşsa kapatmayı bekletmesin
+  if (!isTmtClose) (async () => {
     const { addModPoints } = require("../services/security/trustScoreService");
     await addModPoints(interaction.user.id, 1.5, `Destek Bileti Çözüldü (#${ticketId})`);
-  } catch (errScore) {
-    console.error("[ticketClose] Mod puanı güncelleme hatası:", errScore.message);
-  }
+  })().catch((errScore) => console.error("[ticketClose] Mod puanı güncelleme hatası:", errScore.message));
 
-  if (!isTmtClose) try {
+  if (!isTmtClose) (async () => {
     const { addNotification } = require("../../utils/notification");
     await addNotification(ticket.userId, {
       title: "🔒 Ticket Kapatıldı",
       message: `\`${ticket.ticketId}\` numaralı ticket'ınız kapatıldı. Sebep: ${reason || 'Belirtilmedi'}`,
       icon: "🔒"
     });
-  } catch (_) { }
+  })().catch(() => { });
 
   // AI durumunu temizle
   try {
@@ -2969,13 +2968,13 @@ async function handleCloseReasonModal(interaction) {
   } catch (_) { }
 
   // Personel istatistiği — ticket'ı üstlenen yetkili ise ona, yoksa kapatan yetkiliye kaydet
-  if (!isTmtClose) try {
+  if (!isTmtClose) (async () => {
     const { recordTicketSolved } = require('../services/staffSystem');
     const targetUserIdForCredit = ticket.claimedBy || (ticket.category === 'reklam_destek' ? null : interaction.user.id);
     if (targetUserIdForCredit) {
       await recordTicketSolved(targetUserIdForCredit, interaction.client);
     }
-  } catch (_) { }
+  })().catch((err) => console.warn("[ticketClose] istatistik:", err.message));
 
   // Etkileşimi güncelle
   await interaction.editReply({ content: "✅ Ticket kapatılıyor..." }).catch(() => { });
@@ -3018,12 +3017,15 @@ async function handleCloseReasonModal(interaction) {
     return null;
   }
 
-  await finalizeTicketClose(interaction.client, ticket, {
+  const closed = await finalizeTicketClose(interaction.client, ticket, {
     closedBy: interaction.user.id,
     closedByName: interaction.user.username,
     reason,
     isTmtClose,
   });
+  await interaction.editReply({
+    content: closed ? "✅ Ticket kapatıldı." : "⚠️ Kapatma tamamlanamadı. Kapat butonuna tekrar basın, kaldığı yerden devam eder.",
+  }).catch(() => { });
 
   return null;
 }
