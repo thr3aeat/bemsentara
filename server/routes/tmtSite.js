@@ -942,129 +942,17 @@ apiRouter.delete('/yorum/:id', needLogin, writeLimit, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// ── Rütbeye Özel Wiki (Personel / Subay / Harp Akademisi vb.) ──────────────
-let rankWikiSeeded = false;
+// ── Rütbeye Özel Wiki (Adminlerin oluşturduğu özel rütbe wikileri) ──────────
+let rankWikiCleaned = false;
 async function getRankWikiSections() {
-  let list = await col('tmt_rank_wikis').find({}).sort({ order: 1, createdAt: 1 }).limit(50).toArray();
-  if (!rankWikiSeeded) {
-    rankWikiSeeded = true;
-    const now = new Date();
-    const defaults = [
-      {
-        _id: 'subay-akademisi',
-        name: 'Subay Akademisi',
-        description: 'OF-1/A – OF-5 arası subaylar için saha görev protokolü, eğitim müfredatı ve disiplin rehberleri.',
-        icon: '🎓',
-        minRank: 80,  // OF-1/A Asteğmen
-        maxRank: 110, // OF-5 Albay
-        allowHigher: false,
-        order: 0,
-        createdBy: 'system',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        _id: 'harp-akademisi',
-        name: 'Harp Akademisi (General Wiki)',
-        description: 'OF-6 – OF-9 arası generaller için saha komuta planı, denetim yönetimi ve Harp Akademisi dokümanları.',
-        icon: '⚔️',
-        minRank: 115, // OF-6 Tuğgeneral
-        maxRank: 135, // OF-9 Orgeneral
-        allowHigher: false,
-        order: 1,
-        createdBy: 'system',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ];
-    // Eski varsayılan general-wiki varsa Harp Akademisi ile çakışmasın diye yalnızca hiç kayıt yoksa veya ilgili kimlik yoksa ekle
-    const hasOldGeneral = list.some((x) => x._id === 'general-wiki');
-    for (const def of defaults) {
-      if (def._id === 'harp-akademisi' && hasOldGeneral) continue;
-      if (!list.some((x) => x._id === def._id)) {
-        await col('tmt_rank_wikis').updateOne({ _id: def._id }, { $setOnInsert: def }, { upsert: true }).catch(() => {});
-      }
-    }
-    const starterPosts = [
-      {
-        _id: 'subay-akademisi-saha-rehberi',
-        wikiId: 'subay-akademisi',
-        title: 'Subay Akademisi — Saha Görev ve Eğitim Protokolü',
-        summary: 'Oyuna giren OF-1/A – OF-5 subayların boş kalmaması için günlük görev akışı, er eğitimi ve nöbet düzeni.',
-        cover: '',
-        contentFormat: 'markdown',
-        content: [
-          '# Subay Akademisi — Saha Görev ve Eğitim Protokolü',
-          '',
-          'Oyuna giren her subay (**Asteğmen – Albay / OF-1/A – OF-5**), karargâh düzeninin ve yeni erlerin oyunda kalmasının ana sorumlusudur. Oyunda boş beklenmez; aşağıdaki 4 görev döngüsünden biri mutlaka üstlenilir:',
-          '',
-          '## 1. Kapı / Nöbet ve Karşılama Kontrolü',
-          '- Yeni giren misafir (`Guest`) ve **Acemi Er** oyuncularını karşıla, gruba ve Discord’a yönlendir.',
-          '- Kapıda görev yapan er/astsubayların nöbet değişimini ve nizamını 15 dakikada bir kontrol et.',
-          '',
-          '## 2. Mini Eğitim & Tatbikat (10–15 Dakika)',
-          '- En az 3 er/astsubay varsa kısa bir **Nizam / Yanaşık Düzen / Selamlaşma / Parkur** eğitimi başlat.',
-          '- Eğitim sonunda katılanlara XP/₺ görevi ve olumlu geri bildirim ver; başarılı erleri üst rütbelere öner.',
-          '',
-          '## 3. Branş & Birim Koordinasyonu',
-          '- Karargâhta aktif branş personeli varsa devriye, sınır kontrolü veya hava devriyesi planla.',
-          '- Kural ihlali veya troll durumunda önce uyar, devam ederse kanıt alıp yetkiliye / As.İz.’e bildir.',
-          '',
-          '## 4. Subay Akademisi Terfi & Sınav Şartları',
-          '- **Asteğmen → Teğmen / Üsteğmen:** Aktif saha eğitimi yönetmek ve disiplin kaydı temiz olmak.',
-          '- **Yüzbaşı → Albay (Kıdemli Subay):** En az 2 alt rütbeli subaya mentorluk yapmak ve düzenli rapor vermek.',
-        ].join('\n'),
-        docSettings: null,
-        status: 'published',
-        pinned: true,
-        authorId: '1031620522406072350',
-        authorName: 'TMT Akademi Yönetimi',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        _id: 'harp-akademisi-general-rehberi',
-        wikiId: hasOldGeneral ? 'general-wiki' : 'harp-akademisi',
-        title: 'Harp Akademisi — General Saha Komuta ve Denetim Rehberi',
-        summary: 'OF-6 – OF-9 generallerin oyun içi komuta sorumlulukları, subay görev dağılımı ve tatbikat yönetimi.',
-        cover: '',
-        contentFormat: 'markdown',
-        content: [
-          '# Harp Akademisi — General Saha Komuta ve Denetim Rehberi',
-          '',
-          'Generaller (**Tuğgeneral – Orgeneral / OF-6 – OF-9**), oyun içi aktifliği ve ciddiyeti doğrudan belirleyen üst komuta kademesidir. Oyuna giriş yapıldığında aşağıdaki komuta akışı uygulanır:',
-          '',
-          '## 1. Anlık Saha Durum Tespiti (İlk 3 Dakika)',
-          '- Oyundaki aktif subayları (`OF-1/A – OF-5`) ve branşları kontrol et.',
-          '- Boşta bekleyen subay varsa derhal görevlendir: **Kapı Amiri**, **Eğitim Subayı** veya **Devriye Komutanı**.',
-          '',
-          '## 2. Plansız / Planlı Denetim ve Tatbikat',
-          '- Sunucuda 8+ personel olduğunda 15–20 dakikalık **Genel İçtima**, **Alarm Tatbikatı** veya **Bölge Savunma Senaryosu** başlat.',
-          '- Tatbikat sonunda en disiplinli subay ve eri belirleyip Discord üzerinden ödül/övgü için ilet.',
-          '',
-          '## 3. Subay Kadrosu Gözlemi (Harp Akademisi Değerlendirmesi)',
-          '- Subayların gramer, üslup, erlere yaklaşım ve kriz yönetimini gözlemle.',
-          '- Free/torpil veya ciddiyetsizlik tespit edilirse anında uyar ve üst yönetime raporla.',
-          '',
-          '## 4. Harp Akademisi İlerleme Kriterleri',
-          '- **OF-6 Tuğgeneral → OF-7 Tümgeneral:** Düzenli saha komuta ve haftalık en az 2 organize etkinlik/tatbikat.',
-          '- **OF-8 Korgeneral → OF-9 Orgeneral:** Branşlar arası koordinasyon, subay akademisi denetimi ve stratejik raporlama.',
-        ].join('\n'),
-        docSettings: null,
-        status: 'published',
-        pinned: true,
-        authorId: '1031620522406072350',
-        authorName: 'TMT Akademi Yönetimi',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ];
-    for (const sp of starterPosts) {
-      await col('tmt_rank_wiki_posts').updateOne({ _id: sp._id }, { $setOnInsert: sp }, { upsert: true }).catch(() => {});
-    }
-    list = await col('tmt_rank_wikis').find({}).sort({ order: 1, createdAt: 1 }).limit(50).toArray();
+  if (!rankWikiCleaned) {
+    rankWikiCleaned = true;
+    // The Altay & Eko kararı: Subay Akademisi ve General/Harp Akademisi wikileri siteden kaldırıldı
+    const removedIds = ['subay-akademisi', 'harp-akademisi', 'general-wiki'];
+    await col('tmt_rank_wikis').deleteMany({ _id: { $in: removedIds } }).catch(() => {});
+    await col('tmt_rank_wiki_posts').deleteMany({ wikiId: { $in: removedIds } }).catch(() => {});
   }
-  return list;
+  return col('tmt_rank_wikis').find({}).sort({ order: 1, createdAt: 1 }).limit(50).toArray();
 }
 
 function canReadRankWiki(section, a) {

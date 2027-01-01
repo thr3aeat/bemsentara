@@ -3562,17 +3562,23 @@ function initializeDiscordHandlers(client) {
               onStaffChannelMessage(ticket, message, client).catch(err => console.warn('[webTicketBridge] bildirim:', err.message));
             } catch (_) { }
           } else if (!ticket.staffJoined && !ticket.claimedBy && message.content?.trim()) {
-            const { answerAsTicketStaff, getStaffDisplayName } = require('../../server/services/ticketStaffAIService');
-            const staffLabel = getStaffDisplayName(ticket);
-            const aiReply = await answerAsTicketStaff({ ticket, userMessage: message.content.trim() });
-            ticket.messages.push({
-              id: `ai-${Date.now()}`,
-              sender: 'ekoai',
-              senderName: staffLabel,
-              content: aiReply,
-              createdAt: new Date()
-            });
-            await message.channel.send(`💬 **${staffLabel}:** ${aiReply}`).catch(() => {});
+            const rawMsg = message.content.trim();
+            const aiCount = ticket.messages.filter((m) => m.sender === 'ekoai').length;
+            const isBareMention = /^(?:<@!?\d+>\s*)+$/.test(rawMsg);
+            const isQuietCmd = /^(?:sus|sentara\s+sus|tamam|tmm|tm|ok|okey|sağol|sagol|eyw|eyvallah|\.+)$/i.test(rawMsg);
+            if (aiCount < 2 && !isBareMention && !isQuietCmd) {
+              const { answerAsTicketStaff, getStaffDisplayName } = require('../../server/services/ticketStaffAIService');
+              const staffLabel = getStaffDisplayName(ticket);
+              const aiReply = await answerAsTicketStaff({ ticket, userMessage: rawMsg });
+              ticket.messages.push({
+                id: `ai-${Date.now()}`,
+                sender: 'ekoai',
+                senderName: staffLabel,
+                content: aiReply,
+                createdAt: new Date()
+              });
+              await message.channel.send(`💬 **${staffLabel}:** ${aiReply}`).catch(() => {});
+            }
           }
           await ticket.save();
           try { require('../../models/Store').saveStoreNow(); } catch (_) {}
@@ -5280,6 +5286,9 @@ async function handleInteraction(interaction) {
   if (interaction.isChatInputCommand()) {
     if (interaction.commandName === "tmt") {
       return require("../services/tmtSystem").handleSlash(interaction);
+    }
+    if (interaction.commandName === "genelsorgu") {
+      return require("../services/tmtGenelSorguService").handleSlash(interaction);
     }
     if (interaction.commandName === "panel") {
       const { handlePanelSlashCommand } = require("./panelCommandHandler");
