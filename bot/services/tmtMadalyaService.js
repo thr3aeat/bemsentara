@@ -23,7 +23,7 @@
 
 const crypto = require('crypto');
 const axios = require('axios');
-const { isTmtGuild, TMT_ALL_SERVERS, TMT_MAIN_GUILD_ID, MAIN_TMT_ROBLOX_GROUP_ID } = require('../config/tmtSubServers');
+const { isTmtGuild, TMT_ALL_SERVERS, TMT_MAIN_GUILD_ID } = require('../config/tmtSubServers');
 
 const MADALYALAR = [
   { id: 'onur', ad: 'TMT Onur Nişanı' },
@@ -43,7 +43,6 @@ const MADALYALAR = [
   { id: 'etkinlik', ad: 'Etkinlik Katılım Madalyası' },
 ];
 const MADALYA_AD = new Map(MADALYALAR.map((m) => [m.id, m.ad]));
-const YK_RUTBE = 29; // ana grupta Yönetim Kurulu ve üstü
 const AKTIF_GUN = 3;
 const HTTP_TIMEOUT = 10000;
 
@@ -237,8 +236,7 @@ async function canGiveMedal(interaction) {
   const u = await User.findOne({ discordId: String(interaction.user.id) });
   if (!u?.robloxId) return false;
   try {
-    const { rank } = await require('./tmtGameService').getRank(MAIN_TMT_ROBLOX_GROUP_ID, Number(u.robloxId));
-    return rank >= YK_RUTBE;
+    return await require('../utils/tmtYkAuthority').hasYkAuthority(u.robloxId);
   } catch { return false; }
 }
 

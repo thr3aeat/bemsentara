@@ -69,7 +69,10 @@ const RANK_ROLES = {
   "Hava Kuvvetleri Lideri": "1579262439466209400",
   "Özel Kuvvetler Lideri": "1579262439831113749",
   "Kara Kuvvetleri Lideri": "1579262439911067750",
+  "Genelkurmay": "1579262364908396584",
+  "Genelkurmay Başkanı": "1579262365931675678",
   "Yüksek Askerî Şûra": "1579262365969424484",
+  "Stajyer Yönetim Kurulu": "1579262455060889640",
   "Yönetim Kurulu": "1579262454704246806",
   "Yönetim Kurulu Başkan Y.": "1579262455853482096",
   "Yönetim Kurulu Başkanı": "1579262456134500412",
@@ -395,6 +398,24 @@ const TMT_ROLE_MAPPINGS = {
       STATUS_ROLES.bransszPersonel,
     ],
     name: "Yüksek Askerî Şûra"
+  },
+  245: {  // Stajyer Yönetim Kurulu
+    discordRoleIds: [
+      SEPARATOR_ROLES.management,
+      CATEGORY_ROLES.kidemliorduGenerali,
+      RANK_ROLES["Stajyer Yönetim Kurulu"],
+      STATUS_ROLES.bransszPersonel,
+    ],
+    name: "Stajyer Yönetim Kurulu"
+  },
+  // Designer'ın sabit rol ID'si yok: sunucuda "Designer" adlı rol varsa o verilir
+  246: {  // Designer
+    discordRoleIds: [
+      SEPARATOR_ROLES.management,
+      RANK_ROLES["Designer"],
+      STATUS_ROLES.bransszPersonel,
+    ],
+    name: "Designer"
   },
   250: {  // Yönetim Kurulu (rank 250)
     discordRoleIds: [

@@ -12,7 +12,7 @@ const handler = require('../bot/handlers/robloxInteractionHandler');
 const panel = require('../bot/services/tmtRankPanelService');
 
 const MAIN = '11517908';
-const ROLES = [[0, 'Misafir'], [5, 'Er'], [20, 'Albay'], [29, 'Yönetim Kurulu'], [30, 'YK Başkanı'], [186, 'Stajyer Yönetim Kurulu'], [255, 'Sahip']]
+const ROLES = [[0, 'Misafir'], [5, 'Er'], [20, 'Albay'], [29, 'Yönetim Kurulu'], [30, 'YK Başkanı'], [32, 'Paşa'], [186, 'Stajyer Yönetim Kurulu'], [255, 'Sahip']]
   .map(([rank, name]) => ({ rank, name, id: 1000 + rank }));
 const ranks = {}; // robloxId -> ana gruptaki rank
 const setRanks = [];
@@ -149,4 +149,9 @@ test('aynı grupta birden çok rol varsa en yükseği sayılır', async () => {
     assert.match(await submit({ reason: 'tenzil', rank: 'er' }), /aynı ya da senden yüksek/);
     assert.deepEqual(setRanks, []);
   } finally { axios.get = original; }
+});
+
+test('Paşa (gamepass, rank 32) paneli kullanamaz', async () => {
+  ranks[1] = 32;
+  assert.match(await submit({ reason: 'eğitim', rank: 'er' }), /Yönetim Kurulu ve üstü/);
 });
