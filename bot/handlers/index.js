@@ -199,6 +199,8 @@ function initializeDiscordHandlers(client) {
         .catch(err => console.error("[TMT SubVerify] hata:", err.message));
       // TMT sistemi: süreli ban taraması, ban affı paneli, eksik sunucu raporu
       try { require("../services/tmtSystem").init(client); } catch (err) { console.error("[TMT] init:", err.message); }
+      // | TMT | Akademi birleşik kurulum & içerik otomasyonu
+      try { require("../services/tmtAkademiSetupService").init(client); } catch (err) { console.error("[TMTAkademiSetup] init:", err.message); }
     }, 12000);
 
     // Süresi dolan davetler rehberde ölü link olarak kalmasın
