@@ -8,7 +8,7 @@
  * bilgi/yürürlük kanallarını doldurur ve eksik İdari Kurul/Tabur/Sınav kanallarını oluşturur.
  */
 
-const { ChannelType } = require('discord.js');
+const { ChannelType, PermissionFlagsBits } = require('discord.js');
 
 const AKADEMI_GUILD_ID = '1586392436115111968';
 
@@ -215,6 +215,7 @@ const UNIFIED_CATEGORIES = [
   },
   {
     name: '⚔️・İDARİ KURUL & DENETİM',
+    restricted: true,
     channels: [
       {
         name: '🔍┃denetim-izin',
@@ -250,6 +251,7 @@ const UNIFIED_CATEGORIES = [
   },
   {
     name: '🔎・TABUR SİSTEMİ (OF-6 – OF-9)',
+    restricted: true,
     channels: [
       {
         name: '📌┃tabur-bilgilendirme',
@@ -276,6 +278,18 @@ const UNIFIED_CATEGORIES = [
 ];
 
 let running = false;
+
+/**
+ * Denetim/tabur kanalları @everyone'a kapalı açılır; yetkili rolleri sunucu yönetimi ekler.
+ * Bot kendi izniyle kalır, yoksa kapattığı kanala içerik gönderemez.
+ */
+function restrictedOverwrites(guild, client) {
+  const { ViewChannel, SendMessages, ReadMessageHistory } = PermissionFlagsBits;
+  return [
+    { id: guild.id, deny: [ViewChannel] },
+    { id: client.user.id, allow: [ViewChannel, SendMessages, ReadMessageHistory] },
+  ];
+}
 
 async function sendIfEmpty(ch, messages) {
   if (!ch || !ch.isTextBased?.()) return false;
@@ -310,6 +324,7 @@ async function bootstrapAkademi(client) {
     // 2) Eksik birleşik İdari Kurul / Tabur / Sınav kategorilerini ve kanallarını oluştur
     const freshChannels = await guild.channels.fetch().catch(() => guild.channels.cache);
     for (const catSpec of UNIFIED_CATEGORIES) {
+      const privacy = catSpec.restricted ? { permissionOverwrites: restrictedOverwrites(guild, client) } : {};
       let cat = [...freshChannels.values()].find(
         (c) => c.type === ChannelType.GuildCategory && c.name.toLowerCase().includes(catSpec.name.split('・')[1].toLowerCase().slice(0, 10)),
       );
@@ -317,6 +332,7 @@ async function bootstrapAkademi(client) {
         cat = await guild.channels.create({
           name: catSpec.name,
           type: ChannelType.GuildCategory,
+          ...privacy,
           reason: 'TMT Akademi + İdari Kurul birleşik kurulumu',
         }).catch(() => null);
       }
@@ -331,6 +347,7 @@ async function bootstrapAkademi(client) {
             name: chSpec.name,
             type: ChannelType.GuildText,
             parent: cat.id,
+            ...privacy,
             reason: 'TMT Akademi + İdari Kurul birleşik kurulumu',
           }).catch(() => null);
           if (ch) created++;
