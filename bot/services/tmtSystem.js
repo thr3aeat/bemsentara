@@ -582,6 +582,12 @@ function init(client) {
       appeal().ensureAppealPanel(client).catch(() => {});
     }
   });
+  // As.İz. şefinin atadığı Ban Affı Yetkilileri sunucuya katıldığında rollerini otomatik ver
+  client.on('guildMemberAdd', (member) => {
+    if (member?.guild?.id === require('../config/tmtSubServers').TMT_BAN_APPEAL_GUILD_ID) {
+      appeal().onBanAppealMemberJoin(member).catch(() => {});
+    }
+  });
 }
 
 module.exports = {
