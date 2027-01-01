@@ -182,6 +182,15 @@ const TMT_SUB_SERVERS = [
 
   // ── 3) Akademiler & Eğitim Okulları (Ana TMT Grubu: 11517908) ──
   {
+    guildId: '1586392436115111968',
+    name: 'TMT Akademi',
+    category: 'akademi',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: '1586392438145286287',
+    inviteUrl: null,
+    description: 'TMT genel akademi, eğitim ve değerlendirme sunucusu.',
+  },
+  {
     guildId: '1577377323961811056',
     name: 'Komando Harp Okulu',
     category: 'akademi',

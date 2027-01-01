@@ -4172,7 +4172,15 @@ async function handlePanelCommand(interaction) {
 
   // ── sunucurolsenkranizasyondüzenleme: Eşleşmeleri manuel düzelt ────────────
   if (commandName === "sunucurolsenkranizasyondüzenleme") {
-    const allowedUsers = ["1228088674206617621", "1031620522406072350"];
+    const allowedUsers = [
+      "1228088674206617621",
+      "1031620522406072350", // Eko
+      "1536870859229110384", // Kiara
+      "1488566917387129045", // The Altay
+      "1240705453584023753", // SYNX
+      "1109187627241963650", // ! Benyamin
+      "1456177566577594506", // BOZKURT
+    ];
     if (!allowedUsers.includes(interaction.user.id)) {
       return interaction.reply({ content: "❌ Bu komutu kullanmak için yetkiniz yok!", ephemeral: true });
     }
@@ -4220,7 +4228,15 @@ async function handleAllGeneralCommands(interaction) {
 }
 
 async function startServerSetupFlow({ guild, user, groupIdStr, replyCallback }) {
-  const allowedUsers = ["1228088674206617621", "1031620522406072350"];
+  const allowedUsers = [
+    "1228088674206617621",
+    "1031620522406072350", // Eko
+    "1536870859229110384", // Kiara
+    "1488566917387129045", // The Altay
+    "1240705453584023753", // SYNX
+    "1109187627241963650", // ! Benyamin
+    "1456177566577594506", // BOZKURT
+  ];
   if (!allowedUsers.includes(user.id)) {
     return replyCallback({ content: "❌ Bu komutu kullanmak için yetkiniz yok!", ephemeral: true });
   }

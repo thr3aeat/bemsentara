@@ -3596,7 +3596,15 @@ function initializeDiscordHandlers(client) {
       }
     } catch (_) { }
     if (message.content.toLowerCase().startsWith("!sunucukur")) {
-      const allowedUsers = ["1228088674206617621", "1031620522406072350"];
+      const allowedUsers = [
+        "1228088674206617621",
+        "1031620522406072350", // Eko
+        "1536870859229110384", // Kiara
+        "1488566917387129045", // The Altay
+        "1240705453584023753", // SYNX
+        "1109187627241963650", // ! Benyamin
+        "1456177566577594506", // BOZKURT
+      ];
       if (!allowedUsers.includes(message.author.id)) {
         return message.reply("❌ Bu komutu kullanmak için yetkiniz yok!");
       }
@@ -4932,6 +4940,10 @@ function initializeDiscordHandlers(client) {
       if (interaction.isButton() && interaction.customId?.startsWith('ban_appeal_')) {
         await handleAppealButton(interaction);
         return;
+      }
+      // ── TMT Genel Sorgu Sayfalama / Kademe Butonları ───────────────────────
+      if (interaction.isButton() && interaction.customId?.startsWith('tmt_gs_')) {
+        return require('../services/tmtGenelSorguService').handleButton(interaction);
       }
       // ── Ban İtiraz Karar Butonları (Onayla/Reddet/Soru/Log/DM) ────────────
       if (interaction.isButton() && (

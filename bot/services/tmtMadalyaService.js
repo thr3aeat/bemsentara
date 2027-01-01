@@ -51,17 +51,41 @@ const HTTP_TIMEOUT = 10000;
 // Her mesajda diske yazmamak için bellekte biriktirilir, dakikada bir Store'a aktarılır.
 
 function activity() { return require('../../models/Store').collections.tmtDiscordActivity; }
-const pending = new Map(); // discordId → { last, days: { [gün]: adet } }
+const pending = new Map(); // discordId → { last, days, activeMins, totalMsgs, swears, swearSamples, samples }
 const gun = (t = Date.now()) => Math.floor(t / 86400000);
+
+const SWEAR_RE = /(?:^|[\s.,!?;:()\[\]"'])(?:amk|aq|amq|oç|oc|orospu|piç|pic|sik(?:er|im|eyim|tir|tiğim|ik|iş)?|s2m|yarr?ak|göt(?:ün|ü|veren)?|ananı|anani|ananın|mk|sg|siktir|pezevenk|puşt|ibne|kahpe|kaltak|gavat|boktan|amına|amina|amcık|amcik|yavşak|yavsak)(?=$|[\s.,!?;:()\[\]"'])/i;
 
 function trackMessage(message) {
   try {
     if (!message?.guild || message.author?.bot || !isTmtGuild(message.guild.id)) return;
     const id = message.author.id;
-    const p = pending.get(id) || { last: 0, days: {} };
-    p.last = Date.now();
-    const d = gun();
+    const now = Date.now();
+    const p = pending.get(id) || { last: 0, days: {}, activeMins: 0, totalMsgs: 0, swears: 0, swearSamples: [], samples: [] };
+    const diffMs = p.last ? (now - p.last) : 999999;
+    // Her aktif oturum aralığında tahmini aktif dakika ekle (spam şişmesini önler)
+    if (diffMs >= 5 * 60 * 1000) p.activeMins += 5;
+    else if (diffMs >= 60 * 1000) p.activeMins += 1;
+
+    p.last = now;
+    const d = gun(now);
     p.days[d] = (p.days[d] || 0) + 1;
+    p.totalMsgs += 1;
+
+    const raw = String(message.content || '').replace(/\s+/g, ' ').trim();
+    if (raw) {
+      if (SWEAR_RE.test(raw)) {
+        p.swears += 1;
+        p.swearSamples.push(raw.slice(0, 80));
+        if (p.swearSamples.length > 5) p.swearSamples.shift();
+      }
+      // SentaraAI dil/gramer/üslup analizi için gerçek sohbet örneği topla
+      const clean = raw.replace(/<@!?\d+>|<@&\d+>|<#\d+>|https?:\/\/\S+/g, '').trim();
+      if (clean.length >= 6 && !/^[!/?.]/.test(clean)) {
+        p.samples.push(clean.slice(0, 140));
+        if (p.samples.length > 15) p.samples.shift();
+      }
+    }
     pending.set(id, p);
   } catch (_) { /* takip isteğe bağlı */ }
 }
@@ -72,12 +96,21 @@ function flushActivity() {
   const sinir = gun() - 7;
   for (const [discordId, p] of pending) {
     let r = col.findOne({ discordId });
-    if (!r) r = col.create({ discordId, last: 0, days: {} });
+    if (!r) r = col.create({ discordId, last: 0, days: {}, activeMins: 0, totalMsgs: 0, swears: 0, swearSamples: [], samples: [] });
     const days = { ...(r.days || {}) };
     for (const [k, v] of Object.entries(p.days)) days[k] = (days[k] || 0) + v;
     for (const k of Object.keys(days)) if (Number(k) < sinir) delete days[k];
     r.days = days;
     r.last = Math.max(r.last || 0, p.last);
+    r.activeMins = (Number(r.activeMins) || 0) + (p.activeMins || 0);
+    r.totalMsgs = (Number(r.totalMsgs) || 0) + (p.totalMsgs || 0);
+    r.swears = (Number(r.swears) || 0) + (p.swears || 0);
+    if (p.swearSamples?.length) {
+      r.swearSamples = [...(Array.isArray(r.swearSamples) ? r.swearSamples : []), ...p.swearSamples].slice(-6);
+    }
+    if (p.samples?.length) {
+      r.samples = [...(Array.isArray(r.samples) ? r.samples : []), ...p.samples].slice(-18);
+    }
     r.save();
   }
   pending.clear();

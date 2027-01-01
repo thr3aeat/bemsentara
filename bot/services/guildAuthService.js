@@ -1,16 +1,20 @@
 const { EmbedBuilder } = require("discord.js");
 const GuildAuth = require("../../models/GuildAuth");
-const { TMT_SUB_SERVER_MAP } = require("../config/tmtSubServers");
+const { TMT_SUB_SERVER_MAP, isTmtGuild } = require("../config/tmtSubServers");
 
 const EKO_USER_ID = "1031620522406072350";
 const EKO_ALT_OWNER_IDS = new Set([
   EKO_USER_ID,
   "1536870859229110384", // kiararblx / alperen.raw (TMT alt sunucu sahibi yan hesap)
+  "1488566917387129045", // The Altay (TMT Holder)
+  "1240705453584023753", // SYNX (TMT Holder)
+  "1109187627241963650", // ! Benyamin (TMT YKB-Y)
+  "1456177566577594506", // BOZKURT (TMT YKB-Y)
 ]);
 
 /**
  * Checks if the master user (Eko Yıldız - 1031620522406072350), Eko's alt owner account,
- * or an officially registered TMT sub-server is authorized.
+ * an active TMT Holder/YKB-Y, or an officially registered TMT server is authorized.
  * @param {import('discord.js').Guild} guild 
  * @returns {Promise<boolean>}
  */
@@ -22,11 +26,15 @@ async function hasEkoInGuild(guild) {
     '1467159451726512380',
     '1487823906667597956',
     '1517157678495830118', // | TMT | Özel Kuvvetler Komutanlığı
+    '1582818230295076946', // | TMT | Foreign Affairs (Dışişleri Bakanlığı)
+    '1585961402122768427', // | TMT | Foreign Affairs
+    '1586392436115111968', // | TMT | Akademi
   ];
   if (
     EKO_ALT_OWNER_IDS.has(guild.ownerId) ||
     KNOWN_GUILDS.includes(guild.id) ||
-    TMT_SUB_SERVER_MAP.has(guild.id)
+    TMT_SUB_SERVER_MAP.has(guild.id) ||
+    isTmtGuild(guild.id)
   ) {
     return true;
   }
