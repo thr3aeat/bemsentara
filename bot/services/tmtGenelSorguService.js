@@ -666,20 +666,20 @@ async function buildReportPayload({ guild, client, activeTier, isMarshalMode, pa
   const mFlag = isMarshalMode ? '1' : '0';
   if (!singleUserId && totalPages > 1) {
     blocks.push(C.separator(true));
-    blocks.push(C.row(
-      C.btn(`tmt_gs_p:${tierKey}:${mFlag}:${Math.max(0, safePage - 1)}`, '◀️ Önceki', ButtonStyle.Secondary, { disabled: safePage <= 0 }),
-      C.btn(`tmt_gs_noop:${safePage}`, `Sayfa ${safePage + 1} / ${totalPages}`, ButtonStyle.Secondary, { disabled: true }),
-      C.btn(`tmt_gs_p:${tierKey}:${mFlag}:${Math.min(totalPages - 1, safePage + 1)}`, 'Sonraki ▶️', ButtonStyle.Secondary, { disabled: safePage >= totalPages - 1 }),
-    ));
+    blocks.push(C.actionRow([
+      { custom_id: `tmt_gs_p:${tierKey}:${mFlag}:${Math.max(0, safePage - 1)}`, label: '◀️ Önceki', style: ButtonStyle.Secondary, disabled: safePage <= 0 },
+      { custom_id: `tmt_gs_noop:${safePage}`, label: `Sayfa ${safePage + 1} / ${totalPages}`, style: ButtonStyle.Secondary, disabled: true },
+      { custom_id: `tmt_gs_p:${tierKey}:${mFlag}:${Math.min(totalPages - 1, safePage + 1)}`, label: 'Sonraki ▶️', style: ButtonStyle.Secondary, disabled: safePage >= totalPages - 1 },
+    ]));
   }
 
   if (isMarshalMode && !singleUserId) {
-    blocks.push(C.row(
-      C.btn('tmt_gs_p:subay:1:0', '🎖️ Subaylar', tierKey === 'subay' ? ButtonStyle.Primary : ButtonStyle.Secondary),
-      C.btn('tmt_gs_p:general:1:0', '⭐ Generaller', tierKey === 'general' ? ButtonStyle.Primary : ButtonStyle.Secondary),
-      C.btn('tmt_gs_p:yonetim:1:0', '🏛️ Yönetim', tierKey === 'yonetim' ? ButtonStyle.Primary : ButtonStyle.Secondary),
-      C.btn('tmt_gs_p:ust_yonetim:1:0', '👑 Üst Yönetim', tierKey === 'ust_yonetim' ? ButtonStyle.Primary : ButtonStyle.Secondary),
-    ));
+    blocks.push(C.actionRow([
+      { custom_id: 'tmt_gs_p:subay:1:0', label: '🎖️ Subaylar', style: tierKey === 'subay' ? ButtonStyle.Primary : ButtonStyle.Secondary },
+      { custom_id: 'tmt_gs_p:general:1:0', label: '⭐ Generaller', style: tierKey === 'general' ? ButtonStyle.Primary : ButtonStyle.Secondary },
+      { custom_id: 'tmt_gs_p:yonetim:1:0', label: '🏛️ Yönetim', style: tierKey === 'yonetim' ? ButtonStyle.Primary : ButtonStyle.Secondary },
+      { custom_id: 'tmt_gs_p:ust_yonetim:1:0', label: '👑 Üst Yönetim', style: tierKey === 'ust_yonetim' ? ButtonStyle.Primary : ButtonStyle.Secondary },
+    ]));
   }
 
   return {
