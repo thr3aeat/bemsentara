@@ -1176,7 +1176,17 @@ function initializeDiscordHandlers(client) {
       const { trackMessageDelete } = require("../services/robloxLandAchievementService");
       await trackMessageDelete(message);
       const { TMT_GUILD_ID, GUILD2_ID } = require("../../config");
-      if (message.guild && message.guild.id === TMT_GUILD_ID && !message.author?.bot) {
+      const TMT_AUDIT_BOT_DELETE_CHANNELS = new Set([
+        "1581670383461998784", // #rütbe-logs
+        "1579261134488215583", // #terfi-ve-rütbe-log
+        "1579261102460633279", // #roblox-grup-yönetimi
+        "1579261135603892327", // #rütbe-tenzil-işlemleri
+        "1579261137176891422", // #askeri-tutanak-işlemleri
+        "1579261139039162378", // #önemli-icraatlar
+        "1579259673536897166", // #herkese-açık-duyuru
+        "1579259676472905748", // #denetim-duyuru
+      ]);
+      if (message.guild && message.guild.id === TMT_GUILD_ID && (!message.author?.bot || TMT_AUDIT_BOT_DELETE_CHANNELS.has(message.channel?.id))) {
         const { logTMTMessageDelete } = require("../services/tmtLogger");
         logTMTMessageDelete(message);
       } else if (message.guild && message.guild.id === GUILD2_ID && !message.author?.bot) {

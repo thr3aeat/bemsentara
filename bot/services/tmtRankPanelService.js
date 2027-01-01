@@ -51,6 +51,8 @@ const IDS = {
   rank: 'roblox_rank_select_tmtrank_', // + token + sayfa
   modal: 'rbx_mod_tmtrank_', // + grup ID
   admin: 'rbx_btn_tmtrank_admin',
+  ranksBtn: 'rbx_btn_tmtrank_ranks',
+  ranksSel: 'roblox_rank_select_tmtranks_view',
 };
 const PANEL_MARKERS = [IDS.group, 'roblox_group_select'];
 const OLD_PANEL_TITLE = '🛡️ TMT Roblox Grup Yönetimi';
@@ -196,13 +198,24 @@ function buildPanel() {
     '**Kim kullanabilir:** Yönetim Kurulu ve üstü\n'
       + '**Sınır:** Yalnızca kendinden düşük rütbedekilere, kendinden düşük rütbe verebilirsin.\n'
       + `**Geçerli sebepler:** ${REASON_HELP}\n`
-      + '-# Her işlem kaydedilir, aktif üstlerine bilgi gider.',
+      + '-# Her işlem kaydedilir, aktif üstlerine bilgi gider. Rütbe adına veya sayısal **Rank ID**\'sine göre yazabilirsin.',
   ], [
     new ActionRowBuilder().addComponents(select),
     new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(IDS.ranksBtn).setLabel('📜 Rütbe ID Listesi').setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(IDS.admin).setLabel('Katılım istekleri ve YK alımı').setStyle(ButtonStyle.Secondary),
     ),
   ]);
+}
+
+function buildRanksGroupMenu() {
+  const select = new StringSelectMenuBuilder()
+    .setCustomId(IDS.ranksSel)
+    .setPlaceholder('Rütbe ID listesini görmek için grup seç')
+    .addOptions(Object.entries(TMT_GROUPS).map(([id, name]) => ({ label: name, value: id })));
+  return panelMessage(['## 📜 Rütbe ID Listesi\nTüm rütbeleri ve sayısal Rank ID\'lerini görmek için grup seç.'], [
+    new ActionRowBuilder().addComponents(select),
+  ], { ephemeral: true });
 }
 
 function buildAdminMenu() {
@@ -229,7 +242,7 @@ function buildModal(groupId) {
     .addComponents(
       input('username', 'Roblox kullanıcı adı', 'örn: RobloxUser', true, 50),
       input('reason', 'Sebep', 'örn: Eğitimi geçti / Emekli oldu / Transfer', true, 200),
-      input('rank', 'Rütbe adı (boş bırakırsan listeden seçersin)', 'örn: Üsteğmen', false, 100),
+      input('rank', 'Rütbe adı veya Rank ID (boşsa listeden seç)', 'örn: Üsteğmen veya 80', false, 100),
     );
 }
 
@@ -339,7 +352,9 @@ async function handleModal(interaction, groupId) {
 
     const job = { userId: interaction.user.id, groupId, targetId: String(targetId), username, reason };
     if (wanted) {
-      const exact = ctx.options.filter((r) => r.name.toLocaleLowerCase('tr-TR') === wanted);
+      const exact = /^\d+$/.test(wanted)
+        ? ctx.options.filter((r) => String(r.rank) === wanted)
+        : ctx.options.filter((r) => r.name.toLocaleLowerCase('tr-TR') === wanted);
       if (exact.length === 1) return applyRank(interaction, { ...job, roleId: exact[0].id, ctx });
     }
 
@@ -350,11 +365,15 @@ async function handleModal(interaction, groupId) {
     for (let i = 0; i < ctx.options.length && rows.length < 5; i += 25) {
       rows.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
         .setCustomId(`${IDS.rank}${token}_${rows.length}`)
-        .setPlaceholder(i ? 'Daha düşük rütbeler' : 'Yeni rütbeyi seç')
-        .addOptions(ctx.options.slice(i, i + 25).map((r) => ({ label: r.name.slice(0, 100), value: String(r.id) })))));
+        .setPlaceholder(i ? 'Daha düşük rütbeler' : 'Yeni rütbeyi seç (Ad + Rank ID)')
+        .addOptions(ctx.options.slice(i, i + 25).map((r) => ({
+          label: `${r.name} (ID: ${r.rank})`.slice(0, 100),
+          description: `Rank ID: ${r.rank}`,
+          value: String(r.id),
+        })))));
     }
-    const miss = wanted ? '\nYazdığın ad verebileceğin tek bir rütbeyle eşleşmedi, listeden seç.' : '';
-    return panelMessage([`## ${username}\n${TMT_GROUPS[groupId]} · Şu an **${ctx.current.name}**\nSebep: ${reason}${miss}`], rows);
+    const miss = wanted ? '\nYazdığın ad/ID verebileceğin tek bir rütbeyle eşleşmedi, listeden seç.' : '';
+    return panelMessage([`## ${username}\n${TMT_GROUPS[groupId]} · Şu an **${ctx.current.name}** (ID: \`${ctx.current.rank}\`)\nSebep: ${reason}${miss}`], rows);
   });
   return true;
 }
@@ -380,6 +399,30 @@ async function handleInteraction(interaction) {
     await interaction.showModal(buildModal(interaction.values[0]));
     // Menüyü sıfırla: aynı grup arka arkaya seçilebilsin
     interaction.message?.edit?.(buildPanel()).catch(() => {});
+    return true;
+  }
+  if (id === IDS.ranksBtn) {
+    await interaction.reply(buildRanksGroupMenu());
+    return true;
+  }
+  if (id === IDS.ranksSel) {
+    const gid = interaction.values?.[0];
+    if (!TMT_GROUPS[gid]) return true;
+    await interaction.deferUpdate();
+    await respondWithErrors(interaction, async () => {
+      const roles = await require('noblox.js').getRoles(Number(gid));
+      const sorted = [...roles].filter((r) => r.rank > 0).sort((a, b) => b.rank - a.rank);
+      const lines = sorted.map((r) => `• \`${String(r.rank).padStart(3, ' ')}\` — **${r.name}**`);
+      const text = lines.join('\n').slice(0, 3600) || 'Rütbe bulunamadı.';
+      return panelMessage([`## 📜 ${TMT_GROUPS[gid]} — Rütbe ID Listesi\n${text}`], [
+        new ActionRowBuilder().addComponents(
+          new StringSelectMenuBuilder()
+            .setCustomId(IDS.ranksSel)
+            .setPlaceholder('Başka grup seç')
+            .addOptions(Object.entries(TMT_GROUPS).map(([k, name]) => ({ label: name, value: k }))),
+        ),
+      ]);
+    });
     return true;
   }
   if (id === IDS.admin) {

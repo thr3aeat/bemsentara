@@ -207,33 +207,69 @@ async function logTMTModAction(interaction, commandName, targetUser, reason) {
 }
 
 // Message Logs
+// Silinen bot/embed/Components V2 mesajlarının içeriğini de eksiksiz metne döker (rütbe-logs vb. için)
+function extractDeletedSummary(message) {
+  const parts = [];
+  if (message.content && message.content.trim().length > 0) {
+    parts.push(message.content.trim());
+  }
+  if (Array.isArray(message.embeds) && message.embeds.length > 0) {
+    for (const e of message.embeds.slice(0, 3)) {
+      const eLines = [];
+      if (e.title) eLines.push(`[Embed] ${e.title}`);
+      if (e.description) eLines.push(e.description);
+      if (Array.isArray(e.fields) && e.fields.length) {
+        for (const f of e.fields.slice(0, 6)) eLines.push(`${f.name}: ${f.value}`);
+      }
+      if (eLines.length) parts.push(eLines.join('\n'));
+    }
+  }
+  if (Array.isArray(message.components) && message.components.length > 0) {
+    try {
+      const raw = JSON.stringify(message.components.map((c) => (c.toJSON ? c.toJSON() : c)));
+      const texts = [...raw.matchAll(/"content":"((?:[^"\\]|\\.)*)"/g)]
+        .map((m) => m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"'))
+        .filter(Boolean);
+      if (texts.length) parts.push('[Kart] ' + texts.join('\n'));
+    } catch (_) {}
+  }
+  return parts.join('\n---\n').trim();
+}
+
 async function logTMTMessageDelete(message) {
   try {
     const channel = await findLogChannel(message.guild, "mesaj");
     if (!channel) return;
+    // Log kanalının kendisinde silinen mesajlarda döngü oluşmasın
+    if (message.channel?.id === channel.id) return;
 
-    const contentText = message.content && message.content.trim().length > 0 
-      ? message.content 
-      : "*(Mesajda metin bulunmıyordu — Yalnızca görsel/dosya veya sticker içeriyordu)*";
+    const extracted = extractDeletedSummary(message);
+    const contentText = extracted.length > 0
+      ? extracted
+      : "*(Mesajda metin/embed bulunmuyordu — Yalnızca görsel/dosya veya sticker içeriyordu)*";
+
+    const executor = await fetchAuditLogExecutor(message.guild, AuditLogEvent.MessageDelete, message.author?.id).catch(() => null);
+    const isBotMsg = Boolean(message.author?.bot);
 
     const embed = new EmbedBuilder()
-      .setColor(0xef4444)
-      .setTitle("🗑️ Mesaj Silindi (Detaylı Log)")
+      .setColor(isBotMsg ? 0xf59e0b : 0xef4444)
+      .setTitle(isBotMsg ? "🗑️ Bot / Log Mesajı Silindi (Detaylı Log)" : "🗑️ Mesaj Silindi (Detaylı Log)")
       .setDescription(
-        `**👤 Mesaj Sahibi:** ${message.author.toString()} (\`${message.author.tag}\` — \`${message.author.id}\`)\n` +
+        `**👤 Mesaj Sahibi:** ${message.author ? `${message.author.toString()} (\`${message.author.tag}\` — \`${message.author.id}\`)` : "Bilinmiyor"}\n` +
+        `**🛡️ Silen Yetkili:** ${executor ? `${executor.toString()} (\`${executor.tag}\` — \`${executor.id}\`)` : "Mesaj sahibi veya tespit edilemedi"}\n` +
         `**📺 Silindiği Kanal:** ${message.channel.toString()} (\`#${message.channel.name}\` — \`${message.channel.id}\`)\n` +
         `**🆔 Mesaj ID:** \`${message.id}\`\n` +
         `**⏰ Gönderim Tarihi:** <t:${Math.floor(message.createdTimestamp / 1000)}:F> (<t:${Math.floor(message.createdTimestamp / 1000)}:R>)\n` +
         `**🗑️ Silinme Tarihi:** <t:${Math.floor(Date.now() / 1000)}:F>`
       )
       .addFields({
-        name: "📝 Silinen Mesaj İçeriği",
-        value: message.content && message.content.length <= 1000 
-          ? `\`\`\`\n${message.content}\n\`\`\`` 
-          : (message.content ? `\`\`\`\n${message.content.slice(0, 980)}...\n\`\`\`` : contentText),
+        name: "📝 Silinen Mesaj / Kart İçeriği",
+        value: extracted.length > 0
+          ? `\`\`\`\n${extracted.slice(0, 980)}${extracted.length > 980 ? '...' : ''}\n\`\`\``
+          : contentText,
         inline: false
       })
-      .setThumbnail(message.author.displayAvatarURL({ dynamic: true }))
+      .setThumbnail(message.author?.displayAvatarURL?.({ dynamic: true }) || null)
       .setTimestamp();
 
     const filesToUpload = [];
