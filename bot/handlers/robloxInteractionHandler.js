@@ -57,8 +57,8 @@ async function sendRobloxLog(interaction, embed) {
  * Gelişmiş güvenlik kontrolü.
  * Şu anlık sunucu yöneticisi (Administrator) olanların kullanımına açık.
  */
-// Sadece grup yönetimi menü kanallarında tam yetkili kullanıcılar (başka yerde yetkisi yok)
-const GROUP_MENU_FULL_ACCESS_USER_IDS = ["1388157299222122558"];
+// Sadece grup yönetimi menü kanallarında tam yetkili kullanıcılar (Holder'lar dışında boş)
+const GROUP_MENU_FULL_ACCESS_USER_IDS = ["1488566917387129045", "1240705453584023753"];
 const GROUP_MENU_CHANNEL_IDS = [
   "1579261102460633279", // TMT #roblox-grup-yönetimi
   "1514659720751874150", // Eski Roblox yönetim

@@ -45,10 +45,8 @@ function suspiciousReason(targetAff) {
 const APPROVER_USER_IDS = ['1031620522406072350', '1488566917387129045', '1240705453584023753']; // eko, 1488566917387129045, synx
 const APPROVER_USER_ID = APPROVER_USER_IDS[0]; // Geriye dönük uyumluluk
 
-// Yedek onaylayıcı: üst yetkililerin hiçbiri Discord'da aktif değilse istek ona da gider;
-// aktif biri olsa bile ESCALATE_AFTER_MS içinde cevap gelmezse ona iletilir.
-// Yalnızca kendisine gönderilen isteği onaylayıp reddedebilir (otomatik mod / güvenilir kişi yönetemez).
-const BACKUP_APPROVER_ID = '1388157299222122558';
+// Yedek onaylayıcı: Lejyon emekli olduğu için devre dışı (3 Holder zaten APPROVER_USER_IDS içinde)
+const BACKUP_APPROVER_ID = '';
 const ESCALATE_AFTER_MS = 10 * 60 * 1000;
 
 /** Kullanıcı botun gördüğü herhangi bir sunucuda çevrimiçi / boşta / rahatsız etmeyin mi? */

@@ -29,8 +29,7 @@ const BUG_CHANNEL_ID = '1579259781468786911';
 
 const COMMAND_OWNERS = [
   { id: '1031620522406072350', name: 'Eko', focus: '360° Genel Bakış (Aktiflik + Branşlar + Ticket + Bug)' },
-  { id: '1388157299222122558', name: 'Lejyon', focus: 'Operasyon, Ticket & Branş Denetimi' },
-  { id: '1488566917387129045', name: 'Altay', focus: 'Akademi, Subay/General Kadrosu & Strateji' },
+  { id: '1488566917387129045', name: 'Altay', focus: 'Hiyerarşi, Akademi, Subay/General Kadrosu & Operasyon' },
   { id: '1240705453584023753', name: 'SYNX', focus: 'Oyun Aktifliği, Hata Bildirimleri & Teknik Sağlık' },
 ];
 const OWNER_ID_SET = new Set(COMMAND_OWNERS.map((o) => o.id));
@@ -500,7 +499,7 @@ async function handleComponent(interaction) {
     );
     await interaction.editReply({ components: [doneRow] }).catch(() => {});
     await interaction.followUp({ content: replyTxt }).catch(() => {});
-    await alertOwners(interaction.client, `Branş Şefi Geri Bildirimi — ${bName}`, ownerNote, ['1031620522406072350', '1388157299222122558'], { force: true }); // sessiz modda da iletilir
+    await alertOwners(interaction.client, `Branş Şefi Geri Bildirimi — ${bName}`, ownerNote, ['1031620522406072350', '1488566917387129045'], { force: true }); // sessiz modda da iletilir
     return true;
   }
 
@@ -537,7 +536,7 @@ async function runPeriodicCheck(client) {
       await sendOrUpdateDailyCards(client, { forceNew: true });
     }
 
-    // 2) 5+ saattir cevapsız bekleyen yeni ticket varsa Eko + Lejyon'a tek seferlik alarm
+    // 2) 5+ saattir cevapsız bekleyen yeni ticket varsa Eko + The Altay'a tek seferlik alarm
     const now = Date.now();
     const freshWaiting = snap.waitingTickets.filter((t) => !st.alertedTickets[t.id]);
     if (freshWaiting.length) {
@@ -548,7 +547,7 @@ async function runPeriodicCheck(client) {
       }
       saveState();
       const lines = freshWaiting.map((t) => `• <#${t.id}> — \`${t.author}\` (**${t.hours} saattir** yetkili cevabı bekliyor)`).join('\n');
-      await alertOwners(client, 'Cevapsız Bekleyen Destek Biletleri', lines, ['1031620522406072350', '1388157299222122558']);
+      await alertOwners(client, 'Cevapsız Bekleyen Destek Biletleri', lines, ['1031620522406072350', '1488566917387129045']);
     }
   } catch (err) {
     console.warn('[TMTCommandAI] periyodik kontrol hatası:', err.message);

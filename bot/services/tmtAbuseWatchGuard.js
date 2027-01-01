@@ -33,9 +33,10 @@ const { isTmtGuild, TMT_ALL_SERVERS } = require('../config/tmtSubServers');
 
 const APPROVER_IDS = [
   '1031620522406072350', // ekoyildz (Eko)
-  '1388157299222122558', // lejyondev (Lejyon)
+  '1488566917387129045', // thealtayx (The Altay)
+  '1240705453584023753', // tmt_synx (SYNX)
 ];
-// Uyarı DM'i yalnızca Eko'ya gider; Lejyon'a bilerek gönderilmez (onay yetkisi ve muafiyeti sürer)
+// Uyarı DM'i yalnızca Eko'ya gider (diğer Holder'lar onay yetkisine sahiptir)
 const ALERT_DM_IDS = ['1031620522406072350'];
 
 const DANGEROUS_PERMS = [

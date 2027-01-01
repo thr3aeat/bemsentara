@@ -26,7 +26,7 @@ const { highestMemberships } = require('../utils/roleSyncGuards');
 const YK_RANK = 29; // ana grupta Yönetim Kurulu ve üstü
 const OWNER_RANK = 255;
 // Üst yönetim: Roblox rütbesine bakılmaksızın sahip dışındaki tüm rütbeleri yönetir
-const FULL_ACCESS_IDS = new Set([...ADMIN_IDS.map(String), '1031620522406072350', '1488566917387129045', '1388157299222122558']);
+const FULL_ACCESS_IDS = new Set([...ADMIN_IDS.map(String), '1031620522406072350', '1488566917387129045', '1240705453584023753']);
 
 const TMT_GROUPS = {
   '11517908': 'TMT Turkish Armed Forces',
