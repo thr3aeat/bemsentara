@@ -53,6 +53,13 @@ test('rütbe sınırları onaylanan tabloyla aynı', () => {
   });
 });
 
+test('yeniden adlandırma hedefleri güncel kaynakla aynı', () => {
+  const { sections } = seed.buildRankWikiSeeds();
+  const [post, sec] = seed.RENAMES;
+  assert.equal(seed.buildMovedWikiDocs().find((d) => d._id === post.id).title, post.to);
+  assert.equal(sections.find((s) => s._id === sec.id).name, sec.to);
+});
+
 test('bot artık taşınan belgelerin genel wiki adresini paylaşmaz', () => {
   const src = fs.readFileSync(path.join(__dirname, '../bot/services/tmtAkademiSetupService.js'), 'utf8');
   assert.ok(!src.includes('tmt.my.to/wiki/'));

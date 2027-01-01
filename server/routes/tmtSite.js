@@ -917,6 +917,11 @@ async function ensureAkademiWikiSeeded() {
         now,
       });
     }
+
+    // 3) Ad değişiklikleri (elle değiştirilmiş adlara dokunmaz)
+    for (const r of akademiWikiSeed.RENAMES) {
+      await col(r.col).updateOne({ _id: r.id, [r.field]: r.from }, { $set: { [r.field]: r.to } });
+    }
   } catch (err) {
     akademiWikiSeeded = false;
     console.warn('[TMTSite] Akademi Wiki tohumlama uyarısı:', err.message);

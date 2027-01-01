@@ -20,6 +20,12 @@ const MOVED_TO_RANK_WIKI = {
   'tmt-askeri-inzibat-egitim-rehberi': 'askeri-inzibat',
 };
 
+// İdari Kurul kapandı: canlı kayıtlarda yalnızca eski ad duruyorsa yeni adla değişir
+const RENAMES = [
+  { col: 'tmt_rank_wiki_posts', id: 'tmt-akademi-idari-kurul-mevzuat', field: 'title', from: 'TMT Akademi & İdari Kurul — Anayasa, Hitap, Terfi ve Yürürlükler', to: 'TMT Akademi — Anayasa, Hitap, Terfi ve Yürürlükler' },
+  { col: 'tmt_rank_wikis', id: 'harp-akademisi', field: 'name', from: 'Harp Akademisi & İdari Kurul Arşivi', to: 'Harp Akademisi Arşivi' },
+];
+
 function buildMovedWikiDocs() {
   return baseAkademiDocs().map((d) => ({ ...d, wikiId: MOVED_TO_RANK_WIKI[d._id] }));
 }
@@ -345,7 +351,7 @@ Etiket: @Ordu Subayı @Kıdemli Subay</code></pre>
     {
       _id: 'tmt-akademi-idari-kurul-mevzuat',
       seedVersion: WIKI_SEED_VERSION,
-      title: 'TMT Akademi & İdari Kurul — Anayasa, Hitap, Terfi ve Yürürlükler',
+      title: 'TMT Akademi — Anayasa, Hitap, Terfi ve Yürürlükler',
       summary: 'Birleşik TMT Akademi & İdari Kurul resmî anayasası, askerî hitap/tekmil tablosu, 4 tabur terfi sistemi, A-Y ceza kanunu, inaktiflik/emeklilik/geri dönüş yürürlükleri ve madalya rehberi.',
       category: 'Akademi & İdari Kurul',
       cover: '',
@@ -819,7 +825,7 @@ function buildRankWikiSeeds() {
       },
       {
         _id: 'harp-akademisi',
-        name: 'Harp Akademisi & İdari Kurul Arşivi',
+        name: 'Harp Akademisi Arşivi',
         description: 'OF-6 Tuğgeneral ve üzeri komuta kadrosu için gizli denetleme, tabur yönetimi ve Genelkurmay staj dosyaları.',
         icon: '⚔️',
         minRank: 115, // OF-6 Tuğgeneral
@@ -926,6 +932,7 @@ module.exports = {
   AUTHOR_ID,
   AUTHOR_NAME,
   MOVED_TO_RANK_WIKI,
+  RENAMES,
   buildMovedWikiDocs,
   buildRankWikiSeeds,
 };

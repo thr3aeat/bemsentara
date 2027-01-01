@@ -214,7 +214,7 @@ const UNIFIED_CATEGORIES = [
     ],
   },
   {
-    name: '⚔️・İDARİ KURUL & DENETİM',
+    name: '⚔️・AKADEMİ & DENETİM',
     restricted: true,
     channels: [
       {
