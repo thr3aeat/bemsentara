@@ -10,7 +10,7 @@
  * sunucu adı + ikonunu birlikte değiştirme vb.) yapılırsa:
  *   1) Yapanın tüm TMT sunucularındaki tehlikeli/yüksek rollerini karantinaya alır.
  *   2) Karantinaya alınan rolleri Store.collections.tmtAbuseQuarantine içine kaydeder.
- *   3) Eko (1031620522406072350) ve Lejyon'a (1388157299222122558) butonlu acil DM atar.
+ *   3) Yalnızca Eko'ya (1031620522406072350) butonlu acil DM atar.
  *   4) Eko veya Lejyon "✅ İzin Ver — Yetkileri Geri Ver" butonuna basarsa tüm roller
  *      tüm TMT sunucularında tek tıkla geri yüklenir.
  *
@@ -35,6 +35,8 @@ const APPROVER_IDS = [
   '1031620522406072350', // ekoyildz (Eko)
   '1388157299222122558', // lejyondev (Lejyon)
 ];
+// Uyarı DM'i yalnızca Eko'ya gider; Lejyon'a bilerek gönderilmez (onay yetkisi ve muafiyeti sürer)
+const ALERT_DM_IDS = ['1031620522406072350'];
 
 const DANGEROUS_PERMS = [
   PermissionFlagsBits.Administrator,
@@ -221,7 +223,7 @@ async function quarantineUserAcrossTmt(client, { userId, sourceGuild, actionLabe
     at: now,
   });
 
-  // Eko ve Lejyon'a anında butonlu DM gönder
+  // Anında butonlu DM gönder
   const guildSummary = removedByGuild.length
     ? removedByGuild.map((x) => `• **${x.guildName}:** ${x.roleNames.join(', ')}`).join('\n').slice(0, 1200)
     : '• Botun yetki sırası altında kaldırılabilecek rol bulunamadı (manuel kontrol önerilir).';
@@ -256,7 +258,7 @@ async function quarantineUserAcrossTmt(client, { userId, sourceGuild, actionLabe
       .setStyle(ButtonStyle.Danger),
   );
 
-  for (const approverId of APPROVER_IDS) {
+  for (const approverId of ALERT_DM_IDS) {
     try {
       const user = await client.users.fetch(approverId);
       await user.send({ embeds: [embed], components: [row] });

@@ -34,7 +34,7 @@ function setup({ bot = false, joinedDaysAgo = 100 } = {}) {
   const client = {
     user: { id: 'self' },
     guilds: { cache: new Collection([[guild.id, guild]]) },
-    users: { cache: new Collection([[userId, user]]), fetch: async () => ({ send: async (m) => dms.push(m) }) },
+    users: { cache: new Collection([[userId, user]]), fetch: async (id) => ({ send: async (m) => dms.push({ ...m, to: id }) }) },
   };
   const act = (action, extra = {}) =>
     guard.handleAuditEntry(client, { action, executorId: userId, targetId: 't', changes: [], ...extra }, guild);
@@ -62,10 +62,10 @@ test('herhangi bir yöneticinin 3. kanal silmesinde yetki alınır, veren kişi 
   const s = setup();
   await s.act(AuditLogEvent.MemberRoleUpdate, { executorId: '777', targetId: s.userId, changes: [{ key: '$add', new: [{ id: 'admin' }] }] });
   for (let i = 0; i < 3; i++) await s.act(AuditLogEvent.ChannelDelete);
-  // hem kötüye kullanan hem de yetkiyi veren karantinaya alınır (her biri için 2 onaycıya DM)
+  // hem kötüye kullanan hem de yetkiyi veren karantinaya alınır (her biri için yalnızca Eko’ya DM)
   assert.deepEqual(s.removed, ['admin', 'admin']);
-  assert.equal(s.dms.length, 4);
-  assert.match(s.dms[2].embeds[0].data.description, /Yetkili:\*\* <@777>/);
+  assert.deepEqual(s.dms.map((m) => m.to), Array(2).fill('1031620522406072350')); // Lejyon'a gitmez
+  assert.match(s.dms[1].embeds[0].data.description, /Yetkili:\*\* <@777>/);
   assert.match(s.dms[0].embeds[0].data.description, /<@777>/);
 });
 

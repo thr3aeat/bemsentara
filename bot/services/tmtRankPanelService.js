@@ -124,6 +124,9 @@ async function resolveContext({ discordId, groupId, targetId }) {
 
 // ─── Üstlere bilgilendirme ───────────────────────────────────────────────────
 
+// Rütbe bilgilendirme DM'i almak istemeyenler (Lejyon)
+const NO_NOTICE_IDS = new Set(['1388157299222122558']);
+
 /** İşlemi yapandan üstün yönetim rolü olan ve şu an aktif üyeler (en yetkiliden başlayarak, en fazla 5). */
 function activeSuperiors(client, actorId, limit = 5) {
   const guild = client.guilds.cache.get(TMT_GUILD_ID);
@@ -134,7 +137,7 @@ function activeSuperiors(client, actorId, limit = 5) {
   const actor = guild.members.cache.get(actorId);
   const own = actor ? level(actor) : 0;
   return [...guild.members.cache.values()]
-    .filter((m) => !m.user.bot && m.id !== actorId)
+    .filter((m) => !m.user.bot && m.id !== actorId && !NO_NOTICE_IDS.has(m.id))
     .filter((m) => { const s = guild.presences.cache.get(m.id)?.status; return s && s !== 'offline' && s !== 'invisible'; })
     .map((m) => ({ id: m.id, level: level(m) }))
     .filter((x) => x.level > own)

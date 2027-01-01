@@ -96,8 +96,8 @@ test('yalnızca aktif ve üstün yönetim bilgilendirilir', () => {
   const baskan = { id: mapRoleId('1579262456134500412'), position: 60 };
   const m = (id, ...r) => [id, { id, user: { bot: false }, roles: { cache: new Collection(r.map((x) => [x.id, x])) } }];
   const guild = {
-    members: { cache: new Collection([m('42', yk), m('a', baskan), m('b', baskan), m('c', yk), m('d', { id: 'booster', position: 99 })]) },
-    presences: { cache: new Collection([['a', { status: 'idle' }], ['b', { status: 'offline' }], ['c', { status: 'online' }], ['d', { status: 'online' }]]) },
+    members: { cache: new Collection([m('42', yk), m('a', baskan), m('b', baskan), m('1388157299222122558', baskan), m('c', yk), m('d', { id: 'booster', position: 99 })]) },
+    presences: { cache: new Collection([['a', { status: 'idle' }], ['1388157299222122558', { status: 'online' }], ['b', { status: 'offline' }], ['c', { status: 'online' }], ['d', { status: 'online' }]]) },
   };
   assert.deepEqual(panel.activeSuperiors({ guilds: { cache: new Collection([[TMT_GUILD_ID, guild]]) } }, '42'), ['a']);
 });
