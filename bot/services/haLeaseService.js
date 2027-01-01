@@ -130,14 +130,18 @@ async function waitForLeadership({ backend, node, holder = newHolderId(node), tt
  * Kirayı düzenli yeniler. Kira kesin olarak başkasına geçtiyse onLost çağrılır (bir kez).
  * @returns {{stop: () => void}}
  */
-function startRenewal({ backend, node, holder, ttlMs = 35000, intervalMs = 10000, onLost, log = () => {}, now = Date.now }) {
+function startRenewal({ backend, node, holder, ttlMs = 35000, intervalMs = 10000, startupMs = 0, startupTtlMs = 180000, onLost, log = () => {}, now = Date.now }) {
   let lost = false;
   let busy = false;
+  // Uygulama yüklenirken olay döngüsü 35 sn'den uzun kilitlenebilir; kira o sırada düşüp başka kopyaya
+  // geçmesin diye açılış süresince daha uzun alınır.
+  const startedAt = now();
+  const ttl = () => (now() - startedAt < startupMs ? Math.max(ttlMs, startupTtlMs) : ttlMs);
   const timer = setInterval(async () => {
     if (busy || lost) return;
     busy = true;
     try {
-      const res = await backend.acquire({ holder, node, ttlMs, now: now() });
+      const res = await backend.acquire({ holder, node, ttlMs: ttl(), now: now() });
       if (!res.acquired) {
         lost = true;
         clearInterval(timer);

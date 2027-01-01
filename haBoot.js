@@ -282,7 +282,10 @@ async function runHa() {
   // 5) Kirayı yenile, dosya verisini yansıt, çıkışta bırak
   Object.assign(ctx, { backend, holder });
   ctx.pusher = startSnapshotPusher({ collection: snapshots, dir: dataDir, intervalMs: snapshotMs, log });
-  ctx.renewal = startRenewal({ backend, node, holder, ttlMs, intervalMs: renewMs, log, onLost: fence });
+  // Yükleme başlamadan kirayı uzat (ilk yenileme zamanlayıcısı yükleme bitene kadar çalışamayabilir)
+  const startupMs = 4 * 60 * 1000;
+  await backend.acquire({ holder, node, ttlMs: 180000, now: Date.now() }).catch(() => {});
+  ctx.renewal = startRenewal({ backend, node, holder, ttlMs, intervalMs: renewMs, startupMs, log, onLost: fence });
   installExitHook();
   claimDomain();
 
