@@ -34,11 +34,3 @@ test('yedek sağlık ucu, uygulama portu devralana kadar yanıt verir', async ()
   assert.equal(await get(), 'app');
   app.closeAllConnections(); app.close();
 });
-
-test('açılış sırasında kira uzun alınır, sonra normale döner', async () => {
-  const { startRenewal } = require('../bot/services/haLeaseService');
-  const ttls = []; let t = 0;
-  const r = startRenewal({ backend: { acquire: async (a) => { ttls.push(a.ttlMs); t += 100; return { acquired: true }; } }, holder: 'h', node: 'n', ttlMs: 35000, intervalMs: 5, startupMs: 150, now: () => t, onLost: () => {} });
-  await new Promise((done) => setTimeout(done, 80)); r.stop();
-  assert.deepEqual(ttls.slice(0, 3), [180000, 180000, 35000]);
-});

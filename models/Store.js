@@ -277,8 +277,9 @@ async function initStore() {
     const colNames = ALL_COLLECTION_NAMES;
     const counts = {};
 
-    for (const name of colNames) {
-      if (!collections[name]) continue;
+    // Koleksiyonlar 6'şarlı paralel okunur: tek tek okumak yavaş veritabanında açılışı dakikalara çıkarıyordu
+    const queue = colNames.filter((name) => collections[name]);
+    const loadOne = async (name) => {
       const records = await db.loadCollectionFromMongo(name);
       if (records) {
         let count = 0;
@@ -294,7 +295,10 @@ async function initStore() {
       } else {
         counts[name] = 0;
       }
-    }
+    };
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (queue.length) await loadOne(queue.shift());
+    }));
 
     // Eğer MongoDB boşsa ama dosyada veri varsa → dosyadan MongoDB'ye migrate et
     const totalMongo = Object.values(counts).reduce((a, b) => a + b, 0);

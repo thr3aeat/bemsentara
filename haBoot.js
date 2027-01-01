@@ -77,8 +77,10 @@ async function runHa() {
   // Tercih edilen (ana) servis, kirayı başka servisten de beklemeden devralır.
   const preemptAny = !!process.env.RENDER && haServices.isMain();
   const role = process.env.HA_ROLE || (process.env.RENDER ? 'standby' : 'primary');
-  const ttlMs = Number(process.env.HA_LEASE_TTL_MS) || 35000;
-  const renewMs = Number(process.env.HA_RENEW_MS) || Math.floor(ttlMs / 3.5); // TTL'nin çok altında yenile
+  // Render'da işlemci paylaşımlı: açılışta olay döngüsü 35 sn'den uzun kilitlenebiliyor ve kira düşüp kopyalar
+  // birbirini deviriyordu. Temiz kapanışta kira hemen bırakıldığından bu süre yalnızca ani çökmede beklenir.
+  const ttlMs = Number(process.env.HA_LEASE_TTL_OVERRIDE_MS) || (process.env.RENDER ? 180000 : Number(process.env.HA_LEASE_TTL_MS) || 35000);
+  const renewMs = Number(process.env.HA_RENEW_MS) || Math.min(10000, Math.floor(ttlMs / 3.5)); // TTL'nin çok altında yenile
   const snapshotMs = Number(process.env.HA_SNAPSHOT_INTERVAL_MS) || 30000;
   const failOpenMs = process.env.HA_BOOT_FAILOPEN_MS !== undefined ? Number(process.env.HA_BOOT_FAILOPEN_MS) : 120000;
   const port = Number(process.env.PORT) || 3000;
@@ -267,11 +269,10 @@ async function runHa() {
   clearInterval(leaderTimer);
   leading = true;
 
-  // Kirayı HEMEN uzat ve yenilemeye başla: veri geri yükleme (60 sn sürebiliyor) ve uygulama yüklemesi
+  // Kirayı HEMEN yenilemeye başla: veri geri yükleme (60 sn sürebiliyor) ve uygulama yüklemesi
   // sırasında kira düşerse başka kopya araya giriyor ve kopyalar birbirini sonsuza dek düşürüyordu.
   Object.assign(ctx, { backend, holder });
-  await backend.acquire({ holder, node, ttlMs: 180000, now: Date.now() }).catch(() => {});
-  ctx.renewal = startRenewal({ backend, node, holder, ttlMs, intervalMs: renewMs, startupMs: 4 * 60 * 1000, log, onLost: fence });
+  ctx.renewal = startRenewal({ backend, node, holder, ttlMs, intervalMs: renewMs, log, onLost: fence });
   installExitHook();
 
   // 4) Devralmada veya yerel disk taze/geçici ise (Render), güncel dosya verisini MongoDB'den geri yükle.
