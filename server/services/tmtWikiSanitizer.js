@@ -43,6 +43,7 @@ const ALLOWED_LIST_STYLE = new Set([
 const ALLOWED_BLOCK = new Set([
   'title', 'subtitle', 'callout', 'checklist', 'columns', 'col',
   'toc', 'page-break', 'code-wrap', 'yt', 'figure', 'footnote', 'table-wrap',
+  'tabs', 'tab',
 ]);
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/;
@@ -196,6 +197,17 @@ function sanitizeAttrs(tag, rawAttrs) {
   }
   if (rawAttrs['data-page-break'] === '1') {
     push('data-page-break', '1');
+  }
+  if (rawAttrs['data-tab-title']) {
+    const tt = decodeEntities(rawAttrs['data-tab-title']).replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 64);
+    if (tt) push('data-tab-title', tt);
+  }
+  if (rawAttrs['data-tab-icon']) {
+    const ti = decodeEntities(rawAttrs['data-tab-icon']).replace(/[\u0000-\u001F\u007F<>"]/g, '').trim().slice(0, 8);
+    if (ti) push('data-tab-icon', ti);
+  }
+  if (rawAttrs['data-tab-default'] === '1') {
+    push('data-tab-default', '1');
   }
   if (rawAttrs.id && SAFE_ID_RE.test(rawAttrs.id.trim())) {
     push('id', rawAttrs.id.trim());

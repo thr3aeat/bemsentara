@@ -22,6 +22,7 @@ const guard = require('../services/tmtSiteGuard');
 const discord = require('../services/tmtSiteDiscord');
 const wikiSanitizer = require('../services/tmtWikiSanitizer');
 const formValidator = require('../services/tmtFormValidator');
+const akademiWikiSeed = require('../data/tmtAkademiWikiDocs');
 
 const router = express.Router();
 const site = express.Router();
@@ -208,7 +209,7 @@ const DEFAULT_CONTENT = {
     { title: 'TMT Beta', status: 'yakinda', description: 'TMT Beta, topluluğumuz için geliştirdiğimiz yeni oyun deneyimi. Gelişmeleri ve duyuruları Discord sunucumuzdan takip edebilirsin.', video: '', image: '' },
   ],
   videos: [],
-  wikiCategories: ['Ana Wiki Kanalları', 'Branşlar', 'Birimler', 'Departmanlar', 'Olaylar'],
+  wikiCategories: ['Ana Wiki Kanalları', 'Akademi & İdari Kurul', 'Branşlar', 'Birimler', 'Departmanlar', 'Olaylar'],
   discordInvite: 'https://discord.gg/CYcCB9YsnQ',
   robloxGroupId: '',
   footerText: 'TMT © Tüm hakları saklıdır.',
@@ -853,7 +854,112 @@ async function sanitizePost(body, a) {
   };
 }
 
+let akademiWikiSeeded = false;
+async function ensureAkademiWikiSeeded() {
+  if (akademiWikiSeeded) return;
+  akademiWikiSeeded = true;
+  try {
+    const now = new Date();
+    // 1) 'Akademi & İdari Kurul' kategorisini mevcut site içeriğine ekle (varsa korur)
+    const siteDoc = await col('tmt_site_content').findOne({ _id: 'main' });
+    if (siteDoc?.data && Array.isArray(siteDoc.data.wikiCategories) && !siteDoc.data.wikiCategories.includes('Akademi & İdari Kurul')) {
+      const nextCats = ['Ana Wiki Kanalları', 'Akademi & İdari Kurul', ...siteDoc.data.wikiCategories.filter((c) => c !== 'Ana Wiki Kanalları' && c !== 'Akademi & İdari Kurul')];
+      await col('tmt_site_content').updateOne({ _id: 'main' }, { $set: { 'data.wikiCategories': nextCats } });
+      contentCache = null;
+    }
+
+    // 2) Genel TMT Wiki (çok sekmeli askerî rehberler — yoksa ekle, kullanıcı elle düzenlemediyse sürüm güncelle)
+    for (const d of akademiWikiSeed.buildPublicWikiDocs()) {
+      const cleanHtml = wikiSanitizer.sanitizeDocHtml(d.content, 200000);
+      const existing = await col('tmt_wiki_posts').findOne({ _id: d._id }, { projection: { _id: 1, lastEditorId: 1, seedVersion: 1 } });
+      if (!existing) {
+        await col('tmt_wiki_posts').insertOne({
+          _id: d._id,
+          title: d.title,
+          summary: d.summary,
+          category: d.category,
+          cover: d.cover || '',
+          content: cleanHtml,
+          contentFormat: 'doc',
+          docSettings: wikiSanitizer.sanitizeDocSettings(d.docSettings),
+          status: d.status || 'published',
+          pinned: !!d.pinned,
+          seedVersion: d.seedVersion,
+          authorId: akademiWikiSeed.AUTHOR_ID,
+          authorName: akademiWikiSeed.AUTHOR_NAME,
+          createdAt: now,
+          updatedAt: now,
+          commentCount: 0,
+        });
+      } else if (!existing.lastEditorId && Number(existing.seedVersion || 0) < Number(d.seedVersion || 1)) {
+        await col('tmt_wiki_posts').updateOne(
+          { _id: d._id },
+          {
+            $set: {
+              title: d.title,
+              summary: d.summary,
+              category: d.category,
+              content: cleanHtml,
+              contentFormat: 'doc',
+              docSettings: wikiSanitizer.sanitizeDocSettings(d.docSettings),
+              seedVersion: d.seedVersion,
+              updatedAt: now,
+            },
+          },
+        );
+      }
+    }
+
+    // 3) Rütbeye Özel Wiki (Subay & Harp Akademisi özel arşivleri)
+    const rankSeed = akademiWikiSeed.buildRankWikiSeeds();
+    for (const sec of rankSeed.sections) {
+      await col('tmt_rank_wikis').updateOne(
+        { _id: sec._id },
+        {
+          $setOnInsert: {
+            ...sec,
+            createdBy: akademiWikiSeed.AUTHOR_ID,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        { upsert: true },
+      );
+    }
+    for (const p of rankSeed.posts) {
+      const cleanHtml = wikiSanitizer.sanitizeDocHtml(p.content, 200000);
+      await col('tmt_rank_wiki_posts').updateOne(
+        { _id: p._id },
+        {
+          $setOnInsert: {
+            _id: p._id,
+            wikiId: p.wikiId,
+            title: p.title,
+            summary: p.summary,
+            cover: '',
+            content: cleanHtml,
+            contentFormat: 'doc',
+            docSettings: wikiSanitizer.sanitizeDocSettings(p.docSettings),
+            status: 'published',
+            pinned: !!p.pinned,
+            seedVersion: p.seedVersion,
+            authorId: akademiWikiSeed.AUTHOR_ID,
+            authorName: akademiWikiSeed.AUTHOR_NAME,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        { upsert: true },
+      );
+    }
+  } catch (err) {
+    akademiWikiSeeded = false;
+    console.warn('[TMTSite] Akademi Wiki tohumlama uyarısı:', err.message);
+  }
+}
+
 apiRouter.get('/wiki', readLimit, wrap(async (req, res) => {
+  await ensureAkademiWikiSeeded();
   const a = await access(req);
   const q = { status: 'published' };
   if (req.query.tum === '1' && a.admin) delete q.status;
@@ -868,6 +974,7 @@ apiRouter.get('/wiki', readLimit, wrap(async (req, res) => {
 }));
 
 apiRouter.get('/wiki/:id', readLimit, wrap(async (req, res) => {
+  await ensureAkademiWikiSeeded();
   const a = await access(req);
   const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64) });
   const own = post && a.loggedIn && post.authorId === String(req.user.discordId);
@@ -943,15 +1050,8 @@ apiRouter.delete('/yorum/:id', needLogin, writeLimit, wrap(async (req, res) => {
 }));
 
 // ── Rütbeye Özel Wiki (Adminlerin oluşturduğu özel rütbe wikileri) ──────────
-let rankWikiCleaned = false;
 async function getRankWikiSections() {
-  if (!rankWikiCleaned) {
-    rankWikiCleaned = true;
-    // The Altay & Eko kararı: Subay Akademisi ve General/Harp Akademisi wikileri siteden kaldırıldı
-    const removedIds = ['subay-akademisi', 'harp-akademisi', 'general-wiki'];
-    await col('tmt_rank_wikis').deleteMany({ _id: { $in: removedIds } }).catch(() => {});
-    await col('tmt_rank_wiki_posts').deleteMany({ wikiId: { $in: removedIds } }).catch(() => {});
-  }
+  await ensureAkademiWikiSeeded();
   return col('tmt_rank_wikis').find({}).sort({ order: 1, createdAt: 1 }).limit(50).toArray();
 }
 

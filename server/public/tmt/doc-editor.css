@@ -1316,6 +1316,105 @@
   color: var(--muted);
 }
 
+/* Google Docs Stili Belge Sekmeleri (Document Tabs) */
+.doc-content .doc-tabs-ui {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin: 1.4em 0;
+}
+.doc-content .doc-tabs-nav {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line-2);
+  background: var(--card-2);
+}
+.doc-content .doc-tabs-head {
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  color: var(--muted);
+  padding: 2px 8px 8px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.doc-content .doc-tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: .88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.doc-content .doc-tab-btn:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.doc-content .doc-tab-btn.active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  font-weight: 700;
+}
+.doc-content .doc-tab-ico {
+  flex: none;
+  font-size: 1rem;
+  line-height: 1;
+}
+.doc-content .doc-tab-lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.doc-content .doc-tabs-stage {
+  min-width: 0;
+}
+.doc-content .doc-tab-panel {
+  min-width: 0;
+  padding: 18px 22px;
+  border-radius: 14px;
+  border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--card-2) 50%, transparent);
+}
+.doc-content .doc-tab-panel > :first-child { margin-top: 0; }
+.doc-content .doc-tab-panel[hidden] { display: none !important; }
+@media (max-width: 860px) {
+  .doc-content .doc-tabs-ui {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .doc-content .doc-tabs-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 8px;
+  }
+  .doc-content .doc-tabs-head { display: none; }
+  .doc-content .doc-tab-btn {
+    width: auto;
+    flex: none;
+    white-space: nowrap;
+  }
+  .doc-content .doc-tab-panel {
+    padding: 14px 16px;
+  }
+}
+
 /* Yayınlanan yazıda sayfa ayarları desteği */
 .doc-published.tint-warm {
   background: color-mix(in srgb, #f5a85e 6%, var(--card));

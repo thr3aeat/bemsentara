@@ -236,6 +236,7 @@
     'data-align', 'data-cell-align', 'data-img-align', 'data-lh', 'data-indent',
     'data-space', 'data-cols', 'data-list-style', 'data-callout', 'data-block',
     'data-yt', 'data-width', 'data-lang', 'data-id', 'data-checked', 'data-toc', 'data-page-break',
+    'data-tab-title', 'data-tab-icon', 'data-tab-default',
   ];
 
   function mapCssFontToKey(fontStr) {
@@ -627,6 +628,59 @@
     // Kontrol listelerini salt okunur hale getir
     box.querySelectorAll('ul[data-block="checklist"] input[type="checkbox"]').forEach(function (cb) {
       cb.disabled = true;
+    });
+
+    // Google Docs stili Belge Sekmeleri (data-block="tabs" > data-block="tab")
+    box.querySelectorAll('[data-block="tabs"]').forEach(function (tabsEl, tIdx) {
+      var panels = Array.prototype.slice.call(tabsEl.children).filter(function (ch) {
+        return ch.nodeType === 1 && ch.getAttribute('data-block') === 'tab';
+      });
+      if (!panels.length) return;
+      tabsEl.classList.add('doc-tabs-ui');
+      var nav = h('aside', { class: 'doc-tabs-nav', role: 'tablist', 'aria-label': 'Belge Sekmeleri' });
+      var navHead = h('div', { class: 'doc-tabs-head', text: 'Belge Sekmeleri' });
+      nav.appendChild(navHead);
+      var stage = h('div', { class: 'doc-tabs-stage' });
+      var btns = [];
+      var activeIdx = 0;
+      panels.forEach(function (p, i) {
+        if (p.getAttribute('data-tab-default') === '1') activeIdx = i;
+      });
+      function activate(idx) {
+        panels.forEach(function (p, i) {
+          var on = i === idx;
+          p.hidden = !on;
+          p.classList.toggle('is-active', on);
+          if (btns[i]) {
+            btns[i].classList.toggle('active', on);
+            btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+          }
+        });
+      }
+      panels.forEach(function (panel, idx) {
+        var title = panel.getAttribute('data-tab-title') || ('Sekme ' + (idx + 1));
+        var icon = panel.getAttribute('data-tab-icon') || '📄';
+        var pid = panel.id || ('doc-tab-' + tIdx + '-' + idx);
+        panel.id = pid;
+        panel.classList.add('doc-tab-panel');
+        panel.setAttribute('role', 'tabpanel');
+        var btn = h('button', {
+          type: 'button',
+          role: 'tab',
+          class: 'doc-tab-btn',
+          'aria-controls': pid,
+          onclick: function () { activate(idx); },
+        },
+          h('span', { class: 'doc-tab-ico', 'aria-hidden': 'true', text: icon }),
+          h('span', { class: 'doc-tab-lbl', text: title }));
+        btns.push(btn);
+        nav.appendChild(btn);
+        stage.appendChild(panel);
+      });
+      clear(tabsEl);
+      tabsEl.appendChild(nav);
+      tabsEl.appendChild(stage);
+      activate(activeIdx);
     });
 
     // İç bağlantıları SPA linkine çevir

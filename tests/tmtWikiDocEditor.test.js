@@ -101,4 +101,22 @@ describe('TMT Wiki Google Docs Sanitizer & Integration', () => {
     assert.ok(editorCss.includes('var(--accent)'));
     assert.ok(editorCss.includes('var(--grad)'));
   });
+
+  it('Google Docs stili belge sekmelerini (data-block="tabs") ve TMT Akademi wiki rehberlerini temiz geçirir', () => {
+    const seed = require('../server/data/tmtAkademiWikiDocs');
+    const pub = seed.buildPublicWikiDocs();
+    const rank = seed.buildRankWikiSeeds();
+    assert.equal(pub.length, 5);
+    assert.equal(rank.sections.length, 2);
+    assert.equal(rank.posts.length, 2);
+
+    for (const doc of [...pub, ...rank.posts]) {
+      const clean = sanitizer.sanitizeDocHtml(doc.content, 200000);
+      assert.ok(clean.includes('data-block="tabs"'), `${doc._id} tabs bloğu korunmalı`);
+      assert.ok(clean.includes('data-block="tab"'), `${doc._id} tab panelleri korunmalı`);
+      assert.ok(clean.includes('data-tab-title='), `${doc._id} sekme başlıkları korunmalı`);
+      assert.ok(!/\bstyle\s*=/i.test(clean), `${doc._id} inline style içermemeli`);
+      assert.ok(!/Komiser Akademisi|Türk Polis Teşkilatı|EGM Base|\bTPT\b/i.test(clean), `${doc._id} polis/TPT terimi sızdırmamalı`);
+    }
+  });
 });
