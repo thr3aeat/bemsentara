@@ -86,12 +86,18 @@ test('şefe giden mesaj suçlayıcı değildir, yanıtı kırmızı alarm olarak
   await kurmay.sendApprovedQuietCheck(client, { username: 'Eko' });
   assert.equal(sefe.length, 1); // 72 saat koruması
   assert.match(sefe[0].content, /teşekkür/);
-  assert.doesNotMatch(sefe[0].content, /sessiz|sakin görün|48 saat|inaktif/i);
+  const etiketler = sefe[0].components[0].components.map((b) => b.data.label);
+  assert.deepEqual(etiketler, ['Her Şey Yolunda', 'Destek İsterim']);
+  assert.doesNotMatch(sefe[0].content, /ara ver|sessiz|sakin görün|48 saat|inaktif/i);
 
-  await kurmay.handleComponent({
-    isButton: () => true, customId: 'tmtx_b_kai_chief_ok_hkk', user: { id: '555', username: 'sef' }, client,
+  const bas = (secim) => kurmay.handleComponent({
+    isButton: () => true, customId: `tmtx_b_kai_chief_${secim}_hkk`, user: { id: '555', username: 'sef' }, client,
     deferUpdate: async () => {}, editReply: async () => {}, followUp: async () => {},
   });
+  assert.equal(await bas('off'), true); // eski mesajlardaki buton artık kayıt açmaz
+  assert.equal(yonetime.length, 0);
+  assert.deepEqual(collections.tmtCommandAI.findOne({ id: 'main' }).inactiveChiefs, {});
+  await bas('ok');
   assert.equal(yonetime.length, 2);
   assert.doesNotMatch(JSON.stringify(yonetime), /🚨|Acil|Toparlıyorum/);
 });

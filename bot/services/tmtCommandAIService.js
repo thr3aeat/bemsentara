@@ -11,7 +11,7 @@
  *       5+ saattir cevapsız ticket) tek seferlik kırmızı alarm DM'i.
  *  3) Sessiz kalan branş şeflerine mesaj YALNIZCA 4 yöneticiden biri karttaki
  *     "💬 Şeflerin Hâlini Sor" butonuna bizzat tıklarsa gider (72 saat koruma +
- *     "Her Şey Yolunda / Ara Veriyorum / Destek İsterim" butonlarıyla tam saygı).
+ *     "Her Şey Yolunda / Destek İsterim" butonlarıyla tam saygı).
  *  4) /tmt kurmay durum | brifing | sessiz | aktif komutlarıyla tam kontrol.
  */
 
@@ -59,7 +59,6 @@ const HIGH_LEAVE_ROLE_IDS = new Set([
 const RESIGN_RE = /(istifa\s+ediyorum|istifa\s+duyurusu|emekliye\s+ayr[ıi]l[ıi]yorum|g[öo]revimden\s+ayr[ıi]l|liderli[ğg]inden\s+ayr[ıi]l|emeklilik\s+duyurusu)/i;
 
 const STAFF_CHECK_COOLDOWN_MS = 72 * 60 * 60 * 1000; // Aynı şefe 72 saatte max 1 manuel kontrol
-const INACTIVE_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // İnaktifim seçilince 7 gün dokunma
 const TICKET_STALE_ALERT_MS = 5 * 60 * 60 * 1000; // 5+ saat cevapsız ticket alarmı
 const AUTO_ACTIVATE_AT = Date.parse('2026-12-31T16:00:00.000Z'); // 31 Aralık 2026 19:00 TSİ (Yarın akşam otomatik başlangıç)
 
@@ -89,7 +88,7 @@ function getStateDoc() {
       dailyCardMsgs: {}, // ownerId -> { channelId, messageId, dateKey }
       alertedTickets: {}, // ticketChannelId -> timestamp
       chiefCooldowns: {}, // userId -> lastSentTs
-      inactiveChiefs: {}, // userId -> untilTs
+      inactiveChiefs: {}, // kaldırılan '7 gün' seçeneğinin eski kayıtları; süresi dolana dek geçerli, yenisi yazılmaz
       peakByDate: {}, // YYYY-MM-DD -> peakCcu
     });
   }
@@ -451,13 +450,12 @@ async function sendApprovedQuietCheck(client, triggeredByUser) {
       }
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_ok_${b.key}`).setLabel('Her Şey Yolunda').setEmoji('✅').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_off_${b.key}`).setLabel('Ara Veriyorum (7 Gün)').setEmoji('⏸️').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_help_${b.key}`).setLabel('Destek İsterim').setEmoji('🆘').setStyle(ButtonStyle.Primary),
       );
       const ok = await m.user.send({
         content:
           `Selam **${m.displayName}**! **${b.name}** için verdiğin emeğe teşekkür ederiz. 💙\n\n` +
-          `${triggeredByUser.username} nasıl olduğunu ve bir desteğe ihtiyacın olup olmadığını merak etti. Bu bir denetim ya da uyarı değil; ara vermek de gayet normal. İstersen aşağıdan seçebilirsin, cevap vermek zorunda değilsin. 🫡`,
+          `${triggeredByUser.username} nasıl olduğunu ve bir desteğe ihtiyacın olup olmadığını merak etti. Bu bir denetim ya da uyarı değil. İstersen aşağıdan seçebilirsin, cevap vermek zorunda değilsin. 🫡`,
         components: [row],
       }).then(() => true).catch(() => false);
 
@@ -503,13 +501,18 @@ async function handleComponent(interaction) {
     return true;
   }
 
-  // 2) Branş Şefi Yanıt Butonları (Her Şey Yolunda / Ara Veriyorum / Destek İsterim)
+  // 2) Branş Şefi Yanıt Butonları (Her Şey Yolunda / Destek İsterim)
   const m = cid.match(/^tmtx_b_kai_chief_(ok|off|help)_([a-z0-9]+)$/);
   if (m) {
     const [, choice, bKey] = m;
     const branch = BRANCH_MONITORS.find((b) => b.key === bKey);
     const bName = branch ? branch.name : bKey.toUpperCase();
     await interaction.deferUpdate().catch(() => {});
+    if (choice === 'off') {
+      // Seçenek kaldırıldı; daha önce gönderilmiş mesajlardaki eski buton kayıt açmaz, bildirim göndermez
+      await interaction.followUp({ content: 'Bu seçenek artık kullanılmıyor. İstersen diğer butonlardan birini seçebilirsin. 🫡' }).catch(() => {});
+      return true;
+    }
     const st = getStateDoc();
     let replyTxt = '';
     let ownerNote = '';
@@ -518,10 +521,6 @@ async function handleComponent(interaction) {
       delete st.inactiveChiefs[interaction.user.id];
       replyTxt = '✅ **Harika, sevindik!** Emeğin için teşekkürler, kolay gelsin. 🫡';
       ownerNote = `✅ **Branş Şefi Yanıtı (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) her şeyin yolunda olduğunu söyledi.`;
-    } else if (choice === 'off') {
-      st.inactiveChiefs[interaction.user.id] = Date.now() + INACTIVE_DURATION_MS;
-      replyTxt = '⏸️ **Anlaşıldı, iyi dinlenmeler!** 7 gün boyunca sana bu konuda mesaj gelmeyecek. 💙';
-      ownerNote = `⏸️ **Branş Şefi Molada (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) **7 gün ara veriyor**. Gerekirse bu sürede branşa bir vekil destek olabilir.`;
     } else {
       replyTxt = '🤝 **Söylediğin için teşekkürler!** Üst yönetime ilettim, sana destek için dönüş yapacaklar. 🫡';
       ownerNote = `🤝 **Branş Destek Talebi (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) destek istiyor.`;
