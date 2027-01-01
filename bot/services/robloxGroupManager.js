@@ -320,11 +320,14 @@ async function initializeRoblox() {
 const _menuSendLocks = new Map();
 async function findMenuMessage(client, channel, title) {
   const matches = [];
-  const isMenu = (m) => m.author?.id === client.user.id && m.embeds?.[0]?.title === title;
+  // Mesajlar Components V2'ye çevrildiği için embed başlığı yeniden başlatmada kaybolabilir; menü kimliğine de bakılır
+  const isMenu = (m) => m.author?.id === client.user.id && (m.embeds?.[0]?.title === title ||
+    JSON.stringify((m.components || []).map((c) => (c.toJSON ? c.toJSON() : c))).includes('"roblox_group_select"'));
   const pinned = await channel.messages.fetchPinned().catch(() => null);
   if (pinned) for (const m of pinned.values()) if (isMenu(m)) matches.push(m);
-  const recent = await channel.messages.fetch({ limit: 100 }).catch(() => null);
-  if (recent) for (const m of recent.values()) if (isMenu(m) && !matches.some(x => x.id === m.id)) matches.push(m);
+  // Okunamazsa hata yukarı gider: "menü yok" sanılıp kopya gönderilmesin
+  const recent = await channel.messages.fetch({ limit: 100 });
+  for (const m of recent.values()) if (isMenu(m) && !matches.some(x => x.id === m.id)) matches.push(m);
   if (!matches.length) return null;
   matches.sort((a, b) => b.createdTimestamp - a.createdTimestamp);
   const [keep, ...dupes] = matches;
@@ -357,60 +360,8 @@ async function _ensureRobloxManagementMenu(client) {
       return;
     }
 
-    // Look for existing message
-    const existingMessage = await findMenuMessage(client, channel, "🛡️ TMT Roblox Grup Yönetimi");
-
-    if (!existingMessage) {
-      const embed = new EmbedBuilder()
-        .setTitle("🛡️ TMT Roblox Grup Yönetimi")
-        .setDescription("Aşağıdaki menüden işlem yapmak istediğiniz Roblox grubunu seçin.\n\n**⚠️ GÜVENLİK UYARISI:**\nBu sistem sadece **Yönetim** ekibi tarafından kullanılabilir. Yapılan tüm rütbe değişiklikleri ve katılım onayları sistem tarafından kayıt altına alınmaktadır.")
-        .setColor(0x2B2D31)
-        .setThumbnail("https://media.discordapp.net/attachments/1437481457344974992/1514674220645355621/dfdfa.png?ex=6a2c39cb&is=6a2ae84b&hm=a00ea0f68ffe436ce90ed373f83ffcc35fa0f9ca678e8167429bb0a4336462bd&=&format=webp&quality=lossless&width=960&height=960") // Roblox Icon or TMT Icon
-        .setFooter({ text: "TMT Yüksek Güvenlikli Otomasyon Sistemi" });
-
-      // Create dropdown options
-      const tmtGroups = {
-        "35212138": "TMT Akademi",
-        "33709461": "TMT Askeri İnzibat",
-        "35430592": "TMT Birimler Bölükler",
-        "5415548": "TMT Deniz Kuvvetleri Komutanlığı",
-        "35212127": "TMT Genel Branş Komutanlığı",
-        "33709391": "TMT Hava Kuvvetleri",
-        "35432150": "TMT Hudut Müfettişleri",
-        "12008462": "TMT Jandarma Genel Komutanlığı",
-        "33714381": "TMT Kara Kuvvetleri Komutanlığı",
-        "35528574": "TMT Ministry of Foreign Affairs",
-        "33708598": "TMT Özel Kuvvetler Komutanlığı",
-        "11517908": "TMT Turkish Armed Forces",
-        "35528598": "TMT RAIDERS",
-        "35528556": "TMT Sürücü Okulu"
-      };
-
-      const options = Object.entries(tmtGroups).map(([id, name]) => ({
-        label: name,
-        value: `rbx_grp_${id}`,
-        description: `ID: ${id}`,
-        emoji: "🏢"
-      }));
-
-      const row = new ActionRowBuilder().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId("roblox_group_select")
-          .setPlaceholder("Yönetmek istediğiniz grubu seçin...")
-          .addOptions(options)
-      );
-
-      const rowBtn = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("rbx_btn_tmt_yk_alimi")
-          .setLabel("YK Alımı (Tüm Gruplar)")
-          .setStyle(ButtonStyle.Danger)
-          .setEmoji("👑")
-      );
-
-      await sendMenu(channel, { embeds: [embed], components: [row, rowBtn] });
-      console.log("✅ [RobloxGroupManager] Roblox Grup Yönetim menüsü gönderildi.");
-    }
+    const res = await require("./tmtRankPanelService").ensurePanel(client, channel);
+    console.log(`✅ [RobloxGroupManager] TMT grup yönetimi paneli ${res.sent ? "gönderildi" : "güncellendi"} (${res.removed} eski panel silindi).`);
   } catch (error) {
     console.error("❌ [RobloxGroupManager] Menü oluşturulurken hata:", error.message);
   }

@@ -251,6 +251,10 @@ function linkResultText(username, syncSuccess) {
 }
 
 async function handleRobloxInteractions(interaction) {
+  // TMT hızlı rütbe paneli (YK+, onaysız)
+  const tmtRankPanel = require("../services/tmtRankPanelService");
+  if (await tmtRankPanel.handleInteraction(interaction)) return;
+
   // ─── 0a. DOĞRULAMA YÖNTEMİ SEÇİMİ ───────────────────────────────────────────
   if (interaction.isStringSelectMenu() && interaction.customId === "rbx_sel_verify_method") {
     const { BASE_URL } = require("../../config");
@@ -628,6 +632,7 @@ async function handleRobloxInteractions(interaction) {
     }
 
     if (action === "changerank") {
+      if (tmtRankPanel.TMT_GROUPS[groupId]) return interaction.showModal(tmtRankPanel.buildModal(groupId));
       const modal = new ModalBuilder()
         .setCustomId(`rbx_mod_username_${groupId}`)
         .setTitle("🪖 Rütbe Değiştir");
@@ -729,22 +734,7 @@ async function handleRobloxInteractions(interaction) {
           return interaction.editReply({ content: `❌ **${username}** adında bir Roblox kullanıcısı bulunamadı.` });
         }
 
-        const tmtGroups = {
-          "11517908": "TMT Turkish Armed Forces",
-          "35212138": "TMT Akademi",
-          "33709461": "TMT Askeri İnzibat",
-          "35430592": "TMT Birimler Bölükler",
-          "5415548": "TMT Deniz Kuvvetleri Komutanlığı",
-          "35212127": "TMT Genel Branş Komutanlığı",
-          "33709391": "TMT Hava Kuvvetleri",
-          "35432150": "TMT Hudut Müfettişleri",
-          "12008462": "TMT Jandarma Genel Komutanlığı",
-          "33714381": "TMT Kara Kuvvetleri Komutanlığı",
-          "35528574": "TMT Ministry of Foreign Affairs",
-          "33708598": "TMT Özel Kuvvetler Komutanlığı",
-          "35528598": "TMT RAIDERS",
-          "35528556": "TMT Sürücü Okulu"
-        };
+        const tmtGroups = tmtRankPanel.TMT_GROUPS;
 
         const results = [];
         for (const [groupId, groupName] of Object.entries(tmtGroups)) {
@@ -1038,4 +1028,4 @@ async function handleAbuseButton(interaction) {
   }
 }
 
-module.exports = { handleRobloxInteractions, handleAbuseButton, buildVerifyMethodPanel };
+module.exports = { handleRobloxInteractions, handleAbuseButton, buildVerifyMethodPanel, sendRobloxLog, isUserAuthorized, getDetailedRobloxError };

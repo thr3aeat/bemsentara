@@ -4,7 +4,8 @@
  * TMT Anti-Abuse Koruma Sistemi
  *
  * Belirli bir kişiyi değil, TMT sunucularında yetkisi olan HERKESİ (botlar dahil) kapsar.
- * Rol verme, bot ekleme, tek kanal silme, tek ban gibi tekil işlemler abuse DEĞİLDİR.
+ * Rol verme, bot ekleme, tek kanal silme, tek ban gibi tekil işlemler ile kanal / kategori taşıma abuse DEĞİLDİR.
+ * Yetkisini kötüye kullanana yetkiyi son 24 saatte veren kişi de karantinaya alınır.
  * Yalnızca kısa sürede toplu/yıkıcı işlem (ABUSE_RULES: seri kanal silme, 3+ @everyone,
  * sunucu adı + ikonunu birlikte değiştirme vb.) yapılırsa:
  *   1) Yapanın tüm TMT sunucularındaki tehlikeli/yüksek rollerini karantinaya alır.
@@ -59,7 +60,20 @@ const ABUSE_RULES = {
   BAN:            { count: 10, windowMs: 2 * MIN,  label: 'Toplu Ban' },
   KICK:           { count: 10, windowMs: 2 * MIN,  label: 'Toplu Kick' },
   CHANNEL_CREATE: { count: 25, windowMs: 10 * MIN, label: 'Seri Kanal Oluşturma' },
+  // Yavaş yavaş, tek tek yapılan sabotaj (kısa pencereye takılmayan)
+  CHANNEL_DELETE_SLOW: { count: 6, windowMs: 60 * MIN, label: 'Kanalları Tek Tek Silme' },
+  EVERYONE_PING_SLOW:  { count: 5, windowMs: 60 * MIN, label: 'Aralıklı @everyone / @here Spamı' },
+  CHANNEL_RENAME: { count: 30, windowMs: 10 * MIN, label: 'Seri Kanal Adı Değiştirme' },
+  WEBHOOK_CREATE: { count: 6,  windowMs: 5 * MIN,  label: 'Seri Webhook Oluşturma' },
+  EMOJI_DELETE:   { count: 10, windowMs: 5 * MIN,  label: 'Seri Emoji Silme' },
+  PRUNE:          { count: 1,  windowMs: MIN,      label: 'Toplu Üye Temizleme (Prune)' },
 };
+
+// Kısa pencereli kuralla birlikte sayılan uzun pencereli kural
+const SLOW_RULE = { CHANNEL_DELETE: 'CHANNEL_DELETE_SLOW', EVERYONE_PING: 'EVERYONE_PING_SLOW' };
+
+// Yetkiyi veren de sorumludur: verdiği yetki bu süre içinde kötüye kullanılırsa onun yetkisi de alınır
+const GRANTOR_LIABILITY_MS = 24 * 60 * MIN;
 
 const AUDIT_ACTION_TYPES = {
   [AuditLogEvent.ChannelDelete]: 'CHANNEL_DELETE',
@@ -67,6 +81,9 @@ const AUDIT_ACTION_TYPES = {
   [AuditLogEvent.MemberBanAdd]: 'BAN',
   [AuditLogEvent.MemberKick]: 'KICK',
   [AuditLogEvent.ChannelCreate]: 'CHANNEL_CREATE',
+  [AuditLogEvent.WebhookCreate]: 'WEBHOOK_CREATE',
+  [AuditLogEvent.EmojiDelete]: 'EMOJI_DELETE',
+  [AuditLogEvent.MemberPrune]: 'PRUNE',
 };
 
 const SERVER_EDIT_FIELDS = {
@@ -335,16 +352,29 @@ async function processAction(client, guild, userId, type, detail) {
     if (Date.now() - freshSince > FRESH_PRIVILEGE_MS) multiplier = ESTABLISHED_BOT_MULTIPLIER;
   }
 
-  const actions = recordAction(guild.id, userId, type, detail, { multiplier });
+  let actions = recordAction(guild.id, userId, type, detail, { multiplier });
+  let rule = ABUSE_RULES[type];
+  const slow = SLOW_RULE[type];
+  const slowActions = slow && recordAction(guild.id, userId, slow, detail, { multiplier });
+  if (!actions && slowActions) { actions = slowActions; rule = ABUSE_RULES[slow]; }
   if (!actions) return null;
 
-  const rule = ABUSE_RULES[type];
-  return quarantineUserAcrossTmt(client, {
+  const grant = privilegeGrants.get(`${guild.id}:${userId}`);
+  const rec = await quarantineUserAcrossTmt(client, {
     userId,
     sourceGuild: guild,
     actionLabel: rule.label,
     detail: `${Math.round(rule.windowMs / MIN)} dk içinde ${actions.length} işlem: ${[...new Set(actions.map((a) => a.detail))].join(', ')}`,
   });
+  if (rec && grant && grant.by !== userId && Date.now() - grant.at < GRANTOR_LIABILITY_MS && !isExempt(client, guild, grant.by)) {
+    await quarantineUserAcrossTmt(client, {
+      userId: grant.by,
+      sourceGuild: guild,
+      actionLabel: 'Verdiği Yetki Kötüye Kullanıldı',
+      detail: `<@${userId}> kişisine yetki verdi (${grant.how}); o kişi: ${rule.label}`,
+    });
+  }
+  return rec;
 }
 
 async function handleAuditEntry(client, entry, guild) {
@@ -375,7 +405,9 @@ async function handleAuditEntry(client, entry, guild) {
     return;
   }
 
-  const type = AUDIT_ACTION_TYPES[entry.action];
+  // Kanal / kategori taşıma ve ayar değiştirme serbesttir; yalnızca seri ad değiştirme sayılır
+  const renamed = entry.action === AuditLogEvent.ChannelUpdate && (entry.changes || []).some((c) => c.key === 'name');
+  const type = renamed ? 'CHANNEL_RENAME' : AUDIT_ACTION_TYPES[entry.action];
   if (!type) return;
   const name = entry.target?.name || entry.target?.username
     || (entry.changes || []).find((c) => c.key === 'name')?.old || entry.targetId;

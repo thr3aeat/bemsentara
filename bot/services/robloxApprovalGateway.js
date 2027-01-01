@@ -1129,6 +1129,7 @@ module.exports = {
   APPROVER_USER_ID,
   APPROVER_USER_IDS,
   requestRobloxCookieApproval,
+  checkAndRecordOperatorAction,
   handleApprovalButton,
   getAutoMode,
   getOperatorProfile,

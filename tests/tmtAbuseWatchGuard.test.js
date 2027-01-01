@@ -62,8 +62,10 @@ test('herhangi bir yöneticinin 3. kanal silmesinde yetki alınır, veren kişi 
   const s = setup();
   await s.act(AuditLogEvent.MemberRoleUpdate, { executorId: '777', targetId: s.userId, changes: [{ key: '$add', new: [{ id: 'admin' }] }] });
   for (let i = 0; i < 3; i++) await s.act(AuditLogEvent.ChannelDelete);
-  assert.deepEqual(s.removed, ['admin']);
-  assert.equal(s.dms.length, 2);
+  // hem kötüye kullanan hem de yetkiyi veren karantinaya alınır (her biri için 2 onaycıya DM)
+  assert.deepEqual(s.removed, ['admin', 'admin']);
+  assert.equal(s.dms.length, 4);
+  assert.match(s.dms[2].embeds[0].data.description, /Yetkili:\*\* <@777>/);
   assert.match(s.dms[0].embeds[0].data.description, /<@777>/);
 });
 
@@ -95,4 +97,24 @@ test('sunucu sahibi, bot ve onay yetkilileri muaf; pencere dışı işlemler say
   assert.equal(guard.recordAction('g', 'u', 'CHANNEL_DELETE', 'a', { now: t }), null);
   assert.equal(guard.recordAction('g', 'u', 'CHANNEL_DELETE', 'b', { now: t }), null);
   assert.equal(guard.recordAction('g', 'u', 'CHANNEL_DELETE', 'c', { now: t + 6 * 60000 }), null);
+});
+
+test('tek tek, yavaş kanal silme de yakalanır', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const s = setup();
+  for (let i = 0; i < 5; i++) { await s.act(AuditLogEvent.ChannelDelete); t.mock.timers.tick(6 * 60000); }
+  assert.deepEqual(s.removed, []);
+  await s.act(AuditLogEvent.ChannelDelete);
+  assert.deepEqual(s.removed, ['admin']);
+});
+
+test('kanal / kategori taşıma ve izin düzenleme serbest; toplu prune yakalanır', async () => {
+  const s = setup();
+  for (let i = 0; i < 60; i++) {
+    await s.act(AuditLogEvent.ChannelUpdate, { changes: [{ key: 'parent_id' }] });
+    await s.act(AuditLogEvent.ChannelOverwriteUpdate);
+  }
+  assert.deepEqual(s.removed, []);
+  await s.act(AuditLogEvent.MemberPrune);
+  assert.deepEqual(s.removed, ['admin']);
 });
