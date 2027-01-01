@@ -9,14 +9,23 @@ const AUDIT_LOG_GUILD_ID     = "1483482948320891074"; // Müttefik Orduları sun
 
 // ─── Ayarlar ─────────────────────────────────────────────────────────────────
 const POLL_INTERVAL_MS   = 3 * 60 * 1000; // Her 3 dakikada bir kontrol
-const FETCH_LIMIT        = 25;            // Grup başına çekilecek maksimum kayıt
+const FETCH_LIMIT        = 100;           // Grup başına çekilecek maksimum kayıt
 const ABUSE_WINDOW_MS    = 10 * 60 * 1000; // 10 dakika içinde 5+ değişim = şüpheli
 const ABUSE_RAPID_COUNT  = 5;             // 10 dk içinde kaç değişiklik şüpheli sayılır (normal terfi zincirleri abuse sayılmaz)
 const ABUSE_HIGH_RANK    = 200;           // Bu değer ve üstü atama şüpheli
+const TMT_MAIN_GROUP_ID  = "11517908";
+const TMT_MAIN_HIGH_RANK = 29;            // Ana TMT grubunda Yönetim Kurulu ve üstü (rütbeler 1-35 arası numaralı)
+const MASS_DEMOTE_COUNT  = 8;             // Aynı yetkili 10 dk içinde bu kadar kişinin rütbesini düşürürse
+const MASS_KICK_COUNT    = 5;             // Aynı yetkili 10 dk içinde bu kadar kişiyi gruptan atarsa
+// Toplu düşürme/atmada otomatik atma + ban (gece modu / AI) yalnızca açıkça açılırsa çalışır; varsayılan: uyarı
+const MASS_AUTO_PUNISH   = process.env.ROBLOX_ABUSE_AUTO_PUNISH === "1";
+const MAX_CATCHUP_MS     = 60 * 60 * 1000; // Yeniden başlatmada en fazla bu kadar geriye bakılır
+const LAST_SEEN_KEY      = "roblox_audit_last_seen";
 const ABUSE_OWNER_RANK   = 250;           // Bu değer ve üstü sahip seviyesi — her zaman şüpheli
 
 // ─── Durum ───────────────────────────────────────────────────────────────────
 const lastSeenTime = {};            // groupId → Date
+const recentActorActions = new Map(); // `${tür}_${groupId}_${actorId}` → [{ at, targetId }]
 const recentRankChanges = new Map(); // `${groupId}_${targetId}` → [Date, ...]
 const sentAbuseAlerts   = new Set(); // `${groupId}_${targetId}_${isoCreated}` → tekrar göndermemek için
 
@@ -25,6 +34,7 @@ const ACTION_MAP = {
   // Üyelik
   "Accept Join Request":         { label: "Katılım İsteği Onaylandı",      emoji: "✅", color: 0x2ECC71, cat: "👥 Üyelik"   },
   "Decline Join Request":        { label: "Katılım İsteği Reddedildi",     emoji: "❌", color: 0xE74C3C, cat: "👥 Üyelik"   },
+  "Remove Member":               { label: "Kullanıcı Gruptan Atıldı",      emoji: "🚪", color: 0xE74C3C, cat: "👥 Üyelik"   },
   "Kick User":                   { label: "Kullanıcı Gruptan Atıldı",      emoji: "🚪", color: 0xE74C3C, cat: "👥 Üyelik"   },
   // Rütbe
   "Change Rank":                 { label: "Rütbe Değiştirildi",            emoji: "🪖", color: 0x3498DB, cat: "🪖 Rütbe"    },
@@ -138,26 +148,65 @@ async function isTrustedRobloxActor(actorId, actorRole) {
 }
 
 // ─── Abuse tespit ─────────────────────────────────────────────────────────────
+const roleRankCache = new Map(); // groupId → { at, ranks: Map<roleId, rank> }
+/**
+ * Roblox kayıtta rank numarası DEĞİL yalnızca rol kimliği (OldRoleSetId / NewRoleSetId) verir.
+ * Tespit ve log embed'leri rank'a baktığı için numaralar grup rol listesinden eklenir.
+ */
+async function addRanks(entries, groupId) {
+  const ids = entries.flatMap(e => [e.description?.OldRoleSetId, e.description?.NewRoleSetId]).filter(Boolean).map(String);
+  if (!ids.length) return;
+  let cached = roleRankCache.get(groupId);
+  if (!cached || Date.now() - cached.at > 10 * 60 * 1000 || ids.some(id => !cached.ranks.has(id))) {
+    const roles = await noblox.getRoles(parseInt(groupId));
+    cached = { at: Date.now(), ranks: new Map(roles.map(r => [String(r.id), r.rank])) };
+    roleRankCache.set(groupId, cached);
+  }
+  for (const { description: d } of entries) {
+    if (!d) continue;
+    d.OldRoleSetRank ??= cached.ranks.get(String(d.OldRoleSetId)) ?? null;
+    d.NewRoleSetRank ??= cached.ranks.get(String(d.NewRoleSetId)) ?? null;
+  }
+}
+
+/** Aynı yetkilinin 10 dk içinde bu türden işlem yaptığı farklı kişi sayısı. */
+function countActorTargets(kind, groupId, entry) {
+  const actorId = entry.actor?.user?.userId;
+  const targetId = entry.description?.TargetId;
+  if (!actorId || !targetId) return 0;
+  const key = `${kind}_${groupId}_${actorId}`;
+  const at = new Date(entry.created).getTime();
+  const list = (recentActorActions.get(key) || []).filter(x => at - x.at < ABUSE_WINDOW_MS);
+  list.push({ at, targetId: String(targetId) });
+  recentActorActions.set(key, list);
+  return new Set(list.map(x => x.targetId)).size;
+}
+
 /**
  * Olayı abuse açısından değerlendirir.
+ * Listenin `severe` alanı false ise yalnızca uyarı verilir; otomatik atma / ban süreci başlamaz.
  * @returns {string[]|null} Sebep listesi (boşsa null)
  */
 function checkForAbuse(entry, groupId, actionType) {
   const d = entry.description || {};
   const reasons = [];
+  reasons.severe = true;
 
   if (actionType === "Change Rank") {
+    reasons.severe = false;
     const targetId  = d.TargetId;
     const newRank   = d.NewRoleSetRank ?? null;
     const oldRank   = d.OldRoleSetRank ?? null;
+    const highRank  = String(groupId) === TMT_MAIN_GROUP_ID ? TMT_MAIN_HIGH_RANK : ABUSE_HIGH_RANK;
+    const isRaise   = oldRank == null || newRank > oldRank;
 
     if (targetId && newRank != null) {
       // 1. Sahip / üst yönetim seviyesi atama
-      if (newRank >= ABUSE_OWNER_RANK) {
+      if (isRaise && newRank >= ABUSE_OWNER_RANK) {
         reasons.push(`👑 Sahip seviyesine yakın rütbe atama → Rank **${newRank}** (${d.NewRoleSetName || "?"})`);
-      } else if (newRank >= ABUSE_HIGH_RANK) {
+      } else if (isRaise && newRank >= highRank) {
         const from = oldRank != null ? `Rank ${oldRank}` : "bilinmeyen rütbe";
-        reasons.push(`🚀 Düşük rütbeden (${from}) üst yönetime direkt atlama → Rank **${newRank}** (${d.NewRoleSetName || "?"})`);
+        reasons.push(`🚀 Üst yönetim rütbesi verildi (önceki: ${from}) → Rank **${newRank}** (${d.NewRoleSetName || "?"})`);
       }
 
       // 2. Hızlı ardışık rütbe değişikliği (aynı hedef, aynı grup)
@@ -175,7 +224,20 @@ function checkForAbuse(entry, groupId, actionType) {
       if (filtered.length >= ABUSE_RAPID_COUNT) {
         reasons.push(`⚡ 10 dakika içinde aynı kullanıcıya **${filtered.length}x** hızlı rütbe değişikliği`);
       }
+
+      // 3. Toplu rütbe düşürme (aynı yetkili, farklı kişiler)
+      if (oldRank != null && newRank < oldRank) {
+        const count = countActorTargets("demote", groupId, entry);
+        if (count >= MASS_DEMOTE_COUNT) {
+          reasons.push(`📉 10 dakika içinde **${count} farklı kişinin** rütbesi düşürüldü`);
+          reasons.severe = MASS_AUTO_PUNISH;
+        }
+      }
     }
+  } else if (actionType === "Remove Member" || actionType === "Kick User") {
+    const count = countActorTargets("kick", groupId, entry);
+    reasons.severe = MASS_AUTO_PUNISH;
+    if (count >= MASS_KICK_COUNT) reasons.push(`🚪 10 dakika içinde **${count} kişi** gruptan atıldı`);
   } else if (actionType === "Change Owner") {
     reasons.push("👑 **Grup Sahibi Değişikliği:** Grubun sahipliği devredildi! Bu son derece kritik bir işlemdir.");
   } else if (actionType === "Delete Role") {
@@ -219,7 +281,8 @@ async function sendAbuseAlert(client, entry, groupId, groupName, reasons) {
   const actorRole  = entry.actor?.role;
   const targetName = d.TargetName || "Bilinmeyen";
   const unixSec    = Math.floor(new Date(entry.created).getTime() / 1000);
-  const isNight    = isNightHours();
+  const autoPunish = reasons.severe !== false;
+  const isNight    = autoPunish && isNightHours();
   const key        = `${groupId}_${actorId}`;
 
   // Find linked Discord user details
@@ -352,7 +415,7 @@ Lütfen şu formatta kısa bir analiz yap (maksimum 3 cümle, Türkçe olsun):
           sendTelegramAlert(tgMessage).catch(e => console.error("[Telegram] Gönderme hatası:", e.message));
         }
 
-        if (isHighRisk && !isNight) {
+        if (isHighRisk && !isNight && autoPunish) {
           const aiKey = `ai_${groupId}_${actorId}`;
           cancelPendingRbxAIBan(groupId, actorId);
 
@@ -706,6 +769,26 @@ function applyActionFields(embed, entry, actionType) {
   }
 }
 
+// ─── Son görülen kayıt (yeniden başlatmada arada yapılanlar kaçmasın) ─────────
+function lastSeenDoc(create = false) {
+  const { appMeta } = require("../../models/Store");
+  return appMeta.findOne({ key: LAST_SEEN_KEY }) || (create ? appMeta.create({ key: LAST_SEEN_KEY, groups: {} }) : null);
+}
+function restoreLastSeen(groupId) {
+  try {
+    const at = Number(lastSeenDoc()?.groups?.[groupId]) || 0;
+    if (!at) return null;
+    return new Date(Math.max(at, Date.now() - MAX_CATCHUP_MS));
+  } catch (_) { return null; }
+}
+function saveLastSeen(groupId, time) {
+  try {
+    const doc = lastSeenDoc(true);
+    doc.groups = { ...(doc.groups || {}), [groupId]: time.getTime() };
+    doc.save();
+  } catch (err) { console.error("❌ [AuditLog] Son görülen kayıt yazılamadı:", err.message); }
+}
+
 // ─── Tek grup polling ─────────────────────────────────────────────────────────
 async function pollGroup(client, groupId, groupName, logChannel) {
   try {
@@ -717,7 +800,7 @@ async function pollGroup(client, groupId, groupName, logChannel) {
     const entries = result?.data || result;
     if (!entries || !Array.isArray(entries) || entries.length === 0) return;
 
-    const sinceTime  = lastSeenTime[groupId] || null;
+    const sinceTime  = lastSeenTime[groupId] || restoreLastSeen(groupId);
     const newEntries = [];
 
     for (const entry of entries) {
@@ -726,6 +809,7 @@ async function pollGroup(client, groupId, groupName, logChannel) {
       // İlk çalışmada: sadece timestamp'i başlat, mesaj GÖNDERME
       if (!sinceTime) {
         lastSeenTime[groupId] = entryTime;
+        saveLastSeen(groupId, entryTime);
         console.log(`[AuditLogPoller] ${groupName} (${groupId}) — timestamp başlatıldı: ${entryTime.toISOString()}`);
         return; // Bu gruptan çık (ama diğer gruplar devam etsin)
       }
@@ -738,6 +822,11 @@ async function pollGroup(client, groupId, groupName, logChannel) {
 
     // En yeni zamanı kaydet
     lastSeenTime[groupId] = new Date(newEntries[0].created);
+    saveLastSeen(groupId, lastSeenTime[groupId]);
+    // Rank numaraları alınamazsa log ve rol senkronu yine çalışsın
+    await addRanks(newEntries, groupId).catch(err =>
+      console.error(`❌ [AuditLog] ${groupName} rütbe listesi alınamadı, rütbe abuse kontrolü bu tur eksik:`, err.message)
+    );
     console.log(`[AuditLogPoller] ${groupName} — ${newEntries.length} yeni kayıt bulundu.`);
 
     // ── TMT rütbe değişikliği → Discord rollerini otomatik güncelle ──────
@@ -896,4 +985,8 @@ module.exports = {
   startAuditLogPoller,
   cancelPendingRbxNightBan,
   cancelPendingRbxAIBan,
+  addRanks,
+  checkForAbuse,
+  restoreLastSeen,
+  saveLastSeen,
 };

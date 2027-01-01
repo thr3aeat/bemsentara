@@ -12,7 +12,7 @@ const handler = require('../bot/handlers/robloxInteractionHandler');
 const panel = require('../bot/services/tmtRankPanelService');
 
 const MAIN = '11517908';
-const ROLES = [[0, 'Misafir'], [5, 'Er'], [20, 'Albay'], [29, 'Yönetim Kurulu'], [30, 'YK Başkanı'], [255, 'Sahip']]
+const ROLES = [[0, 'Misafir'], [5, 'Er'], [20, 'Albay'], [29, 'Yönetim Kurulu'], [30, 'YK Başkanı'], [186, 'Stajyer Yönetim Kurulu'], [255, 'Sahip']]
   .map(([rank, name]) => ({ rank, name, id: 1000 + rank }));
 const ranks = {}; // robloxId -> ana gruptaki rank
 const setRanks = [];
@@ -127,4 +127,26 @@ test('panel: eskiler silinir, yeniden başlatmada yenisi atılmaz, geçmiş okun
 test('Discord yükleri geçerli', () => {
   for (const p of [panel.buildPanel(), panel.buildAdminMenu()]) assert.ok(p.components[0].toJSON());
   for (const id of Object.keys(panel.TMT_GROUPS)) panel.buildModal(id).toJSON();
+});
+
+test('Stajyer YK (rank 186) paneli kullanamaz; YK onu yönetebilir', async () => {
+  ranks[1] = 186;
+  assert.match(await submit({ reason: 'eğitim', rank: 'er' }), /Yönetim Kurulu ve üstü/);
+  ranks[1] = 29; ranks[2] = 186;
+  assert.match(await submit({ reason: 'tenzil', rank: 'er' }), /Rütbe verildi/);
+  assert.deepEqual(setRanks, ['Er']);
+});
+
+test('aynı grupta birden çok rol varsa en yükseği sayılır', async () => {
+  const original = axios.get;
+  axios.get = async (url) => {
+    const res = await original(url);
+    res.data.data.push({ group: { id: Number(MAIN) }, role: ROLES.find((r) => r.rank === 5) });
+    return res;
+  };
+  try {
+    ranks[2] = 30; // üst rütbeli hedefin listesinde "Er" de var
+    assert.match(await submit({ reason: 'tenzil', rank: 'er' }), /aynı ya da senden yüksek/);
+    assert.deepEqual(setRanks, []);
+  } finally { axios.get = original; }
 });

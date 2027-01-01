@@ -21,6 +21,7 @@ const {
 const { ADMIN_IDS, TMT_GUILD_ID } = require('../../config');
 const { MAIN_TMT_ROBLOX_GROUP_ID } = require('../config/tmtSubServers');
 const { mapRoleId } = require('../config/tmtIdMap');
+const { highestMemberships } = require('../utils/roleSyncGuards');
 
 const YK_RANK = 29; // ana grupta Yönetim Kurulu ve üstü
 const OWNER_RANK = 255;
@@ -65,10 +66,17 @@ function isValidReason(reason) {
 
 // ─── Yetki ───────────────────────────────────────────────────────────────────
 
-/** Kullanıcının tüm Roblox gruplarındaki güncel rütbeleri (önbelleksiz). */
+// Grupta "Stajyer Yönetim Kurulu" rank 186'da durur (YK 29); gerçek yeri YK'nın hemen altıdır.
+const effectiveRank = (role) => (/stajyer/.test(String(role.name || '').toLocaleLowerCase('tr-TR')) && role.rank > YK_RANK && role.rank < OWNER_RANK
+  ? YK_RANK - 0.5 : role.rank);
+const withEffectiveRank = (role) => ({ ...role, rank: effectiveRank(role) });
+
+/** Kullanıcının tüm Roblox gruplarındaki güncel en yüksek rütbeleri (önbelleksiz). */
 async function fetchRanks(robloxId) {
   const res = await axios.get(`https://groups.roblox.com/v2/users/${Number(robloxId)}/groups/roles`, { timeout: 10000 });
-  return new Map((res.data?.data || []).map((x) => [String(x.group.id), { rank: x.role.rank, name: x.role.name }]));
+  // Roblox aynı grup için birden çok rol döndürebilir; en yükseği geçerlidir
+  const memberships = (res.data?.data || []).map((x) => ({ group: x.group, role: Number(x.group.id) === MAIN_TMT_ROBLOX_GROUP_ID ? withEffectiveRank(x.role) : x.role }));
+  return new Map(highestMemberships(memberships).map((x) => [String(x.group.id), { rank: x.role.rank, name: x.role.name }]));
 }
 
 /** Saf kural: bu kişi bu grupta hangi rütbenin ALTINI yönetebilir? Yetkisi yoksa 0. */
@@ -101,9 +109,10 @@ async function loadActor(discordId) {
 /** Yetkiyi, hedefi ve verilebilecek rütbeleri tek seferde, güncel veriyle çözer. */
 async function resolveContext({ discordId, groupId, targetId }) {
   const noblox = require('noblox.js');
-  const [actor, targetRanks, roles] = await Promise.all([
+  const [actor, targetRanks, rawRoles] = await Promise.all([
     loadActor(discordId), fetchRanks(targetId), noblox.getRoles(Number(groupId)),
   ]);
+  const roles = Number(groupId) === MAIN_TMT_ROBLOX_GROUP_ID ? rawRoles.map(withEffectiveRank) : rawRoles;
   const cap = rankCap({ ...actor, groupId, roles });
   if (!cap) throw new UserError('Bu paneli yalnızca **Yönetim Kurulu ve üstü** kullanabilir.');
   if (actor.robloxId && actor.robloxId === String(targetId) && !actor.fullAccess) throw new UserError('Kendi rütbeni değiştiremezsin.');
