@@ -8,7 +8,16 @@ const { AKADEMI_GUILD_ID, bootstrapAkademi } = require('../bot/services/tmtAkade
 test('Akademi kurulumu denetim ve tabur kanallarını @everyone\'a kapalı açar', async () => {
   const created = [];
   const sent = [];
-  const channels = new Map();
+  const channels = new Map([
+    ['bilinmeyen-tur', null],
+    ['arsiv', { id: 'arsiv', name: 'ARŞİV 2', type: ChannelType.GuildCategory }],
+    ['eski', {
+      id: 'eski', name: 'general-listesi', type: ChannelType.GuildText, parentId: 'arsiv',
+      isTextBased: () => true,
+      messages: { fetch: async () => new Map() },
+      send: async () => { sent.push('ARSIV'); },
+    }],
+  ]);
   const guild = {
     id: AKADEMI_GUILD_ID,
     channels: {
@@ -44,4 +53,6 @@ test('Akademi kurulumu denetim ve tabur kanallarını @everyone\'a kapalı açar
     }
   }
   assert.equal(sent.length, created.length - cats.length);
+  assert.ok(!sent.includes('ARSIV'), 'arşiv kanalına yazılmamalı');
+  assert.ok(created.some((c) => c.name.includes('general-listesi')));
 });

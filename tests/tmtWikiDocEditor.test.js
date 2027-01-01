@@ -104,10 +104,11 @@ describe('TMT Wiki Google Docs Sanitizer & Integration', () => {
 
   it('Google Docs stili belge sekmelerini (data-block="tabs") ve TMT Akademi wiki rehberlerini temiz geçirir', () => {
     const seed = require('../server/data/tmtAkademiWikiDocs');
-    const pub = seed.buildPublicWikiDocs();
+    const pub = seed.buildMovedWikiDocs();
     const rank = seed.buildRankWikiSeeds();
     assert.equal(pub.length, 5);
-    assert.equal(rank.sections.length, 2);
+    assert.equal(rank.sections.length, 3);
+    for (const d of pub) assert.ok(rank.sections.some((x) => x._id === d.wikiId), `${d._id} geçerli bir özel bölüme bağlı olmalı`);
     assert.equal(rank.posts.length, 2);
 
     for (const doc of [...pub, ...rank.posts]) {

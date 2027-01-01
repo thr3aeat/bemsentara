@@ -13,11 +13,11 @@ const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const AKADEMI_GUILD_ID = '1586392436115111968';
 
 const WIKI = {
-  subay: 'https://tmt.my.to/wiki/tmt-subay-akademisi-rehberi',
-  stajyer: 'https://tmt.my.to/wiki/tmt-stajyer-subay-sistemi',
-  mevzuat: 'https://tmt.my.to/wiki/tmt-akademi-idari-kurul-mevzuat',
-  general: 'https://tmt.my.to/wiki/tmt-harp-akademisi-general-kilavuzu',
-  asiz: 'https://tmt.my.to/wiki/tmt-askeri-inzibat-egitim-rehberi',
+  subay: 'https://tmt.my.to/ozel-wiki/tmt-subay-akademisi-rehberi',
+  stajyer: 'https://tmt.my.to/ozel-wiki/tmt-stajyer-subay-sistemi',
+  mevzuat: 'https://tmt.my.to/ozel-wiki/tmt-akademi-idari-kurul-mevzuat',
+  general: 'https://tmt.my.to/ozel-wiki/tmt-harp-akademisi-general-kilavuzu',
+  asiz: 'https://tmt.my.to/ozel-wiki/tmt-askeri-inzibat-egitim-rehberi',
 };
 
 // Mevcut boş kanallar (ID eşleşmeli — yalnızca içi boşsa gönderir, asla tekrar atmaz)
@@ -322,7 +322,11 @@ async function bootstrapAkademi(client) {
     }
 
     // 2) Eksik birleşik İdari Kurul / Tabur / Sınav kategorilerini ve kanallarını oluştur
-    const freshChannels = await guild.channels.fetch().catch(() => guild.channels.cache);
+    // discord.js tanımadığı kanal türlerini null döndürür; aramalarda çökmemesi için ayıkla
+    const fetched = await guild.channels.fetch().catch(() => guild.channels.cache);
+    const freshChannels = new Map([...fetched].filter(([, c]) => c));
+    // Arşivdeki eski kanallar eşleşme sayılmaz; içerik arşive yazılmasın
+    const inArchive = (c) => /arş[iİ]v/i.test(freshChannels.get(c.parentId)?.name || '');
     for (const catSpec of UNIFIED_CATEGORIES) {
       const privacy = catSpec.restricted ? { permissionOverwrites: restrictedOverwrites(guild, client) } : {};
       let cat = [...freshChannels.values()].find(
@@ -340,7 +344,7 @@ async function bootstrapAkademi(client) {
 
       for (const chSpec of catSpec.channels) {
         let ch = [...freshChannels.values()].find(
-          (c) => c.type === ChannelType.GuildText && chSpec.match.test(c.name),
+          (c) => c.type === ChannelType.GuildText && !inArchive(c) && chSpec.match.test(c.name),
         );
         if (!ch) {
           ch = await guild.channels.create({

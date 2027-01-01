@@ -11,7 +11,20 @@ const WIKI_SEED_VERSION = 1;
 const AUTHOR_ID = '1031620522406072350';
 const AUTHOR_NAME = 'Eko Yıldız • TMT Komuta';
 
-function buildPublicWikiDocs() {
+// Genel wiki'den özel wiki'ye taşınan belgeler → hangi bölümde durdukları
+const MOVED_TO_RANK_WIKI = {
+  'tmt-subay-akademisi-rehberi': 'subay-akademisi',
+  'tmt-stajyer-subay-sistemi': 'subay-akademisi',
+  'tmt-akademi-idari-kurul-mevzuat': 'subay-akademisi',
+  'tmt-harp-akademisi-general-kilavuzu': 'harp-akademisi',
+  'tmt-askeri-inzibat-egitim-rehberi': 'askeri-inzibat',
+};
+
+function buildMovedWikiDocs() {
+  return baseAkademiDocs().map((d) => ({ ...d, wikiId: MOVED_TO_RANK_WIKI[d._id] }));
+}
+
+function baseAkademiDocs() {
   return [
     // ═══════════════════════════════════════════════════════════════════════
     // 1. TMT SUBAY AKADEMİSİ — KAPSAMLI EĞİTİM REHBERİ (5 SEKME)
@@ -814,6 +827,16 @@ function buildRankWikiSeeds() {
         allowHigher: true,
         order: 2,
       },
+      {
+        _id: 'askeri-inzibat',
+        name: 'Askerî İnzibat Arşivi',
+        description: 'Askerî İnzibat eğitim ve görev rehberi. Ana TMT grubunda rütbesi olan personel okuyabilir.',
+        icon: '🛡️',
+        minRank: 5, // OR-1/A Acemi Er (özel wiki branşa değil ana rütbeye bakar)
+        maxRank: 255,
+        allowHigher: true,
+        order: 3,
+      },
     ],
     posts: [
       {
@@ -902,6 +925,7 @@ module.exports = {
   WIKI_SEED_VERSION,
   AUTHOR_ID,
   AUTHOR_NAME,
-  buildPublicWikiDocs,
+  MOVED_TO_RANK_WIKI,
+  buildMovedWikiDocs,
   buildRankWikiSeeds,
 };

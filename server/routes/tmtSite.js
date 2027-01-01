@@ -23,6 +23,7 @@ const discord = require('../services/tmtSiteDiscord');
 const wikiSanitizer = require('../services/tmtWikiSanitizer');
 const formValidator = require('../services/tmtFormValidator');
 const akademiWikiSeed = require('../data/tmtAkademiWikiDocs');
+const { moveDocToRankWiki } = require('../services/tmtWikiMove');
 
 const router = express.Router();
 const site = express.Router();
@@ -854,63 +855,17 @@ async function sanitizePost(body, a) {
   };
 }
 
+// Özel wiki'ye taşınan belgeler: genel wiki uçları bunları veritabanı durumundan bağımsız gizler
+const MOVED_WIKI_IDS = Object.keys(akademiWikiSeed.MOVED_TO_RANK_WIKI);
+const isMovedWiki = (id) => MOVED_WIKI_IDS.includes(String(id || ''));
+
 let akademiWikiSeeded = false;
 async function ensureAkademiWikiSeeded() {
   if (akademiWikiSeeded) return;
   akademiWikiSeeded = true;
   try {
     const now = new Date();
-    // 1) 'Akademi & İdari Kurul' kategorisini mevcut site içeriğine ekle (varsa korur)
-    const siteDoc = await col('tmt_site_content').findOne({ _id: 'main' });
-    if (siteDoc?.data && Array.isArray(siteDoc.data.wikiCategories) && !siteDoc.data.wikiCategories.includes('Akademi & İdari Kurul')) {
-      const nextCats = ['Ana Wiki Kanalları', 'Akademi & İdari Kurul', ...siteDoc.data.wikiCategories.filter((c) => c !== 'Ana Wiki Kanalları' && c !== 'Akademi & İdari Kurul')];
-      await col('tmt_site_content').updateOne({ _id: 'main' }, { $set: { 'data.wikiCategories': nextCats } });
-      contentCache = null;
-    }
-
-    // 2) Genel TMT Wiki (çok sekmeli askerî rehberler — yoksa ekle, kullanıcı elle düzenlemediyse sürüm güncelle)
-    for (const d of akademiWikiSeed.buildPublicWikiDocs()) {
-      const cleanHtml = wikiSanitizer.sanitizeDocHtml(d.content, 200000);
-      const existing = await col('tmt_wiki_posts').findOne({ _id: d._id }, { projection: { _id: 1, lastEditorId: 1, seedVersion: 1 } });
-      if (!existing) {
-        await col('tmt_wiki_posts').insertOne({
-          _id: d._id,
-          title: d.title,
-          summary: d.summary,
-          category: d.category,
-          cover: d.cover || '',
-          content: cleanHtml,
-          contentFormat: 'doc',
-          docSettings: wikiSanitizer.sanitizeDocSettings(d.docSettings),
-          status: d.status || 'published',
-          pinned: !!d.pinned,
-          seedVersion: d.seedVersion,
-          authorId: akademiWikiSeed.AUTHOR_ID,
-          authorName: akademiWikiSeed.AUTHOR_NAME,
-          createdAt: now,
-          updatedAt: now,
-          commentCount: 0,
-        });
-      } else if (!existing.lastEditorId && Number(existing.seedVersion || 0) < Number(d.seedVersion || 1)) {
-        await col('tmt_wiki_posts').updateOne(
-          { _id: d._id },
-          {
-            $set: {
-              title: d.title,
-              summary: d.summary,
-              category: d.category,
-              content: cleanHtml,
-              contentFormat: 'doc',
-              docSettings: wikiSanitizer.sanitizeDocSettings(d.docSettings),
-              seedVersion: d.seedVersion,
-              updatedAt: now,
-            },
-          },
-        );
-      }
-    }
-
-    // 3) Rütbeye Özel Wiki (Subay & Harp Akademisi özel arşivleri)
+    // 1) Rütbeye Özel Wiki (Subay & Harp Akademisi özel arşivleri)
     const rankSeed = akademiWikiSeed.buildRankWikiSeeds();
     for (const sec of rankSeed.sections) {
       await col('tmt_rank_wikis').updateOne(
@@ -952,6 +907,16 @@ async function ensureAkademiWikiSeeded() {
         { upsert: true },
       );
     }
+
+    // 2) Eskiden herkese açık olan Akademi belgelerini özel wiki'ye taşı
+    for (const d of akademiWikiSeed.buildMovedWikiDocs()) {
+      await moveDocToRankWiki(col, d, {
+        clean: (html) => wikiSanitizer.sanitizeDocHtml(html, 200000),
+        settings: (v) => wikiSanitizer.sanitizeDocSettings(v),
+        author: { id: akademiWikiSeed.AUTHOR_ID, name: akademiWikiSeed.AUTHOR_NAME },
+        now,
+      });
+    }
   } catch (err) {
     akademiWikiSeeded = false;
     console.warn('[TMTSite] Akademi Wiki tohumlama uyarısı:', err.message);
@@ -969,6 +934,7 @@ apiRouter.get('/wiki', readLimit, wrap(async (req, res) => {
   else if (kategori) q.category = kategori;
   const search = str(req.query.q, 60);
   if (search) q.$or = [{ title: { $regex: escapeRegex(search), $options: 'i' } }, { summary: { $regex: escapeRegex(search), $options: 'i' } }];
+  q._id = { $nin: MOVED_WIKI_IDS };
   const posts = await col('tmt_wiki_posts').find(q, { projection: { content: 0 } }).sort({ pinned: -1, updatedAt: -1 }).limit(100).toArray();
   res.json(posts.map(listPost));
 }));
@@ -978,6 +944,7 @@ apiRouter.get('/wiki/:id', readLimit, wrap(async (req, res) => {
   const a = await access(req);
   const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64) });
   const own = post && a.loggedIn && post.authorId === String(req.user.discordId);
+  if (isMovedWiki(req.params.id) && !a.admin) throw httpError(404, 'Bu belge Özel Wiki\'ye taşındı.');
   if (!post || (post.status !== 'published' && !own && !a.admin)) throw httpError(404, 'Yazı bulunamadı.');
   const comments = await col('tmt_wiki_comments').find({ postId: post._id }).sort({ createdAt: -1 }).limit(200).toArray();
   res.json({
@@ -1028,7 +995,7 @@ apiRouter.post('/wiki/:id/yorum', needLogin,
   guard.limit('yorum', 3, 60 * 1000, 'user'),
   guard.limit('yorum-gun', 60, 24 * 60 * 60 * 1000, 'user'),
   wrap(async (req, res) => {
-    const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64), status: 'published' });
+    const post = isMovedWiki(req.params.id) ? null : await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64), status: 'published' });
     if (!post) throw httpError(404, 'Yazı bulunamadı.');
     const text = str(req.body?.text, 1000);
     if (text.length < 2) throw httpError(400, 'Yorum çok kısa.');
@@ -2146,7 +2113,7 @@ async function pageMeta(req) {
     m.siteName = 'TMT Wiki';
     m.description = 'TMT topluluğunun geçmişi, branşları, birimleri ve departmanları. Topluluğun yazdığı TMT ansiklopedisi.';
   } else if ((mm = p.match(/^\/wiki\/([A-Za-z0-9_-]{1,64})$/)) && mm[1] !== 'yaz') {
-    const post = await col('tmt_wiki_posts').findOne({ _id: mm[1], status: 'published' }, { projection: { content: 0 } }).catch(() => null);
+    const post = isMovedWiki(mm[1]) ? null : await col('tmt_wiki_posts').findOne({ _id: mm[1], status: 'published' }, { projection: { content: 0 } }).catch(() => null);
     if (post) {
       m.title = post.title;
       m.siteName = `TMT Wiki${post.category ? ` · ${post.category}` : ''}`;
@@ -2242,6 +2209,7 @@ function fallbackBanner(res) {
 }
 
 site.get('/og/wiki/:id.png', ogLimit, wrap(async (req, res) => {
+  if (isMovedWiki(req.params.id)) return fallbackBanner(res);
   const post = await col('tmt_wiki_posts').findOne({ _id: str(req.params.id, 64), status: 'published' }, { projection: { content: 0 } });
   if (!post) return fallbackBanner(res);
   try {
@@ -2269,6 +2237,11 @@ site.get('/og/profil/:id.png', ogLimit, wrap(async (req, res) => {
     fallbackBanner(res);
   }
 }));
+
+// Eski bağlantılar (Discord mesajları, yer imleri) özel wiki adresine gitsin
+site.get('/wiki/:id', (req, res, next) => (
+  isMovedWiki(req.params.id) ? res.redirect(302, `${req.tmtBase || ''}/ozel-wiki/${req.params.id}`) : next()
+));
 
 site.get('*', guard.limit('sayfa', 90, 60 * 1000), wrap(async (req, res) => {
   if (!req.accepts('html')) return res.status(404).end();
