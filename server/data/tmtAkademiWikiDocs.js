@@ -7,7 +7,7 @@
  * tmtWikiSanitizer.js (CSP style-src 'self') ile tam uyumludur.
  */
 
-const WIKI_SEED_VERSION = 1;
+const WIKI_SEED_VERSION = 2;
 const AUTHOR_ID = '1031620522406072350';
 const AUTHOR_NAME = 'Eko Yıldız • TMT Komuta';
 
@@ -91,8 +91,8 @@ Etiket: @Ordu Subayı @Kıdemli Subay</code></pre>
       <tbody>
         <tr><td><strong>LR (Er &amp; Astsubay)</strong></td><td>OR-1/A – OR-9</td><td>Eğitimlere katılmak, branşlara giriş yapmak, nöbet ve temel askerî görevleri icra etmek.</td></tr>
         <tr><td><strong>MR (Subay)</strong></td><td>OF-1/A – OF-5</td><td>LR personellere eğitim vermek, temel disiplin ve saha düzenini sağlamak.</td></tr>
-        <tr><td><strong>HR (General)</strong></td><td>OF-6 – OF-9</td><td>Tabur faaliyetlerini yürütmek, patrol/etkinlik düzenlemek, subay eğitimlerini denetlemek ve departman görevleri üstlenmek.</td></tr>
-        <tr><td><strong>HC (Genelkurmay &amp; YAŞ)</strong></td><td>GK – GKB – YAŞ</td><td>Taburları yönetmek, Genel Branş Denetimi (GBD) yapmak, branş ve departman liderliğini yürütmek.</td></tr>
+        <tr><td><strong>HR (General)</strong></td><td>OF-6 – OF-9</td><td>Komuta Kollarında (EDOK / DLK) görev yapmak, patrol/etkinlik düzenlemek, subay eğitimlerini denetlemek ve haftalık görev raporlarını sunmak.</td></tr>
+        <tr><td><strong>HC (Genelkurmay &amp; YAŞ)</strong></td><td>GK – GKB – YAŞ</td><td>EDOK ve DLK Komuta Kollarını yönetmek, Genel Branş Denetimi (GBD) yapmak, branş ve departman liderliğini yürütmek.</td></tr>
         <tr><td><strong>YK (Yönetim Kurulu)</strong></td><td>YK – YKBY – YKB – OF-10</td><td>TMT’nin en üst karar, denetim ve stratejik yönetim organıdır.</td></tr>
       </tbody>
     </table>
@@ -106,7 +106,7 @@ Etiket: @Ordu Subayı @Kıdemli Subay</code></pre>
         </ul>
       </li>
       <li><strong>Harp Akademisi (General Yetiştirme):</strong> OF-5 Albay sonrası General kademesine (OF-6+) geçiş yapan ve staj gören üst rütbelilerin yetiştirildiği programdır.</li>
-      <li><strong>İdari Kurul &amp; 4 Tabur Sistemi:</strong> OF-6’dan OF-9’a kadar tüm Generallerin bağlı olduğu tabur yapılanmasıdır. Rütbe değerlendirmeleri, denetimler, disiplin tutanakları ve branş koordinasyonu buradan yürütülür.</li>
+      <li><strong>Komuta Kolları &amp; Performans Sistemi (EDOK / DLK):</strong> Eski 4 Tabur yapısı kaldırılarak tüm Generaller (OF-6 – OF-9) tek çatı altında <strong>Eğitim ve Doktrin Komutanlığı (EDOK)</strong> ile <strong>Denetim ve Liyakat Komutanlığı (DLK)</strong> kollarına bağlanmıştır.</li>
       <li><strong>Sürücü Okulu:</strong> Askerî araç kullanım ehliyeti olmayan personellerin teorik ve pratik sürüş sınavına girdiği departmandır. Kara listede veya ehliyet yasağında olanlar başvuru yapamaz.</li>
       <li><strong>Foreign Affairs (Dışişleri Bakanlığı):</strong> TMT’ye yeni müttefik kamplar kazandırmak, uluslararası askerî ilişkileri yürütmek ve müttefik heyetleri kamp sınırları içinde ağırlamakla görevlidir.</li>
       <li><strong>Askerî İnzibat &amp; Ban Affı Birimi:</strong> Ordu içi asayiş, ceza infazı ve yasaklama itirazlarının adil biçimde incelenmesini üstlenir.</li>
@@ -352,7 +352,7 @@ Etiket: @Ordu Subayı @Kıdemli Subay</code></pre>
       _id: 'tmt-akademi-idari-kurul-mevzuat',
       seedVersion: WIKI_SEED_VERSION,
       title: 'TMT Akademi — Anayasa, Hitap, Terfi ve Yürürlükler',
-      summary: 'Birleşik TMT Akademi & İdari Kurul resmî anayasası, askerî hitap/tekmil tablosu, 4 tabur terfi sistemi, A-Y ceza kanunu, inaktiflik/emeklilik/geri dönüş yürürlükleri ve madalya rehberi.',
+      summary: 'Birleşik TMT Akademi resmî anayasası, askerî hitap/tekmil tablosu, Komuta Kolları (EDOK/DLK) terfi sistemi, A-Y ceza kanunu, inaktiflik/emeklilik/geri dönüş yürürlükleri ve madalya rehberi.',
       category: 'Akademi & İdari Kurul',
       cover: '',
       status: 'published',
@@ -402,33 +402,32 @@ Etiket: @Ordu Subayı @Kıdemli Subay</code></pre>
     <p><em>Not:</em> Genel Branş Denetimi’nde üst rütbenize tekmil verilir; denetim hostu sizden alt rütbedeyse tekmil zorunluluğu yoktur. Tekmiller <code>/w</code> komutuyla net ve eksiksiz iletilir.</p>
   </div>
 
-  <div data-block="tab" data-tab-title="Terfi ve 4 Tabur" data-tab-icon="📖">
-    <h2>3. Terfi Sistemi ve 4 Tabur Yapısı</h2>
+  <div data-block="tab" data-tab-title="Terfi ve Komuta Kolları" data-tab-icon="📖">
+    <h2>3. Terfi Sistemi ve Birleşik Komuta Kolları (EDOK &amp; DLK)</h2>
     <h3>A. Subay Terfi Basamakları (OF-1/A → OF-5)</h3>
     <ul>
       <li>Subay adayları Akademi sınavını ve <strong>Stajyer Subay (Asteğmen)</strong> eğitimini tamamlayarak göreve başlar.</li>
-      <li>Haftalık düzenli eğitim logu, oyun içi aktiflik, sıfır disiplin ihlali ve Denetleme Birimi puanlaması ile OF-1/B → OF-5 Albay basamaklarına yükselirler.</li>
+      <li>Haftalık düzenli eğitim logu, oyun içi aktiflik, sıfır disiplin ihlali ve Denetleme puanlaması ile OF-1/B → OF-5 Albay basamaklarına yükselirler.</li>
       <li>OF-5 Albay rütbesinde üstün performans gösteren subaylar <strong>General Geçiş Sınavı / Harp Akademisi</strong> değerlendirmesine alınır.</li>
     </ul>
 
-    <h3>B. General 4 Tabur Yapılanması (OF-6 → OF-9)</h3>
+    <h3>B. General Komuta Kolları Yapılanması (Eski 4 Tabur Yerine)</h3>
+    <p>Bürokrasiyi azaltmak ve saha aktifliğini en üst seviyeye çıkarmak için eski 4 Tabur sistemi kaldırılmış; tüm OF-6 – OF-9 Generaller <strong>2 aktif Komuta Kolu</strong> altında toplanmıştır:</p>
     <table>
       <thead>
-        <tr><th>Tabur</th><th>Bağlı Rütbe</th><th>Sorumlu Komutan</th><th>Temel Yükümlülük</th></tr>
+        <tr><th>Komuta Kolu</th><th>Kapsam &amp; Görev Alanı</th><th>Sorumlu Makam</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>1. Tabur</strong></td><td>OF-6 Tuğgeneral</td><td>1. Tabur Komutanı (GK)</td><td>Haftalık aktiflik, patrol/etkinlik, temel raporlama.</td></tr>
-        <tr><td><strong>2. Tabur</strong></td><td>OF-7 Tümgeneral</td><td>2. Tabur Komutanı (GK)</td><td>Aktiflik, patrol, Doğru-Yanlış/Sword etkinlikleri.</td></tr>
-        <tr><td><strong>3. Tabur</strong></td><td>OF-8 Korgeneral</td><td>3. Tabur Komutanı (GK)</td><td>GBD Co-Hostluğu, subay eğitim denetimi, patrol/etkinlik.</td></tr>
-        <tr><td><strong>4. Tabur</strong></td><td>OF-9 Orgeneral</td><td>4. Tabur Komutanı (GK)</td><td>GBD Co-Hostluğu, Subay Akademisi eğitimleri, Rehber Etkinliği ve Genelkurmay Stajı.</td></tr>
+        <tr><td><strong>🎓 Eğitim ve Doktrin Komutanlığı (EDOK)</strong></td><td>Subay ve Stajyer Subay eğitimleri, Patrol / Doğru-Yanlış / Sword moral etkinlikleri, Rehber etkinlikleri ve eğitim müfredatı uygulaması.</td><td>EDOK Başkanlığı (GK / GKB)</td></tr>
+        <tr><td><strong>🔍 Denetim ve Liyakat Komutanlığı (DLK)</strong></td><td>Subay eğitim denetimleri (puanlama), Genel Branş Denetimleri (GBD), gizli/açık personel denetimi, haftalık sayım &amp; log kontrolü ve disiplin tutanakları.</td><td>DLK Başkanlığı (GK / GKB)</td></tr>
       </tbody>
     </table>
 
-    <h3>C. Genelkurmay Yükselme Şartı</h3>
+    <h3>C. Rütbe Bazlı Görev ve Terfi / Genelkurmay Şartı</h3>
     <ul>
-      <li><strong>OF-6 – OF-9 Generaller:</strong> Aynı rütbede en az <strong>3 hafta</strong> aktif görev yapmadan terfi değerlendirmesine alınmaz.</li>
-      <li><strong>OF-8 → OF-9:</strong> 2–3 haftalık Korgeneral görev kaydı GKB ve Akademi Heyeti’ne sunulur; onay ile Orgeneral terfisi gerçekleşir.</li>
-      <li><strong>OF-9 → Genelkurmay (GK):</strong> 3 hafta Orgeneral hizmetinin ardından uygun görülenler <strong>1 hafta Genelkurmay Stajı</strong> görür (Personel İletişimi, Kurmay Görevleri, Tabur Yönetimi). Staj sonrası <strong>Genelkurmay Atama Töreni</strong> ile göreve başlar. Sistemde en fazla <strong>15 aktif Genelkurmay</strong> görev yapabilir.</li>
+      <li><strong>OF-6 Tuğgeneral &amp; OF-7 Tümgeneral (Saha Generalleri):</strong> Haftalık en az <strong>1 etkinlik/patrol</strong> + <strong>1 yerel saat ve kronometreli aktiflik raporu</strong> + saha disiplin gözetimi.</li>
+      <li><strong>OF-8 Korgeneral &amp; OF-9 Orgeneral (Kıdemli Komuta):</strong> GBD Co-Hostluğu, subay eğitim denetimi, Subay Akademisi dersleri ve haftalık görev puanıyla doğrudan <strong>Akademi Komuta Heyeti</strong> tarafından terfi değerlendirmesine alınır.</li>
+      <li><strong>OF-9 → Genelkurmay (GK):</strong> Başarılı Orgeneral hizmetinin ardından uygun görülenler <strong>1 hafta Genelkurmay Stajı</strong> görür (Personel İletişimi, Kurmay Görevleri, Komuta Kolu Yönetimi). Staj sonrası <strong>Genelkurmay Atama Töreni</strong> ile göreve başlar. Sistemde en fazla <strong>15 aktif Genelkurmay</strong> görev yapabilir.</li>
     </ul>
   </div>
 
@@ -513,7 +512,7 @@ Etiket: @Ordu Subayı @Kıdemli Subay</code></pre>
         <tr><td><strong>Takdir Nişanı</strong></td><td>Yaptığı icraatlarla komuta kademesinden övgü toplayan generaller.</td><td>Genelkurmay Başkanlığı</td></tr>
         <tr><td><strong>Generallik Liyakat Nişanı</strong></td><td>Generalliğe uygunluğunu ve yetkinliğini kanıtlayan personeller.</td><td>Genelkurmay Başkanlığı</td></tr>
         <tr><td><strong>Sadakat Madalyası</strong></td><td>Hizmetlerini kesintisiz ve sadakatle sürdüren personeller.</td><td>Genelkurmay Başkanlığı</td></tr>
-        <tr><td><strong>Aktiflik Madalyası</strong></td><td>Düzenli rapor giren ve oyunda yüksek aktiflik sağlayan personeller.</td><td>Tabur Komutanları / GKB</td></tr>
+        <tr><td><strong>Aktiflik Madalyası</strong></td><td>Düzenli rapor giren ve oyunda yüksek aktiflik sağlayan personeller.</td><td>EDOK / DLK Başkanlığı &amp; GKB</td></tr>
         <tr><td><strong>Eğitim Denetim Madalyası</strong></td><td>Düzenli ve adil şekilde subay eğitim denetimi yürüten personeller.</td><td>Akademi Yönetimi / GKB</td></tr>
       </tbody>
     </table>
@@ -547,11 +546,11 @@ Etiket: @Ordu Subayı @Kıdemli Subay</code></pre>
         <tr><th>Rütbe</th><th>Ana Görev ve Yetkiler</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>OF-6 Tuğgeneral &amp; OF-7 Tümgeneral</strong></td><td>Tabur 1 ve 2’de görev yapar. Patrol, Doğru-Yanlış ve Sword etkinlikleri düzenler; haftalık aktiflik raporu girer; subaylara eğitim emri verebilir; kanıtla tutanak/tenzil talebinde bulunabilir.</td></tr>
-        <tr><td><strong>OF-8 Korgeneral</strong></td><td>Tabur 3’te görev yapar. Haftalık Genel Branş Denetimlerinde (GBD) <strong>Co-Host</strong> olarak branşların istek/şikâyetlerini not alır, subay eğitimlerini denetler, patrol ve etkinlik yürütür.</td></tr>
-        <tr><td><strong>OF-9 Orgeneral</strong></td><td>Tabur 4’te görev yapar. GBD Co-Hostluğu, Subay Akademisi eğitimleri, ana sunucu <strong>Rehber Etkinliği</strong>, subay eğitim denetimi ve 3 hafta sonunda <strong>Genelkurmay Stajı</strong> sorumluluğunu taşır.</td></tr>
-        <tr><td><strong>Genelkurmay (GK)</strong></td><td>Maksimum <strong>15 aktif kota</strong>. Oyun içi ban/kick yetkisine sahiptir. Tabur Komutanlığı yürütür, generalleri gizli/açık denetler, GBD hostluğu yapar, haftalık sayım ve terfi/tenzil değerlendirmelerini sunar.</td></tr>
-        <tr><td><strong>Genelkurmay Başkanı (GKB)</strong></td><td>Tüm taburların, denetimlerin ve Akademi/İdari Kurul işleyişinin en üst operasyonel yöneticisidir. General konferans ve toplantılarını yönetir.</td></tr>
+        <tr><td><strong>OF-6 Tuğgeneral &amp; OF-7 Tümgeneral</strong></td><td>Saha Generali olarak EDOK veya DLK kolunda görev yapar. Patrol, Doğru-Yanlış ve Sword etkinlikleri düzenler; haftalık aktiflik raporu girer; subaylara eğitim emri verebilir; kanıtla tutanak/tenzil talebinde bulunabilir.</td></tr>
+        <tr><td><strong>OF-8 Korgeneral</strong></td><td>Kıdemli Komuta Generali olarak haftalık Genel Branş Denetimlerinde (GBD) <strong>Co-Host</strong> olur, branşların istek/şikâyetlerini not alır, subay eğitimlerini denetler, patrol ve etkinlik yürütür.</td></tr>
+        <tr><td><strong>OF-9 Orgeneral</strong></td><td>Kıdemli Komuta Generali olarak GBD Co-Hostluğu, Subay Akademisi eğitimleri, ana sunucu <strong>Rehber Etkinliği</strong>, subay eğitim denetimi ve <strong>Genelkurmay Stajı</strong> sorumluluğunu taşır.</td></tr>
+        <tr><td><strong>Genelkurmay (GK)</strong></td><td>Maksimum <strong>15 aktif kota</strong>. Oyun içi ban/kick yetkisine sahiptir. EDOK/DLK kollarını yönetir, generalleri gizli/açık denetler, GBD hostluğu yapar, haftalık sayım ve terfi/tenzil değerlendirmelerini sunar.</td></tr>
+        <tr><td><strong>Genelkurmay Başkanı (GKB)</strong></td><td>EDOK, DLK ve tüm Akademi operasyonlarının en üst yöneticisidir. General konferans ve toplantılarını yönetir.</td></tr>
         <tr><td><strong>Yüksek Askerî Şûra (YAŞ)</strong></td><td>Stratejik danışma, üst denetim, toplantı gözetmenliği ve general kadrosunun genel liyakat değerlendirmesini yürütür.</td></tr>
       </tbody>
     </table>
@@ -653,7 +652,7 @@ SS: [Ekran Görüntüsü]</code></pre>
     </ul>
 
     <h3>Gizli General Denetleme Usulü</h3>
-    <p>Genelkurmaylar, OF-6 – OF-9 generallerin saha tutumunu, Türkçesini ve personele yaklaşımını fark edilmeden denetler. Raporlarda <strong>denetlenen isim, rütbe, tabur, saat, tarih ve eksiksiz ekran görüntüsü/video kanıtı</strong> yer alması zorunludur.</p>
+    <p>Genelkurmaylar, OF-6 – OF-9 generallerin saha tutumunu, Türkçesini ve personele yaklaşımını fark edilmeden denetler. Raporlarda <strong>denetlenen isim, rütbe, komuta kolu (EDOK/DLK), saat, tarih ve eksiksiz ekran görüntüsü/video kanıtı</strong> yer alması zorunludur.</p>
   </div>
 </div>`,
     },
@@ -826,7 +825,7 @@ function buildRankWikiSeeds() {
       {
         _id: 'harp-akademisi',
         name: 'Harp Akademisi Arşivi',
-        description: 'OF-6 Tuğgeneral ve üzeri komuta kadrosu için gizli denetleme, tabur yönetimi ve Genelkurmay staj dosyaları.',
+        description: 'OF-6 Tuğgeneral ve üzeri komuta kadrosu için gizli denetleme, Komuta Kolları (EDOK/DLK) yönetimi ve Genelkurmay staj dosyaları.',
         icon: '⚔️',
         minRank: 115, // OF-6 Tuğgeneral
         maxRank: 255,
@@ -883,28 +882,28 @@ function buildRankWikiSeeds() {
         _id: 'tmt-general-ozel-denetim-staj',
         wikiId: 'harp-akademisi',
         seedVersion: WIKI_SEED_VERSION,
-        title: 'Genelkurmay Gizli Denetleme & Tabur Yönetim Protokolü',
-        summary: 'General gizli denetimi, tabur haftalık sayım puanlaması, disiplin tutanağı ve GKB toplantı prosedürü.',
+        title: 'Genelkurmay Gizli Denetleme & Komuta Kolları Yönetim Protokolü',
+        summary: 'General gizli denetimi, EDOK/DLK haftalık performans puanlaması, disiplin tutanağı ve GKB toplantı prosedürü.',
         status: 'published',
         pinned: true,
         contentFormat: 'doc',
         docSettings: { pageMode: 'pageless', margins: 'normal', orientation: 'portrait', pageTint: 'default' },
         content: `
-<p data-block="title">Genelkurmay Gizli Denetleme &amp; Tabur Yönetim Protokolü</p>
+<p data-block="title">Genelkurmay Gizli Denetleme &amp; Komuta Kolları Yönetim Protokolü</p>
 <div data-block="tabs">
   <div data-block="tab" data-tab-title="Gizli Denetleme" data-tab-icon="🕵️" data-tab-default="1">
     <h2>General Gizli Denetleme Usulü</h2>
     <ul>
       <li>Denetim sırasında fark edilmemek esastır (gözlem noktası / AFK taklidi / mesafeli takip).</li>
       <li>Denetlenen generalin üniforması, dil bilgisi, alt rütbelere yaklaşımı ve görev ciddiyeti tam SS/video ile belgelenir.</li>
-      <li>Raporlarda <strong>Denetleyen, Denetlenen, Tabur, Tarih-Saat, Gözlem Özeti ve Kanıt</strong> eksiksiz yazılır.</li>
+      <li>Raporlarda <strong>Denetleyen, Denetlenen, Rütbe / Komuta Kolu (EDOK-DLK), Tarih-Saat, Gözlem Özeti ve Kanıt</strong> eksiksiz yazılır.</li>
     </ul>
   </div>
   <div data-block="tab" data-tab-title="Disiplin Tutanağı" data-tab-icon="⚖️">
     <h2>Resmî Disiplin Karar Tutanağı Şablonu</h2>
     <pre><code>DİSİPLİN KARAR TUTANAĞI
 - Personel:
-- Rütbe / Tabur:
+- Rütbe / Komuta Kolu:
 - İhlal Kodu (A/B/C/X/Y):
 - Olay Özeti &amp; Savunma:
 - Verilen Ceza:
@@ -912,13 +911,13 @@ function buildRankWikiSeeds() {
 - Karar Makamı:
 Durum: Tebliğ Edildi</code></pre>
   </div>
-  <div data-block="tab" data-tab-title="Tabur Değerlendirme" data-tab-icon="📊">
-    <h2>3 Haftalık Terfi / Tenzil Heyet Kriterleri</h2>
+  <div data-block="tab" data-tab-title="Performans Değerlendirme" data-tab-icon="📊">
+    <h2>Haftalık Görev &amp; Terfi Heyet Kriterleri</h2>
     <ul>
       <li>Haftalık en az 1 etkinlik/eğitim + 1 kronometreli aktiflik raporu.</li>
       <li>OF-8 / OF-9 için düzenli GBD Co-Host katılımı ve subay eğitim denetimi.</li>
       <li>Sıfır B-2/C-1 ve üzeri aktif disiplin cezası.</li>
-      <li>Genelkurmay adayı OF-9’lar için 1 haftalık staj ve GKB Heyeti oy çokluğu.</li>
+      <li>Genelkurmay adayı OF-9’lar için 1 haftalık staj ve Akademi Komuta Heyeti oy çokluğu.</li>
     </ul>
   </div>
 </div>`,

@@ -52,8 +52,8 @@ const EXISTING_CHANNEL_CONTENT = {
     `## ❓ | TMT | Akademi — Birleşik Kurumsal Yapı Hakkında\n\n` +
     `**| TMT | Akademi**, daha önce ayrı yürütülen **Subay Akademisi**, **Harp Akademisi** ve **İdari Kurul** işlevlerini tek, disiplinli ve elit bir komuta merkezinde birleştirir:\n\n` +
     `• **🎓 Subay Akademisi (OF-1/A – OF-5):** Stajyer Subay (Asteğmen) oryantasyonu, Bilgi / Dil Bilgisi / Fiziksel eğitimler ve subay denetimleri.\n` +
-    `• **⚔️ Harp Akademisi (OF-6 – OF-9):** General yetiştirme, 4 Tabur yapılanması, Patrol/Etkinlik yönetimi ve Genelkurmay staj eğitimi.\n` +
-    `• **🏛️ İdari Kurul & Genelkurmay Tümeni (GK – GKB – YAŞ):** Genel Branş Denetimleri (GBD), gizli general denetimleri, haftalık sayımlar, disiplin tutanakları ve madalya takdirleri.\n\n` +
+    `• **⚔️ Harp Akademisi (OF-6 – OF-9):** General yetiştirme, **Birleşik Komuta Kolları (EDOK & DLK)**, Patrol/Etkinlik yönetimi ve Genelkurmay staj eğitimi.\n` +
+    `• **🏛️ Genelkurmay & Akademi Komuta Heyeti (GK – GKB – YAŞ):** Genel Branş Denetimleri (GBD), gizli general denetimleri, haftalık sayımlar, disiplin tutanakları ve madalya takdirleri.\n\n` +
     `### 📚 Tüm Çok Sekmeli Resmî TMT Wiki Rehberleri\n` +
     `• **Subay Akademisi Rehberi (5 Sekme):** ${WIKI.subay}\n` +
     `• **Stajyer Subay (Asteğmen) Sistemi (3 Sekme):** ${WIKI.stajyer}\n` +
@@ -81,20 +81,20 @@ const EXISTING_CHANNEL_CONTENT = {
     `⚠️ *Kara listedeki şahıslar hiçbir koşulda Subay, General veya Akademi görevlisi olamaz.*`,
   ],
   '1586392438405341294': [ // 📖┃terfi-sistemi
-    `## 📖 | TMT | Birleşik Terfi & 4 Tabur Sistemi\n\n` +
+    `## 📖 | TMT | Birleşik Terfi & Komuta Kolları (EDOK / DLK) Sistemi\n\n` +
     `### 1. Subay Kademesi (OF-1/A → OF-5)\n` +
     `• Subay alımını geçen adaylar **Stajyer Subay (OF-1/A Asteğmen)** eğitimini tamamlayarak göreve başlar.\n` +
-    `• Haftalık düzenli eğitim logu, aktiflik, sıfır ceza sicili ve Denetleme Birimi puanıyla **OF-5 Albay** rütbesine kadar yükselirler.\n` +
+    `• Haftalık düzenli eğitim logu, aktiflik, sıfır ceza sicili ve Denetleme puanıyla **OF-5 Albay** rütbesine kadar yükselirler.\n` +
     `• OF-5 Albay rütbesinde üstün başarı gösterenler **General Geçiş Sınavı** ile Harp Akademisi’ne alınır.\n\n` +
-    `### 2. General 4 Tabur Sistemi (OF-6 → OF-9)\n` +
-    `• **1. Tabur (OF-6 Tuğgeneral):** Haftalık aktiflik, patrol/etkinlik, temel raporlama.\n` +
-    `• **2. Tabur (OF-7 Tümgeneral):** Aktiflik, patrol, Doğru-Yanlış / Sword etkinlikleri.\n` +
-    `• **3. Tabur (OF-8 Korgeneral):** GBD Co-Hostluğu, subay eğitim denetimi, patrol/etkinlik.\n` +
-    `• **4. Tabur (OF-9 Orgeneral):** GBD Co-Hostluğu, Subay Akademisi eğitimleri, Rehber Etkinliği & Kurmay Stajı.\n\n` +
-    `### 3. Genelkurmay (GK) Yükselme Şartı\n` +
-    `• Her General aynı rütbede en az **3 hafta** aktif görev yapmadan terfi değerlendirmesine alınmaz.\n` +
-    `• 3 hafta OF-9 hizmetini tamamlayan uygun adaylar **1 haftalık Genelkurmay Stajı** görür ve ardından **Genelkurmay Atama Töreni** ile göreve başlar *(azami 15 aktif GK kotası)*.\n\n` +
-    `📖 **Tam Terfi & Tabur Kılavuzu:** ${WIKI.mevzuat}`,
+    `### 2. General Komuta Kolları (Eski 4 Tabur Sistemi Kaldırıldı)\n` +
+    `Tüm OF-6 – OF-9 Generaller tek çatı altında **2 aktif Komuta Kolu** bünyesinde görev yapar:\n` +
+    `• **🎓 Eğitim ve Doktrin Komutanlığı (EDOK):** Subay/Asteğmen eğitimleri, Patrol / Doğru-Yanlış / Sword moral etkinlikleri ve Rehber etkinlikleri.\n` +
+    `• **🔍 Denetim ve Liyakat Komutanlığı (DLK):** Subay eğitim denetimleri (puanlama), Genel Branş Denetimleri (GBD), gizli/açık gözetim, sayım ve disiplin tutanakları.\n\n` +
+    `### 3. Rütbe Bazlı Görev & Genelkurmay (GK) Yükselme Şartı\n` +
+    `• **OF-6 & OF-7 (Saha Generalleri):** Haftalık en az 1 etkinlik/patrol + 1 yerel saat ve kronometreli aktiflik raporu.\n` +
+    `• **OF-8 & OF-9 (Kıdemli Komuta):** GBD Co-Hostluğu, subay eğitim denetimi ve haftalık görev performansıyla **Akademi Komuta Heyeti** tarafından terfi değerlendirmesine alınır.\n` +
+    `• **OF-9 → Genelkurmay (GK):** Uygun görülen OF-9’lar **1 haftalık Genelkurmay Stajı** sonrası **Genelkurmay Atama Töreni** ile göreve başlar *(azami 15 aktif GK kotası)*.\n\n` +
+    `📖 **Tam Terfi & Komuta Kolları Kılavuzu:** ${WIKI.mevzuat}`,
   ],
   '1586392438405341295': [ // 📚┃eğitim-kitapçığı
     `## 📚 | TMT | Akademi — Resmî Çok Sekmeli Eğitim Kitaplıkları\n\n` +
@@ -105,8 +105,8 @@ const EXISTING_CHANNEL_CONTENT = {
     `*(Görevler • Admin Komutları :bring/:to/:n/:pm/:h/:track • Mülakat & Mezuniyet)*\n${WIKI.stajyer}\n\n` +
     `⚔️ **3. Harp Akademisi & General Kılavuzu (5 Sekme)**\n` +
     `*(OF-6–YAŞ Görevleri • Genel Branş Denetimi • Patrol/Etkinlik • Giyim/Yaklaşım • GK Stajı)*\n${WIKI.general}\n\n` +
-    `🏛️ **4. Akademi & İdari Kurul Mevzuatı (6 Sekme)**\n` +
-    `*(Anayasa • Hitap/Tekmil • Terfi & 4 Tabur • Ceza Kanunu • Yürürlükler • Madalyalar)*\n${WIKI.mevzuat}\n\n` +
+    `🏛️ **4. Akademi Resmî Mevzuatı (6 Sekme)**\n` +
+    `*(Anayasa • Hitap/Tekmil • Terfi & Komuta Kolları • Ceza Kanunu • Yürürlükler • Madalyalar)*\n${WIKI.mevzuat}\n\n` +
     `🛡️ **5. Askerî İnzibat Resmî Eğitim Rehberi (4 Sekme)**\n${WIKI.asiz}`,
   ],
   '1586392438405341296': [ // 📅┃alım-takvimi
@@ -164,7 +164,7 @@ const EXISTING_CHANNEL_CONTENT = {
     `• **Kişisel Sorunlar:** 3 – 7 Gün\n` +
     `• **Hastalık / Sağlık:** 3 – 7 Gün\n` +
     `• **Tatil / Seyahat:** 3 – 14 Gün\n\n` +
-    `**FORMAT:**\n\`\`\`\nİsim:\nRütbe / Tabur:\nGidiş Tarihi:\nGeliş Tarihi:\nSebep:\nEtiket: @Genelkurmay Başkanlığı\n\`\`\``,
+    `**FORMAT:**\n\`\`\`\nİsim:\nRütbe / Komuta Kolu (EDOK-DLK):\nGidiş Tarihi:\nGeliş Tarihi:\nSebep:\nEtiket: @Genelkurmay Başkanlığı\n\`\`\``,
   ],
   '1586392438405341302': [ // 👴🏻┃emeklilik-yürürlüğü
     `## 👴🏻 | TMT | Emeklilik Yürürlüğü\n\n` +
@@ -220,7 +220,7 @@ const UNIFIED_CATEGORIES = [
       {
         name: '🔍┃denetim-izin',
         match: /denetim-izin/i,
-        msg: `## 🔍 Genel Branş Denetimi (GBD) İzin Kanalı\n\n⚠️ Denetimler yalnızca **16.00 – 20.00** arası ve **Genelkurmay+** hostluğunda yapılır. **Denetim, alımlardan önceliklidir.**\n\n**FORMAT:**\n\`\`\`\nİsim:\nRütbe:\nTabur:\nDenetim Saati (16.00–20.00):\nCo-Host(lar):\nEtiket: @Genelkurmay Başkanlığı\n\`\`\``,
+        msg: `## 🔍 Genel Branş Denetimi (GBD) İzin Kanalı\n\n⚠️ Denetimler yalnızca **16.00 – 20.00** arası ve **Genelkurmay+** hostluğunda yapılır. **Denetim, alımlardan önceliklidir.**\n\n**FORMAT:**\n\`\`\`\nİsim:\nRütbe / Komuta Kolu:\nDenetim Saati (16.00–20.00):\nCo-Host(lar):\nEtiket: @Genelkurmay Başkanlığı\n\`\`\``,
       },
       {
         name: '📊┃gbd-denetim-rapor',
@@ -230,12 +230,12 @@ const UNIFIED_CATEGORIES = [
       {
         name: '🚓┃etkinlik-patrol-izin',
         match: /etkinlik.*izin|patrol-izin/i,
-        msg: `## 🚓 Patrol & Moral Etkinliği İzin Kanalı\n\n📖 **Patrol / Doğru-Yanlış / Sword Rehberi:** ${WIKI.general}\n\n**FORMAT:**\n\`\`\`\nİsim:\nRütbe / Tabur:\nEtkinlik Türü (Patrol / Doğru-Yanlış / Sword):\nTarih & Saat:\nSunucu:\nEtiket: @Tabur Komutanı @Genelkurmay Başkanlığı\n\`\`\``,
+        msg: `## 🚓 Patrol & Moral Etkinliği İzin Kanalı\n\n📖 **Patrol / Doğru-Yanlış / Sword Rehberi:** ${WIKI.general}\n\n**FORMAT:**\n\`\`\`\nİsim:\nRütbe / Komuta Kolu (EDOK-DLK):\nEtkinlik Türü (Patrol / Doğru-Yanlış / Sword):\nTarih & Saat:\nSunucu:\nEtiket: @EDOK Başkanlığı @Genelkurmay Başkanlığı\n\`\`\``,
       },
       {
         name: '📋┃general-listesi',
         match: /general-listesi/i,
-        msg: `## 📋 TMT Güncel General & Kurmay Kadrosu\n\nBu kanal her hafta Cuma günü **İdari Kurul / Akademi Yönetimi** tarafından güncellenir.\n\n• **1. Tabur (OF-6 Tuğgeneral)**\n• **2. Tabur (OF-7 Tümgeneral)**\n• **3. Tabur (OF-8 Korgeneral)**\n• **4. Tabur (OF-9 Orgeneral)**\n• **Genelkurmay Tümeni (GK — Azami 15 Kota)**`,
+        msg: `## 📋 TMT Güncel General & Kurmay Kadrosu\n\nBu kanal her hafta Cuma günü **Akademi Yönetimi** tarafından güncellenir.\n\n• **Saha Generalleri:** OF-6 Tuğgeneral & OF-7 Tümgeneral *(EDOK / DLK)*\n• **Kıdemli Komuta:** OF-8 Korgeneral & OF-9 Orgeneral *(EDOK / DLK)*\n• **Genelkurmay Tümeni:** GK *(Azami 15 Kota)*`,
       },
       {
         name: '🏅┃madalya-rehberi',
@@ -245,33 +245,37 @@ const UNIFIED_CATEGORIES = [
       {
         name: '⚖️┃disiplin-karar-tutanağı',
         match: /disiplin-karar|ceza-rapor-tutum/i,
-        msg: `## ⚖️ Resmî Disiplin Karar Tutanağı\n\n**FORMAT:**\n\`\`\`\nDİSİPLİN KARAR TUTANAĞI\n- Personel:\n- Rütbe / Tabur:\n- İhlal Kodu (A/B/C/X/Y):\n- Savunma:\n- Verilen Ceza:\n- Karar Tarihi:\n- Karar Makamı:\nDurum: Karar Tebliğ Edildi\n\`\`\``,
+        msg: `## ⚖️ Resmî Disiplin Karar Tutanağı\n\n**FORMAT:**\n\`\`\`\nDİSİPLİN KARAR TUTANAĞI\n- Personel:\n- Rütbe / Komuta Kolu:\n- İhlal Kodu (A/B/C/X/Y):\n- Savunma:\n- Verilen Ceza:\n- Karar Tarihi:\n- Karar Makamı:\nDurum: Karar Tebliğ Edildi\n\`\`\``,
       },
     ],
   },
   {
-    name: '🔎・TABUR SİSTEMİ (OF-6 – OF-9)',
+    name: '🏛️・KOMUTA KOLLARI & GÖREV SİSTEMİ',
     restricted: true,
     channels: [
       {
-        name: '📌┃tabur-bilgilendirme',
-        match: /tabur-bilgilendirme/i,
-        msg: `## 📌 4 Tabur Sistemi Bilgilendirmesi\n\n• **1. Tabur:** OF-6 Tuğgeneraller\n• **2. Tabur:** OF-7 Tümgeneraller\n• **3. Tabur:** OF-8 Korgeneraller\n• **4. Tabur:** OF-9 Orgeneraller\n\nHer General haftada en az **1 etkinlik/eğitim** ve **1 yerel saat + kronometreli aktiflik raporu** girmekle yükümlüdür. 3 haftanın sonunda GKB Heyeti terfi/tenzil değerlendirmesi yapar.\n\n📖 **Tam Rehber:** ${WIKI.mevzuat}`,
+        name: '📌┃komuta-kolları-sistemi',
+        match: /komuta-kollar|tabur-bilgilendirme/i,
+        msg: `## 📌 Birleşik Komuta Kolları Sistemi (Eski 4 Tabur Yerine)\n\nEski 4 Tabur yapılanması kaldırılmış, tüm OF-6 – OF-9 Generaller tek çatı altında **2 aktif Komuta Kolu**na bağlanmıştır:\n\n` +
+          `• **🎓 Eğitim ve Doktrin Komutanlığı (EDOK):** Subay/Asteğmen eğitimleri, Patrol / Doğru-Yanlış / Sword etkinlikleri, Rehber etkinlikleri.\n` +
+          `• **🔍 Denetim ve Liyakat Komutanlığı (DLK):** Subay eğitim denetimleri, Genel Branş Denetimleri (GBD), gizli/açık gözetim, sayım ve disiplin.\n\n` +
+          `**Haftalık Görev Standardı:** Her General haftada en az **1 etkinlik/eğitim** ve **1 yerel saat + kronometreli aktiflik raporu** girmekle yükümlüdür. Terfi/tenzil kararları doğrudan **Akademi Komuta Heyeti** tarafından haftalık performans kayıtlarına göre verilir.\n\n` +
+          `📖 **Tam Rehber:** ${WIKI.mevzuat}`,
       },
       {
-        name: '📝┃tabur-aktiflik-rapor',
-        match: /tabur-aktiflik|aktiflik-rapor/i,
-        msg: `## 📝 Tabur Aktiflik Rapor Kanalı\n\n⚠️ Ekran görüntüsünde **yerel saat ve kronometre** bulunması zorunludur.\n\n**FORMAT:**\n\`\`\`\nİsim:\nRütbe / Tabur:\nİcraatlerim:\nSüre:\nSS (Yerel saat + kronometre):\nEtiket: @Tabur Komutanı\n\`\`\``,
+        name: '📝┃general-aktiflik-rapor',
+        match: /general-aktiflik|tabur-aktiflik|aktiflik-rapor/i,
+        msg: `## 📝 General Aktiflik Rapor Kanalı\n\n⚠️ Ekran görüntüsünde **yerel saat ve kronometre** bulunması zorunludur.\n\n**FORMAT:**\n\`\`\`\nİsim:\nRütbe / Komuta Kolu (EDOK-DLK):\nİcraatlerim:\nSüre:\nSS (Yerel saat + kronometre):\nEtiket: @EDOK / @DLK Başkanlığı\n\`\`\``,
       },
       {
         name: '🎯┃eğitim-denetleme-rapor',
         match: /eğitim-denetleme/i,
-        msg: `## 🎯 Subay Eğitim Denetleme Raporu (OF-8 / OF-9 / GK)\n\n**FORMAT:**\n\`\`\`\nDenetleyen:\nRütbe:\nDenetlenen Subay:\nSubayın Rütbesi:\nGenel Değerlendirme:\nPuan (10 üzerinden):\nSS:\nEtiket: @Genelkurmay Başkanlığı\n\`\`\``,
+        msg: `## 🎯 Subay Eğitim Denetleme Raporu (OF-8 / OF-9 / GK)\n\n**FORMAT:**\n\`\`\`\nDenetleyen:\nRütbe / Komuta Kolu:\nDenetlenen Subay:\nSubayın Rütbesi:\nGenel Değerlendirme:\nPuan (10 üzerinden):\nSS:\nEtiket: @DLK Başkanlığı @Genelkurmay Başkanlığı\n\`\`\``,
       },
       {
         name: '🕵️┃gizli-denetleme-rapor',
         match: /gizli-denetleme|denetleme-rapor/i,
-        msg: `## 🕵️ Genelkurmay Gizli General Denetleme Raporu\n\n**FORMAT:**\n\`\`\`\nDenetleyen (GK+):\nDenetlenen General:\nTabur & Rütbe:\nTarih & Saat:\nGözlemlenen Eylemler:\nSS / Video Kanıtı:\nEtiket: @Genelkurmay Başkanı\n\`\`\``,
+        msg: `## 🕵️ Genelkurmay Gizli General Denetleme Raporu\n\n**FORMAT:**\n\`\`\`\nDenetleyen (GK+):\nDenetlenen General:\nRütbe / Komuta Kolu:\nTarih & Saat:\nGözlemlenen Eylemler:\nSS / Video Kanıtı:\nEtiket: @Genelkurmay Başkanı\n\`\`\``,
       },
     ],
   },
@@ -367,13 +371,13 @@ async function bootstrapAkademi(client) {
     const annCh = allChannels.get('1586392438728167486');
     if (annCh?.isTextBased?.()) {
       const recent = await annCh.messages.fetch({ limit: 15 }).catch(() => null);
-      const already = recent && [...recent.values()].some((m) => m.author?.id === client.user?.id && m.content.includes('TMT Akademi & İdari Kurul'));
+      const already = recent && [...recent.values()].some((m) => m.author?.id === client.user?.id && /Birleşik Sistem/i.test(m.content || ''));
       if (!already) {
         await annCh.send({
           content:
-            `## 🏛️ | TMT | Akademi & İdari Kurul — Birleşik Sistem Aktif!\n\n` +
-            `Subay Akademisi, Harp Akademisi ve İdari Kurul tüm mevzuat, 4 tabur yapısı, Genel Branş Denetimi (GBD) ve eğitim müfredatıyla **tek çatı altında** bu sunucuda birleştirilmiştir.\n\n` +
-            `📚 **Çok Sekmeli Resmî TMT Wiki Kütüphanesi:**\n` +
+            `## 🏛️ | TMT | Akademi — Birleşik Sistem & Komuta Kolları Aktif!\n\n` +
+            `Subay Akademisi ve Harp Akademisi tüm mevzuat, **Birleşik Komuta Kolları (EDOK & DLK)**, Genel Branş Denetimi (GBD) ve eğitim müfredatıyla **tek çatı altında** bu sunucuda birleştirilmiştir. *(Eski 4 Tabur sistemi kaldırılmıştır.)*\n\n` +
+            `📚 **Çok Sekmeli Resmî TMT Özel Wiki Kütüphanesi:**\n` +
             `• **Subay Akademisi Rehberi:** ${WIKI.subay}\n` +
             `• **Stajyer Subay Sistemi:** ${WIKI.stajyer}\n` +
             `• **Anayasa, Hitap, Terfi & Ceza Kanunu:** ${WIKI.mevzuat}\n` +

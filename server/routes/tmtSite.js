@@ -883,29 +883,41 @@ async function ensureAkademiWikiSeeded() {
     }
     for (const p of rankSeed.posts) {
       const cleanHtml = wikiSanitizer.sanitizeDocHtml(p.content, 200000);
-      await col('tmt_rank_wiki_posts').updateOne(
-        { _id: p._id },
-        {
-          $setOnInsert: {
-            _id: p._id,
-            wikiId: p.wikiId,
-            title: p.title,
-            summary: p.summary,
-            cover: '',
-            content: cleanHtml,
-            contentFormat: 'doc',
-            docSettings: wikiSanitizer.sanitizeDocSettings(p.docSettings),
-            status: 'published',
-            pinned: !!p.pinned,
-            seedVersion: p.seedVersion,
-            authorId: akademiWikiSeed.AUTHOR_ID,
-            authorName: akademiWikiSeed.AUTHOR_NAME,
-            createdAt: now,
-            updatedAt: now,
+      const ex = await col('tmt_rank_wiki_posts').findOne({ _id: p._id }, { projection: { _id: 1, lastEditorId: 1, seedVersion: 1 } });
+      if (!ex) {
+        await col('tmt_rank_wiki_posts').insertOne({
+          _id: p._id,
+          wikiId: p.wikiId,
+          title: p.title,
+          summary: p.summary,
+          cover: '',
+          content: cleanHtml,
+          contentFormat: 'doc',
+          docSettings: wikiSanitizer.sanitizeDocSettings(p.docSettings),
+          status: 'published',
+          pinned: !!p.pinned,
+          seedVersion: p.seedVersion,
+          authorId: akademiWikiSeed.AUTHOR_ID,
+          authorName: akademiWikiSeed.AUTHOR_NAME,
+          createdAt: now,
+          updatedAt: now,
+        });
+      } else if (!ex.lastEditorId && Number(ex.seedVersion || 0) < Number(p.seedVersion || 1)) {
+        await col('tmt_rank_wiki_posts').updateOne(
+          { _id: p._id },
+          {
+            $set: {
+              title: p.title,
+              summary: p.summary,
+              content: cleanHtml,
+              contentFormat: 'doc',
+              docSettings: wikiSanitizer.sanitizeDocSettings(p.docSettings),
+              seedVersion: p.seedVersion,
+              updatedAt: now,
+            },
           },
-        },
-        { upsert: true },
-      );
+        );
+      }
     }
 
     // 2) Eskiden herkese açık olan Akademi belgelerini özel wiki'ye taşı
