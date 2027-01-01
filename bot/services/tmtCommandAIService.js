@@ -10,8 +10,8 @@
  *     - Yalnızca GERÇEK acil durumlarda (istifa duyurusu, üst rütbe sunucudan ayrılışı,
  *       5+ saattir cevapsız ticket) tek seferlik kırmızı alarm DM'i.
  *  3) Sessiz kalan branş şeflerine mesaj YALNIZCA 4 yöneticiden biri karttaki
- *     "💬 Sessiz Şeflere Durum Sor" butonuna bizzat tıklarsa gider (72 saat koruma +
- *     "İnaktifim / Toparlıyorum / Destek Lazım" butonlarıyla tam saygı).
+ *     "💬 Şeflerin Hâlini Sor" butonuna bizzat tıklarsa gider (72 saat koruma +
+ *     "Her Şey Yolunda / Ara Veriyorum / Destek İsterim" butonlarıyla tam saygı).
  *  4) /tmt kurmay durum | brifing | sessiz | aktif komutlarıyla tam kontrol.
  */
 
@@ -21,6 +21,7 @@ const {
   ButtonStyle,
   EmbedBuilder,
   ChannelType,
+  SnowflakeUtil,
 } = require('discord.js');
 const { TMT_MAIN_GUILD_ID, isTmtGuild } = require('../config/tmtSubServers');
 
@@ -161,6 +162,27 @@ async function fetchRobloxLive() {
   }
 }
 
+/**
+ * Branş sunucusunda son 48 saatte insan hareketi var mı?
+ * Bütün görünür yazı kanallarına bakılır (son mesaj kimliğinden zamanı bilinir, eski kanallar hiç çekilmez);
+ * birkaç kanala bakıp "0 mesaj" demek çalışan branşı haksız yere sessiz gösteriyordu.
+ */
+async function measureBranch(g, since) {
+  const sonMesaj = (c) => (c.lastMessageId ? SnowflakeUtil.timestampFrom(c.lastMessageId) : 0);
+  const channels = [...g.channels.cache.values()]
+    .filter((c) => (c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement) && c.viewable !== false)
+    .sort((a, b) => sonMesaj(b) - sonMesaj(a));
+  const recent = channels.filter((c) => sonMesaj(c) >= since).slice(0, 12);
+  const results = await Promise.all((recent.length ? recent : channels.slice(0, 1))
+    .map((c) => c.messages.fetch({ limit: 30 }).catch(() => null)));
+  const recentMsgs = results.reduce((n, msgs) => n + (msgs
+    ? [...msgs.values()].filter((m) => !m.author?.bot && m.createdTimestamp >= since).length : 0), 0);
+  const inVoice = g.voiceStates ? [...g.voiceStates.cache.values()].filter((v) => v.channelId && !v.member?.user?.bot).length : 0;
+  // Okunamayan kanal varken hareket görülmediyse emin olunamaz: sessiz denmez
+  const readable = recentMsgs > 0 || inVoice > 0 || (results.length > 0 && results.every(Boolean));
+  return { recentMsgs, inVoice, readable };
+}
+
 async function collectSnapshot(client) {
   const rbx = await fetchRobloxLive();
   const mainGuild = client.guilds.cache.get(TMT_MAIN_GUILD_ID) || await client.guilds.fetch(TMT_MAIN_GUILD_ID).catch(() => null);
@@ -221,24 +243,28 @@ async function collectSnapshot(client) {
   const branches = [];
   for (const b of BRANCH_MONITORS) {
     const g = client.guilds.cache.get(b.guildId) || null;
-    let recentMsgs = 0;
-    let readable = false;
-    let members = g?.memberCount || 0;
-    if (g) {
-      const chs = g.channels.cache.filter((c) => c.type === ChannelType.GuildText && /duyuru|sohbet|rapor|denetim|alım|egitim|eğitim|diplomat/i.test(c.name));
-      for (const ch of [...chs.values()].slice(0, 4)) {
-        const msgs = await ch.messages.fetch({ limit: 6 }).catch(() => null);
-        if (!msgs) continue;
-        readable = true;
-        recentMsgs += [...msgs.values()].filter((m) => !m.author?.bot && m.createdTimestamp >= h48).length;
-      }
-    }
-    // Bot sunucuda yoksa / kanalları okuyamıyorsa branş 'sessiz' sayılmaz, şefine mesaj gitmez
-    const status = !readable ? '⚪ Okunamadı' : recentMsgs >= 5 ? '🟢 Aktif' : (recentMsgs >= 1 ? '🟡 Sakin' : '🔴 Sessiz (48s)');
-    branches.push({ ...b, members, recentMsgs, status, isQuiet: readable && recentMsgs === 0 });
+    const members = g?.memberCount || 0;
+    // Bot sunucuda yoksa / kanalları okuyamıyorsa branş 'dinlenmede' sayılmaz, şefine mesaj gitmez
+    const { recentMsgs, inVoice, readable } = g ? await measureBranch(g, h48) : { recentMsgs: 0, inVoice: 0, readable: false };
+    const isQuiet = readable && recentMsgs === 0 && inVoice === 0;
+    const status = !readable ? '⚪ Okunamadı' : isQuiet ? '🌙 Dinlenmede' : recentMsgs >= 5 ? '🟢 Aktif' : '🟡 Sakin';
+    branches.push({ ...b, members, recentMsgs, inVoice, readable, status, isQuiet });
   }
 
   return { rbx, memberCount, openTickets, waitingTickets, recentBugs24h, branches, at: new Date() };
+}
+
+const KURMAY_TONE =
+  'Sen TMT (Roblox Türk Askeri Kampı) ekibine destek olan sıcak ve dürüst bir kurmaysın. Buradaki herkes gönüllü ve çoğu genç. ' +
+  'Kimseyi ya da hiçbir branşı suçlama, eleştirme, birbiriyle kıyaslama. "Derhal", "acil", "başarısız", "hareketsiz", "oyuncu kaybı" gibi baskı kuran ifadeler kullanma. ' +
+  'Veride olmayan sebep-sonuç uydurma, abartılı övgü yapma. Yalnızca 2 kısa Türkçe madde yaz.';
+
+/** Uzun ya da yarım kalmış metni son tamamlanmış cümlede bitirir; hiç tam cümle yoksa boş döner. */
+function trimToSentence(text, max) {
+  const cut = text.slice(0, max);
+  const end = Math.max(...['.', '!', '?', '…'].map((p) => Math.max(cut.lastIndexOf(`${p} `), cut.lastIndexOf(`${p}\n`), cut.endsWith(p) ? cut.length - 1 : -1)));
+  // "1. " gibi madde numarasında kesme
+  return end < 0 ? '' : cut.slice(0, end + 1).replace(/\n\s*(?:[-•*]|\d+\.)\s*$/, '').trim();
 }
 
 async function buildAiLine(snap, owner) {
@@ -246,26 +272,28 @@ async function buildAiLine(snap, owner) {
     const ai = require('./aiService');
     const quietNames = snap.branches.filter((b) => b.isQuiet).map((b) => b.name).join(', ') || 'Yok';
     const prompt =
-      `TMT (Roblox Türk Askeri Kampı) için ${owner.name} (${owner.focus}) adına 2 kısa, net Türkçe kurmay tavsiyesi yaz. ` +
+      `TMT (Roblox Türk Askeri Kampı) için ${owner.name} (${owner.focus}) adına 2 kısa Türkçe not yaz. ` +
       `Veriler: Oyun anlık ${snap.rbx.playing ?? '?'} kişi (günlük zirve ${snap.rbx.peakToday}), beğeni %${snap.rbx.ratio}, ` +
       `açık ticket ${snap.openTickets} (5s+ bekleyen ${snap.waitingTickets.length}), son 24s hata bildirimi ${snap.recentBugs24h}, ` +
-      `48s sessiz branşlar: ${quietNames}. Sadece 2 madde yaz, selamlama ve süslü başlık ekleme.`;
+      `son 48 saatte dinlenmede olan branşlar: ${quietNames}. ` +
+      `1. madde: verilerde gerçekten iyi giden bir şey. 2. madde: bugün atılabilecek tek, küçük ve yapılabilir adım. ` +
+      `Her madde tek cümle, en fazla 25 kelime. Selamlama ve başlık ekleme.`;
     const res = await Promise.race([
       ai.chatWithAI
-        ? ai.chatWithAI([{ role: 'user', content: prompt }], 'Sen TMT (Roblox Türk Askeri Kampı) Kurmay Başkanısın. Yalnızca 2 kısa Türkçe madde yaz.', 'ticket', { max_tokens: 180, temperature: 0.4 })
+        ? ai.chatWithAI([{ role: 'user', content: prompt }], KURMAY_TONE, 'ticket', { max_tokens: 400, temperature: 0.4 })
         : Promise.resolve(''),
       new Promise((r) => setTimeout(() => r(''), 6000)),
     ]);
-    const clean = String(ai.cleanAIResponse ? ai.cleanAIResponse(res) : (res || '')).trim().slice(0, 380);
+    const clean = trimToSentence(String(ai.cleanAIResponse ? ai.cleanAIResponse(res) : (res || '')).trim(), 600);
     if (clean.length >= 20) return clean;
   } catch (_) {}
 
   // Temiz deterministik yedek özet
   const tips = [];
   const quiet = snap.branches.filter((b) => b.isQuiet);
-  if (quiet.length) tips.push(`• ${quiet.map((b) => b.name).join(', ')} son 48s sessiz — istersen aşağıdaki butonla şeflere nazikçe durum sorabilirsin.`);
+  if (quiet.length) tips.push(`• ${quiet.map((b) => b.name).join(', ')} şu sıralar dinlenmede — istersen aşağıdaki butonla şeflerin hâlini hatırını sorabilirsin.`);
   if (snap.waitingTickets.length) tips.push(`• 5+ saattir bekleyen ${snap.waitingTickets.length} ticket var; yetkililere hızlı yönlendirme iyi olur.`);
-  if (!tips.length) tips.push('• Tüm branşlar ve destek hattı dengede — akşam denetimiyle aktiflik ivmesini koruyabilirsiniz.');
+  if (!tips.length) tips.push('• Tüm branşlar ve destek hattı dengede, ekibin eline sağlık.');
   return tips.join('\n');
 }
 
@@ -278,7 +306,13 @@ function buildBriefingEmbed(snap, owner, aiTip) {
       ? '⏳ **Otonom Mod: Planlandı** (31 Aralık `19:00` TSİ’de otomatik aktif olacak)'
       : '⏸️ **Otonom Mod: Sessiz** (`/tmt kurmay aktif` ile açılır)');
   const branchLines = snap.branches
-    .map((b) => `${b.status} **${b.name}** (${b.members} üye · 48s: ${b.recentMsgs} mesaj)`)
+    .map((b) => {
+      if (!b.readable) return `${b.status} **${b.name}** (bot bu sunucunun kanallarını göremiyor)`;
+      const detay = [`${b.members} üye`];
+      if (b.recentMsgs) detay.push(`48s: ${b.recentMsgs}+ mesaj`);
+      if (b.inVoice) detay.push(`şu an seste ${b.inVoice} kişi`);
+      return `${b.status} **${b.name}** (${detay.join(' · ')})`;
+    })
     .join('\n');
 
   const waitText = snap.waitingTickets.length
@@ -317,7 +351,7 @@ function buildOwnerButtons(hasQuiet) {
     row.addComponents(
       new ButtonBuilder()
         .setCustomId('tmtx_b_kai_askquiet')
-        .setLabel('Sessiz Şeflere Durum Sor (Onaylı)')
+        .setLabel('Şeflerin Hâlini Sor')
         .setEmoji('💬')
         .setStyle(ButtonStyle.Primary),
     );
@@ -370,13 +404,13 @@ async function sendOrUpdateDailyCards(client, { forceNew = false, onlyOwnerId = 
 }
 
 /** Yalnızca gerçek kırmızı alarmlarda 4 üst yöneticiye tek satır temiz uyarı atar. */
-async function alertOwners(client, title, description, ownerIds = null, { force = false } = {}) {
+async function alertOwners(client, title, description, ownerIds = null, { force = false, calm = false } = {}) {
   if (!force && !getStateDoc().enabled) return;
   const embed = new EmbedBuilder()
-    .setColor(0xdc2626)
-    .setTitle(`🚨 ${title}`)
+    .setColor(calm ? 0x3b82f6 : 0xdc2626)
+    .setTitle(`${calm ? '💬' : '🚨'} ${title}`)
     .setDescription(description)
-    .setFooter({ text: 'TMT Eko AI • Acil Kurmay Bildirimi' })
+    .setFooter({ text: calm ? 'TMT Eko AI • Bilgi' : 'TMT Eko AI • Acil Kurmay Bildirimi' })
     .setTimestamp();
   const ids = ownerIds || COMMAND_OWNERS.map((o) => o.id);
   for (const id of ids) {
@@ -391,7 +425,7 @@ async function alertOwners(client, title, description, ownerIds = null, { force 
 async function sendApprovedQuietCheck(client, triggeredByUser) {
   const snap = await collectSnapshot(client);
   const quietBranches = snap.branches.filter((b) => b.isQuiet);
-  if (!quietBranches.length) return '✅ Şu an 48 saattir sessiz kalan branş yok.';
+  if (!quietBranches.length) return '✅ Şu an dinlenmede olan branş yok.';
 
   const mainGuild = client.guilds.cache.get(TMT_MAIN_GUILD_ID);
   if (!mainGuild) return '❌ Ana TMT sunucusu bulunamadı.';
@@ -416,14 +450,14 @@ async function sendApprovedQuietCheck(client, triggeredByUser) {
         continue;
       }
       const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_ok_${b.key}`).setLabel('Toparlıyorum').setEmoji('✅').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_off_${b.key}`).setLabel('İnaktifim (7 Gün)').setEmoji('⏸️').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_help_${b.key}`).setLabel('Destek Lazım').setEmoji('🆘').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_ok_${b.key}`).setLabel('Her Şey Yolunda').setEmoji('✅').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_off_${b.key}`).setLabel('Ara Veriyorum (7 Gün)').setEmoji('⏸️').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`tmtx_b_kai_chief_help_${b.key}`).setLabel('Destek İsterim').setEmoji('🆘').setStyle(ButtonStyle.Primary),
       );
       const ok = await m.user.send({
         content:
-          `Selamlar **${m.displayName}** — **TMT Üst Yönetimi (${triggeredByUser.username}) adına:**\n\n` +
-          `**${b.name}** tarafı son 48 saattir sakin görünüyor — bir sıkıntı, yoğunluk veya alım/aktiflik desteğine ihtiyacın var mı? Aşağıdan tek tıkla durumunu seçebilirsin, ona göre seni hiç rahatsız etmeden destek olalım. 🫡`,
+          `Selam **${m.displayName}**! **${b.name}** için verdiğin emeğe teşekkür ederiz. 💙\n\n` +
+          `${triggeredByUser.username} nasıl olduğunu ve bir desteğe ihtiyacın olup olmadığını merak etti. Bu bir denetim ya da uyarı değil; ara vermek de gayet normal. İstersen aşağıdan seçebilirsin, cevap vermek zorunda değilsin. 🫡`,
         components: [row],
       }).then(() => true).catch(() => false);
 
@@ -469,7 +503,7 @@ async function handleComponent(interaction) {
     return true;
   }
 
-  // 2) Branş Şefi Yanıt Butonları (Toparlıyorum / İnaktifim / Destek Lazım)
+  // 2) Branş Şefi Yanıt Butonları (Her Şey Yolunda / Ara Veriyorum / Destek İsterim)
   const m = cid.match(/^tmtx_b_kai_chief_(ok|off|help)_([a-z0-9]+)$/);
   if (m) {
     const [, choice, bKey] = m;
@@ -482,15 +516,15 @@ async function handleComponent(interaction) {
 
     if (choice === 'ok') {
       delete st.inactiveChiefs[interaction.user.id];
-      replyTxt = '✅ **Harika!** Üst yönetime ilettim, başarılar ve kolay gelsin. 🫡';
-      ownerNote = `✅ **Branş Şefi Yanıtı (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) **"Toparlıyorum"** seçti.`;
+      replyTxt = '✅ **Harika, sevindik!** Emeğin için teşekkürler, kolay gelsin. 🫡';
+      ownerNote = `✅ **Branş Şefi Yanıtı (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) her şeyin yolunda olduğunu söyledi.`;
     } else if (choice === 'off') {
       st.inactiveChiefs[interaction.user.id] = Date.now() + INACTIVE_DURATION_MS;
-      replyTxt = '⏸️ **Anlaşıldı!** 7 gün boyunca izinli/inaktif olarak işlendin, bu süreçte seni hiç rahatsız etmeyeceğiz. İyi dinlenmeler! 🫡';
-      ownerNote = `⏸️ **Branş Şefi İnaktif Bildirimi (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) **7 gün inaktif** olduğunu bildirdi (vekil şef gerekebilir).`;
+      replyTxt = '⏸️ **Anlaşıldı, iyi dinlenmeler!** 7 gün boyunca sana bu konuda mesaj gelmeyecek. 💙';
+      ownerNote = `⏸️ **Branş Şefi Molada (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) **7 gün ara veriyor**. Gerekirse bu sürede branşa bir vekil destek olabilir.`;
     } else {
-      replyTxt = '🆘 **Talebin üst yönetime iletildi!** En kısa sürede alım/kadro desteği için dönüş yapılacak. 🫡';
-      ownerNote = `🆘 **Branş Destek Talebi (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) **"Destek Lazım"** butonuna bastı!`;
+      replyTxt = '🤝 **Söylediğin için teşekkürler!** Üst yönetime ilettim, sana destek için dönüş yapacaklar. 🫡';
+      ownerNote = `🤝 **Branş Destek Talebi (${bName}):** <@${interaction.user.id}> (\`${interaction.user.username}\`) destek istiyor.`;
     }
     saveState();
 
@@ -499,7 +533,7 @@ async function handleComponent(interaction) {
     );
     await interaction.editReply({ components: [doneRow] }).catch(() => {});
     await interaction.followUp({ content: replyTxt }).catch(() => {});
-    await alertOwners(interaction.client, `Branş Şefi Geri Bildirimi — ${bName}`, ownerNote, ['1031620522406072350', '1488566917387129045'], { force: true }); // sessiz modda da iletilir
+    await alertOwners(interaction.client, `Branş Şefinden Haber — ${bName}`, ownerNote, ['1031620522406072350', '1488566917387129045'], { force: true, calm: true }); // sessiz modda da iletilir
     return true;
   }
 
@@ -647,5 +681,8 @@ module.exports = {
   buildHandlers,
   sendOrUpdateDailyCards,
   runPeriodicCheck,
+  measureBranch,
+  trimToSentence,
+  sendApprovedQuietCheck,
   COMMAND_OWNERS,
 };
