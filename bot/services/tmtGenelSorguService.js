@@ -664,12 +664,13 @@ async function buildReportPayload({ guild, client, activeTier, isMarshalMode, pa
 
   // Buton satırları
   const mFlag = isMarshalMode ? '1' : '0';
+  // Son ek (geri/ileri) custom_id'leri kademe butonlarından ayırır; aynı sayfayı gösterseler de ID tekrar edemez
   if (!singleUserId && totalPages > 1) {
     blocks.push(C.separator(true));
     blocks.push(C.actionRow([
-      { custom_id: `tmt_gs_p:${tierKey}:${mFlag}:${Math.max(0, safePage - 1)}`, label: '◀️ Önceki', style: ButtonStyle.Secondary, disabled: safePage <= 0 },
+      { custom_id: `tmt_gs_p:${tierKey}:${mFlag}:${Math.max(0, safePage - 1)}:geri`, label: '◀️ Önceki', style: ButtonStyle.Secondary, disabled: safePage <= 0 },
       { custom_id: `tmt_gs_noop:${safePage}`, label: `Sayfa ${safePage + 1} / ${totalPages}`, style: ButtonStyle.Secondary, disabled: true },
-      { custom_id: `tmt_gs_p:${tierKey}:${mFlag}:${Math.min(totalPages - 1, safePage + 1)}`, label: 'Sonraki ▶️', style: ButtonStyle.Secondary, disabled: safePage >= totalPages - 1 },
+      { custom_id: `tmt_gs_p:${tierKey}:${mFlag}:${Math.min(totalPages - 1, safePage + 1)}:ileri`, label: 'Sonraki ▶️', style: ButtonStyle.Secondary, disabled: safePage >= totalPages - 1 },
     ]));
   }
 
@@ -768,6 +769,7 @@ async function handleButton(interaction) {
 
 module.exports = {
   buildSlashCommand,
+  buildReportPayload,
   handleSlash,
   handleButton,
   CHANNEL_SCOPE,

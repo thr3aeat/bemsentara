@@ -21,10 +21,8 @@
 const crypto = require('crypto');
 const axios = require('axios');
 const { PermissionFlagsBits } = require('discord.js');
-const { MAIN_TMT_ROBLOX_GROUP_ID } = require('../config/tmtSubServers');
 
 const IDARI_KURUL_GUILD_ID = '1565439268208377966';
-const YK_RUTBE = 29;
 const HTTP_TIMEOUT = 10000;
 const REPORT_COOLDOWN_MS = 10 * 60 * 1000; // 10 dk anti-farm cooldown
 
@@ -277,9 +275,13 @@ function applyDelta({
     : Math.max(0, Math.floor(dXp * 0.6));
 
   if (xpSnapshot !== null && xpSnapshot !== undefined && Number.isFinite(Number(xpSnapshot))) {
-    rec.xp = Math.max(Number(rec.xp) || 0, Math.max(0, Math.floor(Number(xpSnapshot))));
+    // Oyun XP düşüremez; Discord'dan düşülen miktar oyunun bildirdiği toplamdan çıkarılır, yoksa geri gelirdi
+    const oyunXp = Math.max(0, Math.floor(Number(xpSnapshot)) - (Number(rec.xpKesinti) || 0));
+    rec.xp = Math.max(Number(rec.xp) || 0, oyunXp);
   } else {
-    rec.xp = Math.max(0, (Number(rec.xp) || 0) + dXp);
+    const oncekiXp = Number(rec.xp) || 0;
+    rec.xp = Math.max(0, oncekiXp + dXp);
+    if (dXp < 0) rec.xpKesinti = (Number(rec.xpKesinti) || 0) + (oncekiXp - rec.xp);
   }
 
   if (paraSnapshot !== null && paraSnapshot !== undefined && Number.isFinite(Number(paraSnapshot))) {
@@ -400,6 +402,14 @@ function getLeaderboard(tip = 'kariyer', limit = 10) {
 // ─── HTTP Rotaları (tmtMadalyaService.buildRouter'a bağlanır) ──────────────────
 
 function mountRoutes(router, { checkKey, client }) {
+  // ':robloxId' rotasından önce durmalı, yoksa 'liderlik' kullanıcı ID'si sanılır
+  router.get('/api/tmt/kariyer/liderlik', (req, res) => {
+    if (!checkKey(req, res)) return;
+    const tip = String(req.query.tip || 'kariyer');
+    const limit = Number(req.query.limit) || 15;
+    res.json({ tip, liste: getLeaderboard(tip, limit) });
+  });
+
   router.get('/api/tmt/kariyer/:robloxId', async (req, res) => {
     if (!checkKey(req, res)) return;
     const id = String(req.params.robloxId || '');
@@ -437,13 +447,6 @@ function mountRoutes(router, { checkKey, client }) {
       res.status(500).json({ error: err.message });
     }
   });
-
-  router.get('/api/tmt/kariyer/liderlik', (req, res) => {
-    if (!checkKey(req, res)) return;
-    const tip = String(req.query.tip || 'kariyer');
-    const limit = Number(req.query.limit) || 15;
-    res.json({ tip, liste: getLeaderboard(tip, limit) });
-  });
 }
 
 // ─── Discord /tmt kariyer Komutları ──────────────────────────────────────────
@@ -457,8 +460,7 @@ async function canGrantCareer(interaction) {
   const u = await User.findOne({ discordId: String(interaction.user.id) });
   if (!u?.robloxId) return false;
   try {
-    const { rank } = await require('./tmtGameService').getRank(MAIN_TMT_ROBLOX_GROUP_ID, Number(u.robloxId));
-    return rank >= YK_RUTBE;
+    return await require('../utils/tmtYkAuthority').hasYkAuthority(u.robloxId);
   } catch {
     return false;
   }

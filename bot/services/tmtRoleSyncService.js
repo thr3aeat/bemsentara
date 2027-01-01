@@ -23,6 +23,7 @@ const RANK_NAME_ALIASES = {
   "asteğmen": 80, "teğmen": 85, "üsteğmen": 90, "yüzbaşı": 95, "binbaşı": 100, "yarbay": 105, "albay": 110,
   "tuğgeneral": 115, "tümgeneral": 120, "korgeneral": 125, "orgeneral": 135, "paşa": 150,
   "genelkurmay başkan yardımcısı": 230, "genelkurmay": 230, "genelkurmay başkanı": 235, "yüksek askerî şûra": 240,
+  "stajyer yönetim kurulu": 245, "designer": 246,
   "yönetim kurulu": 250, "yönetim kurulu başkan yrd.": 251, "yönetim kurulu başkan y.": 251, "yönetim kurulu başkanı": 252,
   "geliştirici ekibi": 253, "geliştirme ofisi": 253, "mareşal": 255,
 };
@@ -445,8 +446,9 @@ async function computeTMTRoles(guild, userRank, branches, unresolved = []) {
     if (roleConfig && roleConfig.discordRoleIds) {
       // Process ALL roles in the mapping (including separator)
       for (const roleId of roleConfig.discordRoleIds) {
-        if (!roleId) {
-          // Config'te id'si olmayan rütbe rolü: sunucuda aynı adla varsa onu kullan (yeni rol oluşturma)
+        const rolSunucudaYok = Object.values(RANK_ROLES).includes(roleId) && !guild.roles.cache.has(roleId);
+        if (!roleId || rolSunucudaYok) {
+          // Config'te id'si olmayan ya da sunucudan silinmiş rütbe rolü: sunucuda aynı adla varsa onu kullan (yeni rol oluşturma)
           const wanted = String(roleConfig.name || '').toLocaleLowerCase('tr-TR').trim();
           const byName = wanted && guild.roles.cache.find(r => r.name.toLocaleLowerCase('tr-TR').trim() === wanted);
           if (byName) desiredRoleIds.add(byName.id);
@@ -958,6 +960,8 @@ async function verifyAllTMTRoles(client, users = []) {
 }
 
 module.exports = {
+  computeTMTRoles,
+  resolveRankMapping,
   getUserRankInGroup,
   syncTMTRoles,
   verifyAllTMTRoles,

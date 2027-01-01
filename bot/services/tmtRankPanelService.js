@@ -22,8 +22,8 @@ const { ADMIN_IDS, TMT_GUILD_ID } = require('../../config');
 const { MAIN_TMT_ROBLOX_GROUP_ID } = require('../config/tmtSubServers');
 const { mapRoleId } = require('../config/tmtIdMap');
 const { highestMemberships } = require('../utils/roleSyncGuards');
+const { YK_RANK, isNonCommandRole } = require('../utils/tmtYkAuthority');
 
-const YK_RANK = 29; // ana grupta Yönetim Kurulu ve üstü
 const OWNER_RANK = 255;
 // Üst yönetim: Roblox rütbesine bakılmaksızın sahip dışındaki tüm rütbeleri yönetir
 const FULL_ACCESS_IDS = new Set([...ADMIN_IDS.map(String), '1031620522406072350', '1488566917387129045', '1240705453584023753']);
@@ -73,11 +73,16 @@ const effectiveRank = (role) => (/stajyer/.test(String(role.name || '').toLocale
   ? YK_RANK - 0.5 : role.rank);
 const withEffectiveRank = (role) => ({ ...role, rank: effectiveRank(role) });
 
-/** Kullanıcının tüm Roblox gruplarındaki güncel en yüksek rütbeleri (önbelleksiz). */
-async function fetchRanks(robloxId) {
+/**
+ * Kullanıcının tüm Roblox gruplarındaki güncel en yüksek rütbeleri (önbelleksiz).
+ * yalnizKomuta: Paşa (gamepass) / Designer gibi yetki taşımayan ana grup rolleri sayılmaz.
+ */
+async function fetchRanks(robloxId, { yalnizKomuta = false } = {}) {
   const res = await axios.get(`https://groups.roblox.com/v2/users/${Number(robloxId)}/groups/roles`, { timeout: 10000 });
   // Roblox aynı grup için birden çok rol döndürebilir; en yükseği geçerlidir
-  const memberships = (res.data?.data || []).map((x) => ({ group: x.group, role: Number(x.group.id) === MAIN_TMT_ROBLOX_GROUP_ID ? withEffectiveRank(x.role) : x.role }));
+  const memberships = (res.data?.data || [])
+    .filter((x) => !(yalnizKomuta && Number(x.group.id) === MAIN_TMT_ROBLOX_GROUP_ID && isNonCommandRole(x.role)))
+    .map((x) => ({ group: x.group, role: Number(x.group.id) === MAIN_TMT_ROBLOX_GROUP_ID ? withEffectiveRank(x.role) : x.role }));
   return new Map(highestMemberships(memberships).map((x) => [String(x.group.id), { rank: x.role.rank, name: x.role.name }]));
 }
 
@@ -105,7 +110,7 @@ async function loadActor(discordId) {
     if (fullAccess) return { fullAccess, robloxId: null, ranks: null };
     throw new UserError('Roblox hesabın bağlı değil. Önce `/verify` ile bağla.');
   }
-  return { fullAccess, robloxId: String(u.robloxId), ranks: fullAccess ? null : await fetchRanks(u.robloxId) };
+  return { fullAccess, robloxId: String(u.robloxId), ranks: fullAccess ? null : await fetchRanks(u.robloxId, { yalnizKomuta: true }) };
 }
 
 /** Yetkiyi, hedefi ve verilebilecek rütbeleri tek seferde, güncel veriyle çözer. */
