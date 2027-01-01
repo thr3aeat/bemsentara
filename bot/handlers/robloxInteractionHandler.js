@@ -141,6 +141,7 @@ function v2Reply(container, ephemeral = true) {
  * Yetkilendirme butonuna basınca açılan Components V2 yöntem seçim paneli.
  */
 function buildVerifyMethodPanel(linkedUser) {
+  const { BASE_URL } = require("../../config");
   const quickUrl = `${BASE_URL || "https://eko.hs.vc"}/baglan/tmt`;
   const container = new ContainerBuilder().setAccentColor(0x4169e1);
 

@@ -27,7 +27,9 @@ const path = require('path');
 
 // Yalnızca açıkça istenirse (HA_ENABLED=1). Otomatik açılma, aynı makinede iki süreç varken
 // yedek sürecin portu tutup lideri engellemesine (site kapanması) yol açtı.
-const HA_ENABLED = process.env.HA_ENABLED === '1' && !!process.env.MONGODB_URI;
+// Ana ve yedek Render servisleri istisna: orada HA koddan açıktır (bot/config/haServices.js).
+const haServices = require('./bot/config/haServices');
+const HA_ENABLED = haServices.haEnabled();
 
 // index.js giriş modülüyken HA'ya devredip erken döndüyse modül önbellekte durur ve yeniden
 // çalıştırılmaz; bu yüzden önbellekten silip asıl uygulamayı gerçekten çalıştırırız.
@@ -64,14 +66,16 @@ if (IS_PASSIVE) {
 async function runHa() {
   const mongoose = require('mongoose');
   const { MongoLeaseBackend, waitForLeadership, startRenewal, newHolderId } = require('./bot/services/haLeaseService');
+  const { handOffOnListen } = require('./bot/services/standbyHandoff');
   const { restoreSnapshots, startSnapshotPusher, needsRestore, markLeader } = require('./bot/services/dataSnapshotService');
 
   // Render'da düğüm adı servis kimliğini içerir: başka hesaptaki ikinci servis (aynı MongoDB) bu servisin
 // kirasını 'aynı makine' sanıp çalamaz.
-  const node = process.env.HA_NODE_NAME || (process.env.RENDER ? `render:${process.env.RENDER_SERVICE_ID || 'x'}` : os.hostname());
+  // Ortamda iki servise aynı HA_NODE_NAME verilmiş olabilir; kimlik her zaman eklenir.
+  const svcId = process.env.RENDER ? (process.env.RENDER_SERVICE_ID || 'x') : '';
+  const node = [process.env.HA_NODE_NAME || (svcId ? 'render' : os.hostname()), svcId].filter(Boolean).join(':');
   // Tercih edilen (ana) servis, kirayı başka servisten de beklemeden devralır.
-  const preferredSvc = process.env.GATEWAY_PREFERRED_SERVICE_ID || 'srv-dcg0186gekts73ejp1pg';
-  const preemptAny = !!process.env.RENDER && process.env.RENDER_SERVICE_ID === preferredSvc;
+  const preemptAny = !!process.env.RENDER && haServices.isMain();
   const role = process.env.HA_ROLE || (process.env.RENDER ? 'standby' : 'primary');
   const ttlMs = Number(process.env.HA_LEASE_TTL_MS) || 35000;
   const renewMs = Number(process.env.HA_RENEW_MS) || Math.floor(ttlMs / 3.5); // TTL'nin çok altında yenile
@@ -135,6 +139,11 @@ async function runHa() {
     setInterval(() => { fetch(pingUrl, { signal: AbortSignal.timeout(20000) }).catch(() => {}); }, 10 * 60 * 1000).unref();
   }
 
+  // Ana ve yedek birbirini de uyanık tutar: biri uyursa kendi kendine uyanamaz.
+  for (const url of haServices.peerUrls()) {
+    setInterval(() => { fetch(`${url}/api/health`, { signal: AbortSignal.timeout(20000) }).catch(() => {}); }, 7 * 60 * 1000).unref();
+  }
+
   // Alan adı yönlendirmesi (eko.hs.vc) statik DNS üzerinden yönetilir.
   const claimDomain = () => {};
 
@@ -150,13 +159,15 @@ async function runHa() {
       return parsed;
     } catch (_) { return null; }
   })();
+  let leading = false; // kira alındı, uygulama yükleniyor
+  let leader = null; // teşhis: kirayı tutan düğüm
   const standby = !bindStandbyPort ? null : http.createServer((req, res) => {
     const reqUrl = req.url || '/';
     const isHealth = reqUrl.startsWith('/api/health');
     if (isHealth) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      return res.end(JSON.stringify({ status: 'standby', mode: 'standby', node }));
+      return res.end(JSON.stringify({ status: leading ? 'starting' : 'standby', mode: leading ? 'starting' : 'standby', node, leader }));
     }
 
     const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
@@ -194,6 +205,10 @@ async function runHa() {
   } else {
     log(`Yedek modda portsuz bekleniyor (rol: ${role}).`);
   }
+  const refreshLeader = async (b) => {
+    const doc = await b.current().catch(() => null);
+    leader = doc && doc.expiresAt > Date.now() ? { node: doc.node, svc: doc.svc || null } : null;
+  };
   const closeStandby = () => new Promise((resolve) => {
     if (!standby || !standby.listening) return resolve();
     if (typeof standby.closeAllConnections === 'function') standby.closeAllConnections();
@@ -245,9 +260,12 @@ async function runHa() {
   const preemptSameNode = process.env.HA_PREEMPT_SAME_NODE
     ? process.env.HA_PREEMPT_SAME_NODE === '1'
     : !!process.env.RENDER;
+  refreshLeader(backend);
+  const leaderTimer = standby ? setInterval(() => refreshLeader(backend), 15000) : null;
   const { holder, takeover, firstEver } = await waitForLeadership({ backend, node, ttlMs, pollMs: Math.min(renewMs, 3000), log, preemptSameNode, preemptAny });
   log(`LİDER oldum (${firstEver ? 'ilk lider' : takeover ? 'devralma' : 'aynı makine yeniden başladı'}).`);
-  await closeStandby();
+  clearInterval(leaderTimer);
+  leading = true;
 
   // 4) Devralmada veya yerel disk taze/geçici ise (Render), güncel dosya verisini MongoDB'den geri yükle.
   //    index.js dosyaları okumadan önce yapılmalı.
@@ -268,6 +286,7 @@ async function runHa() {
   installExitHook();
   claimDomain();
 
-  // 6) Asıl uygulama
+  // 6) Asıl uygulama (sağlık ucu, uygulama portu dinleyene kadar açık kalır)
+  handOffOnListen({ standby, port, close: closeStandby });
   loadApp();
 }

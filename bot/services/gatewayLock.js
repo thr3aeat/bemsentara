@@ -28,7 +28,7 @@ const ENABLED = process.env.GATEWAY_LOCK !== '0';
 // Tercih edilen servis: Discord bağlantısı normalde burada durur. Diğer kopyalar yalnızca bu servis
 // kapalıyken (kira süresi dolunca) devralır; tercih edilen servis geri gelince düzgünce devir ister.
 const MY_SVC = process.env.RENDER_SERVICE_ID || process.env.GATEWAY_NODE_ID || os.hostname();
-const PREFERRED_SVC = process.env.GATEWAY_PREFERRED_SERVICE_ID || 'srv-dcg0186gekts73ejp1pg';
+const PREFERRED_SVC = require('../config/haServices').MAIN_SERVICE_ID;
 const IS_PREFERRED = MY_SVC === PREFERRED_SVC;
 const PREFERRED_POLL_MS = 3000;
 

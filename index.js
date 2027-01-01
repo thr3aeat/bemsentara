@@ -8,7 +8,7 @@ if (!process.env.HA_BOOTED && process.env.RENDER_SERVICE_ID && _passiveIds.inclu
   require("./haBoot"); // pasif servis: yalnızca yönlendirme sunucusu açılır, bot çalışmaz
   return;
 }
-if (!process.env.HA_BOOTED && process.env.MONGODB_URI && process.env.HA_ENABLED === "1") {
+if (!process.env.HA_BOOTED && require("./bot/config/haServices").haEnabled()) {
   process.env.HA_BOOTED = "1";
   require("./haBoot"); // seçimden sonra bu dosyayı bayrak set edilmiş halde yeniden çalıştırır
   return;
