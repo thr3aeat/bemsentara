@@ -267,6 +267,13 @@ async function runHa() {
   clearInterval(leaderTimer);
   leading = true;
 
+  // Kirayı HEMEN uzat ve yenilemeye başla: veri geri yükleme (60 sn sürebiliyor) ve uygulama yüklemesi
+  // sırasında kira düşerse başka kopya araya giriyor ve kopyalar birbirini sonsuza dek düşürüyordu.
+  Object.assign(ctx, { backend, holder });
+  await backend.acquire({ holder, node, ttlMs: 180000, now: Date.now() }).catch(() => {});
+  ctx.renewal = startRenewal({ backend, node, holder, ttlMs, intervalMs: renewMs, startupMs: 4 * 60 * 1000, log, onLost: fence });
+  installExitHook();
+
   // 4) Devralmada veya yerel disk taze/geçici ise (Render), güncel dosya verisini MongoDB'den geri yükle.
   //    index.js dosyaları okumadan önce yapılmalı.
   if (needsRestore({ takeover, dir: dataDir })) {
@@ -279,14 +286,8 @@ async function runHa() {
   }
   markLeader({ dir: dataDir, node });
 
-  // 5) Kirayı yenile, dosya verisini yansıt, çıkışta bırak
-  Object.assign(ctx, { backend, holder });
+  // 5) Dosya verisini düzenli yansıt (geri yükleme bittikten SONRA: eksik dosyalar kopyayı ezmesin)
   ctx.pusher = startSnapshotPusher({ collection: snapshots, dir: dataDir, intervalMs: snapshotMs, log });
-  // Yükleme başlamadan kirayı uzat (ilk yenileme zamanlayıcısı yükleme bitene kadar çalışamayabilir)
-  const startupMs = 4 * 60 * 1000;
-  await backend.acquire({ holder, node, ttlMs: 180000, now: Date.now() }).catch(() => {});
-  ctx.renewal = startRenewal({ backend, node, holder, ttlMs, intervalMs: renewMs, startupMs, log, onLost: fence });
-  installExitHook();
   claimDomain();
 
   // 6) Asıl uygulama (sağlık ucu, uygulama portu dinleyene kadar açık kalır)
