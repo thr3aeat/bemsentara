@@ -312,9 +312,9 @@ const TMT_SUB_SERVERS = [
     name: 'Askeri Yargıtay',
     category: 'departman',
     robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
-    verifyChannelId: null,
-    inviteUrl: null,
-    description: 'Askerî yargı, yüksek disiplin ve temyiz kurulu.',
+    verifyChannelId: '1588606444004053077',
+    inviteUrl: 'https://discord.gg/FFNcnpbskv',
+    description: 'Askerî yargı, topluluk içi arabuluculuk, yüksek disiplin ve temyiz kurulu.',
   },
   {
     guildId: '1588606871525130332',
