@@ -307,6 +307,24 @@ const TMT_SUB_SERVERS = [
     verifyChannelId: null,
     inviteUrl: 'https://discord.gg/KpUKdnP7v',
   },
+  {
+    guildId: '1588606443190358159',
+    name: 'Askeri Yargıtay',
+    category: 'departman',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: null,
+    inviteUrl: null,
+    description: 'Askerî yargı, yüksek disiplin ve temyiz kurulu.',
+  },
+  {
+    guildId: '1588606871525130332',
+    name: 'Genel Branş Komutanlığı',
+    category: 'departman',
+    robloxGroupId: MAIN_TMT_ROBLOX_GROUP_ID,
+    verifyChannelId: null,
+    inviteUrl: null,
+    description: 'Tüm branşların üst koordinasyon ve denetim komutanlığı.',
+  },
 ];
 
 const TMT_SUB_SERVER_MAP = new Map(TMT_SUB_SERVERS.map((s) => [s.guildId, s]));
