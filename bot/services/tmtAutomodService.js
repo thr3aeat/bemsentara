@@ -3,6 +3,7 @@ const { TMT_GUILD_ID } = require('../../config');
 const { mapRoleId } = require('../config/tmtIdMap');
 const { STATUS_ROLES } = require('../config/tmtRoleSync');
 const { TMT_BRANCH_GROUPS } = require('../config/tmtBranchSync');
+const { TMT_SUB_SERVERS } = require('../config/tmtSubServers');
 
 const RULE_PREFIX = "[TMT] ";
 
@@ -100,6 +101,43 @@ const POLITICAL_KEYWORDS = [
 const DISCORD_LINK_REGEX = [
   "(?:https?://)?(?:www\\.)?(?:discord\\.(?:gg|io|me|li)|discordapp\\.com/invite)/[a-zA-Z0-9]+"
 ];
+
+// Ana TMT ve Sunucu Rehberindeki tüm TMT alt sunucularının davet linkleri 1.3'te muaf (allowList)
+const MAIN_TMT_INVITE_CODES = ["qTppv9QPrv"];
+const MAX_ALLOW_LIST = 100; // Discord AutoMod Keyword allow_list üst sınırı
+
+function extractInviteCode(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  const m = s.match(/(?:discord\.(?:gg|io|me|li)|discordapp\.com\/invite)\/([a-zA-Z0-9-]+)/i);
+  if (m) return m[1];
+  return /^[a-zA-Z0-9-]{2,32}$/.test(s) ? s : null;
+}
+
+/**
+ * Ana TMT davet linkleri + Sunucu Rehberindeki (tmtSubServers) tüm TMT alt sunucu davet linkleri
+ * için Discord AutoMod allowList dizisi üretir.
+ */
+function buildAllowedDiscordInviteList(extraCodes = []) {
+  const seen = new Set();
+  const patterns = [];
+  const add = (raw) => {
+    const code = extractInviteCode(raw);
+    if (!code) return;
+    const key = code.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    patterns.push(`*discord.gg/${code}*`);
+  };
+
+  for (const c of MAIN_TMT_INVITE_CODES) add(c);
+  for (const s of TMT_SUB_SERVERS) {
+    if (s?.inviteUrl) add(s.inviteUrl);
+  }
+  for (const c of extraCodes) add(c);
+
+  return patterns.slice(0, MAX_ALLOW_LIST);
+}
 
 // Davet linki paylaşabilen yetkili rolleri (yalnızca 1.3; küfür, siyaset vb. kurallar onlar için de geçerli)
 const LINK_STAFF_ROLE_IDS = [
@@ -241,11 +279,15 @@ async function ensureTMTAutoMod(client) {
     const rules = await guild.autoModerationRules.fetch();
 
     const linkExemptRoles = resolveLinkExemptRoles(guild.roles.cache.values(), exemptRoles);
+    const liveInvites = await guild.invites?.fetch?.().catch(() => null);
+    const liveCodes = liveInvites ? [...liveInvites.values()].map(inv => inv?.code).filter(Boolean) : [];
+    if (guild.vanityURLCode) liveCodes.push(guild.vanityURLCode);
+    const linkAllowList = buildAllowedDiscordInviteList(liveCodes);
 
-    const keywordRegexRule = (name, regexPatterns, customMessage, reason, exempt = exemptRoles) => ({
+    const keywordRegexRule = (name, regexPatterns, customMessage, reason, exempt = exemptRoles, allowList = []) => ({
       name,
       triggerType: AutoModerationRuleTriggerType.Keyword,
-      triggerMetadata: { keywordFilter: [], regexPatterns, allowList: [] },
+      triggerMetadata: { keywordFilter: [], regexPatterns, allowList },
       actions: block(customMessage),
       exemptRoles: exempt,
       reason
@@ -258,7 +300,7 @@ async function ensureTMTAutoMod(client) {
       ...STRICT_WORD_RULES.map(def => () => syncStrictWordRule(guild, rules, def, exemptRoles)),
       () => upsertRule(guild, rules, keywordRegexRule(
         `${RULE_PREFIX}1.3 Discord Linkleri`, DISCORD_LINK_REGEX,
-        "Başka sunucuların davet linkleri paylaşılamaz. (Kural 1.3)", "TMT 1.3 Otomod Modülü", linkExemptRoles)),
+        "Başka sunucuların davet linkleri paylaşılamaz. (Kural 1.3)", "TMT 1.3 Otomod Modülü", linkExemptRoles, linkAllowList)),
       () => upsertRule(guild, rules, {
         name: `${RULE_PREFIX}1.4 Etiket Spam`,
         triggerType: AutoModerationRuleTriggerType.MentionSpam,
@@ -282,6 +324,7 @@ async function ensureTMTAutoMod(client) {
 module.exports = {
   ensureTMTAutoMod,
   resolveLinkExemptRoles,
+  buildAllowedDiscordInviteList,
   checkStrictRuleExecution,
   findStrictMatch,
   buildStrictRegexChunks,
