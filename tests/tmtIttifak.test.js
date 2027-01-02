@@ -225,6 +225,9 @@ describe('TMT Foreign Affairs İttifak Paneli (tmtIttifakService)', () => {
       data: { data: [{ group: { id: 11517908 }, role: { rank: 29, name: 'Yönetim Kurulu' } }] },
     });
     assert.equal((await ittifak.hasAuthority(unauthBtn)).ok, true);
+
+    // 5) Aktif yeni Foreign Affairs sunucusu (1585961402122768427) -> yetkili
+    assert.equal((await ittifak.hasAuthority({ ...unauthBtn, guildId: '1585961402122768427' })).ok, true);
   });
 
   it('16 grup sınırını uygular: 16 grup doluyken 17. grubu reddeder ve DataStore\'a yazmaz', async () => {

@@ -28,6 +28,7 @@ const C = require('../utils/componentsV2Factory');
 const madalya = require('./tmtMadalyaService');
 
 const FA_GUILD_ID = '1582818230295076946';
+const FA_GUILD_IDS = new Set([FA_GUILD_ID, '1585961402122768427']);
 const DATASTORE_NAME = 'TMTFAKontrol_v1';
 const KEY_ALLIES = 'Muttefikler';
 const KEY_DATES = 'Tarihler';
@@ -339,7 +340,7 @@ async function mutateDate(grupId, dateOrNull) {
 // ─── Yetki Denetimi ──────────────────────────────────────────────────────────
 
 async function hasAuthority(interaction) {
-  if (!interaction?.guildId || String(interaction.guildId) !== FA_GUILD_ID) {
+  if (!interaction?.guildId || !FA_GUILD_IDS.has(String(interaction.guildId))) {
     return { ok: false, reason: 'Bu panel yalnızca **Foreign Affairs** sunucusunda kullanılabilir.' };
   }
   if (interaction.member?.permissions?.has?.(PermissionFlagsBits.Administrator)) {
@@ -853,6 +854,7 @@ async function handleComponent(interaction) {
 
 module.exports = {
   FA_GUILD_ID,
+  FA_GUILD_IDS,
   DATASTORE_NAME,
   KEY_ALLIES,
   KEY_DATES,
