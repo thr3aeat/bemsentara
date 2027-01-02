@@ -33,7 +33,8 @@ function buildSlashCommand() {
   const grp = (o, req = false) => o.setName('grup').setDescription('Roblox grubu (varsayılan: TMT ana grup)').setRequired(req).addChoices(...groupChoices);
   const brn = (o, req = true) => o.setName('grup').setDescription('Branş grubu').setRequired(req).addChoices(...branchChoices);
 
-  return require('./tmtCommandAIService').addSlashGroup(
+  return require('./tmtIttifakService').addSlashGroup(
+    require('./tmtCommandAIService').addSlashGroup(
     require('./tmtKariyerService').addSlashGroup(
     require('./tmtMadalyaService').addSlashGroup(new SlashCommandBuilder()
     .setName('tmt')
@@ -82,7 +83,7 @@ function buildSlashCommand() {
       .addSubcommand((s) => s.setName('sorgu').setDescription('Kişinin TMT sunucularındaki banlarını ve sicilini gösterir')
         .addUserOption((o) => o.setName('kisi').setDescription('Discord kullanıcısı (ID de yazılabilir)').setRequired(true)))
       .addSubcommand((s) => s.setName('sifirla').setDescription('Kişinin bottaki TMT ceza kayıtlarını sıfırlar (banları kaldırmaz)')
-        .addUserOption((o) => o.setName('kisi').setDescription('Discord kullanıcısı').setRequired(true)))))));
+        .addUserOption((o) => o.setName('kisi').setDescription('Discord kullanıcısı').setRequired(true))))))));
 }
 
 // ─── Yanıt yardımcıları ──────────────────────────────────────────────────────
@@ -317,6 +318,8 @@ Object.assign(HANDLERS, require('./tmtMadalyaService').buildHandlers({ reply, re
 Object.assign(HANDLERS, require('./tmtKariyerService').buildHandlers({ reply, replyOk, replyErr, card, game, userLine }));
 // /tmt kurmay durum | brifing | aktif | sessiz (Sıfır-spam Eko AI Kurmay — V0.5 bekleme modunda başlar)
 Object.assign(HANDLERS, require('./tmtCommandAIService').buildHandlers({ replyOk, replyErr }));
+// /tmt ittifak panel (Foreign Affairs ittifak duvarı yönetimi)
+Object.assign(HANDLERS, require('./tmtIttifakService').buildHandlers({ reply, replyOk, replyErr, card }));
 
 async function shift(i, dir) {
   if (!(await canManageRanks(i))) return replyErr(i, 'Rütbe işlemleri için **Rolleri Yönet** yetkisi gerekir.');
@@ -350,6 +353,7 @@ async function handleSlash(interaction) {
 
 async function handleComponent(interaction) {
   try {
+    if (await require('./tmtIttifakService').handleComponent(interaction)) return true;
     if (await require('./tmtCommandAIService').handleComponent(interaction)) return true;
     if (await require('./tmtAbuseWatchGuard').handleComponent(interaction)) return true;
     if (await require('./tmtFaTicketService').handleComponent(interaction)) return true;

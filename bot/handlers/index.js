@@ -4406,8 +4406,8 @@ function initializeDiscordHandlers(client) {
     const { claimInteraction } = require("../services/interactionClaimService");
     if (!(await claimInteraction(interaction))) return;
 
-    // ── Tüm TMT tmtx_* buton/formları: DB OHAL zincirine girmeden anında işle (3 sn timeout önleme) ──
-    if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId?.startsWith("tmtx_")) {
+    // ── Tüm TMT tmtx_* buton/menü/formları: DB OHAL zincirine girmeden anında işle (3 sn timeout önleme) ──
+    if ((interaction.isButton() || interaction.isStringSelectMenu?.() || interaction.isModalSubmit()) && interaction.customId?.startsWith("tmtx_")) {
       return require("../services/tmtSystem").handleComponent(interaction)
         .catch(err => {
           if (err?.code === 40060 || err?.code === 10062) return;
@@ -4933,8 +4933,8 @@ function initializeDiscordHandlers(client) {
         await handleAbuseButton(interaction);
         return;
       }
-      // ── TMT sistemi: ban affı talepleri ve oyun yasağı onayları (tmtx_*) ──
-      if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId?.startsWith('tmtx_')) {
+      // ── TMT sistemi: ban affı talepleri, ittifak paneli ve oyun yasağı onayları (tmtx_*) ──
+      if ((interaction.isButton() || interaction.isStringSelectMenu?.() || interaction.isModalSubmit()) && interaction.customId?.startsWith('tmtx_')) {
         await require("../services/tmtSystem").handleComponent(interaction);
         return;
       }

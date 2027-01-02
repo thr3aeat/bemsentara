@@ -440,4 +440,4 @@ function init() {
   flushTimer.unref?.();
 }
 
-module.exports = { MADALYALAR, torenAktarimAktif, torenAktarimAyarla, trackMessage, flushActivity, activityOf, buildProfile, queueMedal, buildHandlers, addSlashGroup, buildRouter, init };
+module.exports = { MADALYALAR, torenAktarimAktif, torenAktarimAyarla, trackMessage, flushActivity, activityOf, buildProfile, cloud, cloudError, queueMedal, buildHandlers, addSlashGroup, buildRouter, init };
